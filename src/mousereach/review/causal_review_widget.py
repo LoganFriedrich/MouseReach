@@ -3594,7 +3594,14 @@ The notes box travels with the video.
         reviewer only ever sees the videos the worklist names -- which is how a
         targeted question ("check these segments") gets asked without
         editing anyone's data to make the tool walk them.
+
+        With a group set (--group / --<GROUP>), only that group's videos are
+        listed, in both cases. WHY here and not once at launch: the pool is
+        listed again whenever it runs out (_load_next_video), and a filter
+        applied only at launch would then drop the reviewer out of the group.
         """
+        from .queue_groups import filter_bundles
+        group = getattr(self, "_group", None)
         if self._worklist:
             # Build straight from the worklist rather than filtering the
             # needs-review pool. That pool drops anything already reviewed or
@@ -3602,9 +3609,9 @@ The notes box travels with the video.
             # a worklist means "I want another look at these segments", and most
             # of them have been reviewed once already.
             pending = Path(pending_dir)
-            return [pending / stem for stem in sorted(self._worklist)
-                    if (pending / stem).is_dir()]
-        return self._review_pool_paths_unfiltered(pending_dir, root)
+            return filter_bundles([pending / stem for stem in sorted(self._worklist)
+                                   if (pending / stem).is_dir()], group)
+        return filter_bundles(self._review_pool_paths_unfiltered(pending_dir, root), group)
 
     def load_worklist(self, path: Path) -> int:
         """Restrict this session to specific segments of specific videos.
@@ -3662,7 +3669,9 @@ The notes box travels with the video.
         self._pool_cache = self._review_pool_paths(pending_dir, root)  # folder listing, by name
         b, tier_n = self._pick_eligible(self._pool_cache, root)
         if b is None:
-            show_info("Review queue: nothing left to review (all flagged or complete).")
+            group = getattr(self, "_group", None)
+            show_info("Review queue: nothing left to review%s (all flagged or complete)."
+                      % (" among %s videos" % group if group else ""))
             return
         manifest = json.loads(bundle_manifest_path(b).read_text(encoding="utf-8"))
         self.load_from_manifest(manifest, b)
@@ -3699,7 +3708,9 @@ The notes box travels with the video.
             candidates = [b for b in self._pool_cache if str(b) not in seen]
             nxt, tier_n = self._pick_eligible(candidates, root)
         if nxt is None:
-            msg = "Queue complete -- nothing left to review."
+            group = getattr(self, "_group", None)
+            msg = ("Queue complete -- nothing left to review%s."
+                   % (" among %s videos" % group if group else ""))
             show_info(msg)
             self._status_label.setText(msg)
             return
@@ -4154,7 +4165,7 @@ The notes box travels with the video.
 # ---------------------------------------------------------------------------
 # CLI entry point: triage review, TRIAGED-ONLY over the routine Pending queue
 # ---------------------------------------------------------------------------
-def main():
+def main(argv=None):
     """Launch the triage review tool in TRIAGED-ONLY mode (CLI: mousereach-review-tool).
 
     Walks ONLY the triaged elements the algo could not resolve, across the
@@ -4184,11 +4195,22 @@ def main():
     parser.add_argument("--cv", action="store_true",
                         help="Use CV pellet localization for tighter narrowing "
                              "(slower: decodes each loaded video over the NAS).")
-    args = parser.parse_args()
+    from .queue_groups import (NO_CONFIG_MESSAGE, add_group_arguments,
+                               count_in_group, no_group_videos_message)
+    add_group_arguments(parser)
+    args = parser.parse_args(argv)
 
+    # WHY checked before Path(): with no MouseReach settings on this account
+    # the default is None, and Path(None) failed with a bare TypeError.
+    if args.pending_dir is None:
+        print(NO_CONFIG_MESSAGE % "--pending-dir <queue folder>")
+        return 1
     pending_dir = Path(args.pending_dir)
     if not pending_dir.is_dir():
         print(f"Pending queue not found: {pending_dir}")
+        return 1
+    if args.group and count_in_group(pending_dir, args.group) == 0:
+        print(no_group_videos_message(args.group, pending_dir))
         return 1
 
     triage_only = not args.all_segments
@@ -4196,11 +4218,14 @@ def main():
     mode = "triaged-only" if triage_only else "full review"
     if args.worklist:
         mode = "worklist"
+    if args.group:
+        mode += ", %s only" % args.group
     print(f"Launching {tool_name} ({mode}) over {pending_dir} ...")
     print("Building queue (scanning bundles for triaged elements) ...", flush=True)
     viewer = napari.Viewer(title=f"MouseReach {tool_name} ({mode})")
     widget = CausalReviewWidget(viewer, triage_only=triage_only)
     widget._use_cv = bool(args.cv)
+    widget._group = args.group
     if args.worklist:
         n = widget.load_worklist(args.worklist)
         print(f"Worklist: {n} segments across "

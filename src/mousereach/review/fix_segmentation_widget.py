@@ -128,10 +128,12 @@ def move_segment_end(boundaries: List[int], seg_idx: int, frame: int) -> List[in
 class FixSegmentationWidget(QWidget):
     """Accept or reject the segmenter's candidate timepoints, and save the cuts."""
 
-    def __init__(self, napari_viewer, queue_dir: Path):
+    def __init__(self, napari_viewer, queue_dir: Path, group: Optional[str] = None):
         super().__init__()
         self.viewer = napari_viewer
         self.queue_dir = Path(queue_dir)
+        # Only this group's videos are listed (--group / --<GROUP>); None = all.
+        self._group = group
 
         self.video_stem: Optional[str] = None
         self.seg_path: Optional[Path] = None
@@ -670,13 +672,17 @@ automatic.
     def _load_queue(self):
         """Videos that cannot leave the queue until a person sets or confirms
         their cuts (see _needs_reseg)."""
+        from .queue_groups import in_group
         self._queue = []
+        group = getattr(self, "_group", None)
         if not self.queue_dir.is_dir():
             self.header.setText("Queue not found: %s" % self.queue_dir)
             return
         for bundle in sorted(self.queue_dir.iterdir()):
             if not bundle.is_dir():
                 continue
+            if not in_group(bundle.name, group):
+                continue   # another group's video: not listed, left as it is
             sp = bundle / ("%s_segments.json" % bundle.name)
             if not sp.is_file():
                 # No segments file: the segmenter could not run on this video
@@ -714,14 +720,16 @@ automatic.
             self._queue.sort(key=lambda t: -t[1])
         n_blind = sum(1 for _, spare in self._queue if spare == 0)
         self._queue = [b for b, _ in self._queue]
+        among = (" %s" % group) if group else ""
         self.status.setText(
-            "%d video(s) need their cuts checked. %d of them have no candidate "
+            "%d%s video(s) need their cuts checked. %d of them have no candidate "
             "timepoints at all (the segmenter bailed out) and have to be marked "
-            "by hand -- those are last." % (len(self._queue), n_blind))
+            "by hand -- those are last." % (len(self._queue), among, n_blind))
         if self._queue:
             self._load_bundle(self._queue[0])
         else:
-            self.header.setText("Nothing in the queue needs its cuts checked.")
+            self.header.setText("Nothing%s in the queue needs its cuts checked."
+                                % ((" among %s videos" % group) if group else ""))
 
     def _next_video(self):
         if self.video_stem:
@@ -1549,11 +1557,13 @@ def _asked_again_note(bundle: Path, stem: str) -> str:
     return asked_again_note(bundle, stem)
 
 
-def main():
+def main(argv=None):
     """Launch the segmentation fixer over the re-segmentation queue."""
     import argparse
     import napari
     from mousereach.config import Paths
+    from .queue_groups import (NO_CONFIG_MESSAGE, add_group_arguments,
+                               count_in_group, no_group_videos_message)
 
     ap = argparse.ArgumentParser(
         description="Correct a video's segment cuts, using the candidate tray "
@@ -1561,16 +1571,26 @@ def main():
     ap.add_argument("--queue-dir", type=Path, default=None,
                     help="Queue of bundles to work through "
                          "(default: the re-segmentation queue)")
-    args = ap.parse_args()
+    add_group_arguments(ap)
+    args = ap.parse_args(argv)
 
     queue = args.queue_dir or getattr(Paths, "DEEP_REVIEW", None)
     if queue is None:
-        print("[FAIL] no re-segmentation queue configured; pass --queue-dir")
+        print(NO_CONFIG_MESSAGE % "--queue-dir <queue folder>")
+        return 1
+    queue = Path(queue)
+    if not queue.is_dir():
+        print("Re-segmentation queue not found: %s" % queue)
+        return 1
+    if args.group and count_in_group(queue, args.group) == 0:
+        print(no_group_videos_message(args.group, queue))
         return 1
 
-    print("Segmentation fixer over %s" % queue)
-    viewer = napari.Viewer(title="MouseReach -- fix segmentation")
-    widget = FixSegmentationWidget(viewer, queue)
+    print("Segmentation fixer over %s%s" % (
+        queue, (" (%s only)" % args.group) if args.group else ""))
+    viewer = napari.Viewer(title="MouseReach -- fix segmentation" + (
+        " (%s)" % args.group if args.group else ""))
+    widget = FixSegmentationWidget(viewer, queue, group=args.group)
     dock = viewer.window.add_dock_widget(widget, name="Fix segmentation",
                                          area="right")
     fit_review_window(viewer, widget, dock)

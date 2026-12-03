@@ -680,6 +680,7 @@ Alias of `mousereach-review-pellet-outcomes` (same entry point: `mousereach.outc
 ```
 usage: mousereach-review-tool [-h] [--pending-dir PENDING_DIR]
                               [--all-segments] [--worklist WORKLIST] [--cv]
+                              [--group NAME | --PROJECT_A | --PROJECT_B ...]
 
 Triage review: resolve just the triaged segments the algo could not, over the
 routine Pending queue.
@@ -697,7 +698,18 @@ options:
                         corpus without editing any video's data to force it.
   --cv                  Use CV pellet localization for tighter narrowing
                         (slower: decodes each loaded video over the NAS).
+  --group NAME, --project NAME
+                        Only offer videos of this group: a project (its code
+                        or its folder under Analyzed, at any level) or a
+                        cohort (its folder name, or code plus cohort number).
+                        Lists only; nothing in the queue is moved or changed.
+  --PROJECT_A           Same as --group PROJECT_A. One such flag per folder
+                        level named in the lab's filing rules.
 ```
+
+An empty group exits with "no NAME videos in this queue". An account with no
+MouseReach settings exits with a message to run `mousereach-setup` or pass
+`--pending-dir`.
 
 ## Bulk release check for re-segmentation bundles (human-invoked; every segment answered)
 
@@ -1081,6 +1093,7 @@ options:
 
 ```
 usage: mousereach-fix-segmentation [-h] [--queue-dir QUEUE_DIR]
+                                   [--group NAME | --PROJECT_A | --PROJECT_B ...]
 
 Correct a video's segment cuts, using the candidate tray advances the
 segmenter found but did not use.
@@ -1090,6 +1103,12 @@ options:
   --queue-dir QUEUE_DIR
                         Queue of bundles to work through (default: the re-
                         segmentation queue)
+  --group NAME, --project NAME
+                        Only offer videos of this group (as for
+                        mousereach-review-tool). Lists only; nothing in the
+                        queue is moved or changed.
+  --PROJECT_A           Same as --group PROJECT_A. One such flag per folder
+                        level named in the lab's filing rules.
 ```
 
 ### `mousereach-backfill-manifest-versions`
