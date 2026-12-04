@@ -3498,7 +3498,7 @@ move a video", says what the reviewer sees):
   stops Escalate and Flag Session as it stops Clear; Browse and a failed load leave no bundle
   paired with the window, and with no bundle Flag Session writes no session note at all (it used
   to fall back to the opened video's own folder). The window keeps the queue folder apart from
-  the bundle (`_queue_pending_dir`), so "Save Review + Next Video" still walks the queue after
+  the bundle (`_queue_pending_dir`), so "Skip this video" (and finishing a video) still walks the queue after
   Browse or a failed load, skipping the bundle that failed. Tests: `tests/test_move_buttons_stop_when_save_fails.py`,
   `tests/test_browse_after_bundle.py`.
 

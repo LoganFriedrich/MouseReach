@@ -493,7 +493,7 @@ class CausalReviewWidget(QWidget):
         # The review queue folder (Pending) this window walks, kept apart from
         # the bundle on screen. WHY: Browse and a failed load forget the bundle
         # (so no button can act on a bundle that is not the video's), but the
-        # queue is still there -- "Save Review + Next Video" must be able to
+        # queue is still there -- "Skip this video" must be able to
         # take it up again, and corpus files (flagged_sessions.json) must keep
         # going to the queue root, never beside a video opened by hand.
         self._queue_pending_dir: Optional[Path] = None
@@ -558,17 +558,24 @@ boundaries. If the problem IS the boundaries, close this and use the
 Re-segmentation tool instead (Review Queues tab).
 
 * Answer each segment's outcome and causal reach, or confirm the algo's.
+* "Record answer + next segment >>" keeps your answer for this segment and
+  moves on; "<< Previous segment" goes back. A recorded answer is held in
+  this window, NOT yet on disk: everything is saved together when you
+  finish the video (after the last segment, or with "Clear -> re-enter
+  pipeline"). A video is either finished or nothing of it is saved:
+  "Skip this video (nothing saved)" asks first, then drops the answers
+  recorded for it and loads the next video. Closing the window drops
+  them too.
 * Navigation: play/speed buttons, frame steps (keyboard: Space play/pause,
-  b reverse, arrows 1 frame, Shift-arrows 10, Ctrl-arrows 100, 1-6 speed),
-  segment prev/next.
+  b reverse, arrows 1 frame, Shift-arrows 10, Ctrl-arrows 100, 1-6 speed).
   The keys work while the video has the keyboard -- click the video
   first. Anything typed while you are working in this panel stays in
   the panel and never runs a key.
 * "Check your answer" box: if your outcome disagrees with BOTH the
   algorithm and the tray sheet's hand score, a box says what each said
-  before anything is saved. "Take another look" (the default) saves
+  before anything is recorded. "Take another look" (the default) records
   nothing and keeps you on the same pellet with the video as it was;
-  "Keep my answer" saves and moves on as usual. Before keeping it,
+  "Keep my answer" records it and moves on as usual. Before keeping it,
   watch well past the causal reach: a pellet can be out of view for a
   moment and still be bouncing around the SA. You are watching the
   video, so your answer wins -- the box only asks you to be sure.
@@ -586,14 +593,21 @@ and settle it).
 
 * Each segment shows the algo's answer; confirm it or set the real outcome
   and pick the causal reach (candidates are offered -- click to jump there).
-* "Save Segment + Next" records the answer and moves on. Answers save into
-  the video's review file; when every flagged segment is answered, the
-  watcher re-injects the video automatically -- no further action.
+* "Record answer + next triage case >>" keeps your answer and moves to the
+  next triage case; "<< Previous triage case" goes back. A recorded answer
+  is held in this window, NOT yet on disk. After the video's last triage
+  case the tool saves all of them into the video's review file and loads
+  the next video; when every triage case is answered, the watcher sends
+  the video on through the pipeline automatically -- no further action.
+* A video is either finished or nothing of it is saved. To leave a video
+  before its last case press "Skip this video (nothing saved)": it asks
+  first, then drops the answers recorded for this video and loads the
+  next one; the video stays in triage. Closing the window drops them too.
 * "Check your answer" box: if your outcome disagrees with BOTH the
   algorithm and the tray sheet's hand score, a box says what each said
-  before anything is saved. "Take another look" (the default) saves
+  before anything is recorded. "Take another look" (the default) records
   nothing and keeps you on the same pellet with the video as it was;
-  "Keep my answer" saves and moves on as usual. Before keeping it,
+  "Keep my answer" records it and moves on as usual. Before keeping it,
   watch well past the causal reach: a pellet can be out of view for a
   moment and still be bouncing around the SA. You are watching the
   video, so your answer wins -- the box only asks you to be sure.
@@ -723,17 +737,23 @@ The notes box travels with the video.
 
         # Segment navigation
         seg_nav_row = QHBoxLayout()
-        self._prev_seg_btn = QPushButton("<< Prev Segment")
+        # Triage mode steps between triage cases only (segments the
+        # algorithm settled are skipped), so "segment" would be the wrong
+        # word there; deep review and the full walk step through every segment.
+        self._item_words = "triage case" if self._triage_only else "segment"
+        self._prev_seg_btn = QPushButton("<< Previous " + self._item_words)
+        self._prev_seg_btn.setToolTip(
+            "Go back one %s. The answer on screen is kept, as with the "
+            "forward button." % self._item_words)
         self._prev_seg_btn.clicked.connect(self._prev_segment)
         self._prev_seg_btn.setEnabled(False)
         seg_nav_row.addWidget(self._prev_seg_btn)
         self._seg_label = QLabel("Segment: -- / --")
         self._seg_label.setAlignment(Qt.AlignCenter)
         seg_nav_row.addWidget(self._seg_label, stretch=1)
-        self._next_seg_btn = QPushButton("Next Segment >>")
-        self._next_seg_btn.clicked.connect(self._next_segment)
-        self._next_seg_btn.setEnabled(False)
-        seg_nav_row.addWidget(self._next_seg_btn)
+        # No separate "next" button here: the one way forward is "Record
+        # answer + next ..." in the footer. A plain "next" beside it did the
+        # same thing under a name that read as navigation only.
         nav_layout.addLayout(seg_nav_row)
 
         # Load whole segment button
@@ -775,29 +795,47 @@ The notes box travels with the video.
         footer_outer.addLayout(footer_layout)
         footer_outer.addLayout(footer_row2)
 
-        self._save_btn = QPushButton("Save Review")
-        self._save_btn.setStyleSheet("font-weight: bold; background: #2d5016; color: white;")
-        self._save_btn.setToolTip("Save all reviewed segments to *_causal_review.json")
-        self._save_btn.clicked.connect(self._save_review)
-        self._save_btn.setEnabled(False)
-        footer_layout.addWidget(self._save_btn)
+        # WHY THE ANSWERS ARE HELD IN MEMORY UNTIL THE VIDEO IS FINISHED (on
+        # purpose; do not turn the move buttons into saves):
+        #  * the watcher's return scan acts on the SAVED review file, whether
+        #    or not a window has the video open: it releases the video from
+        #    triage once every triage case is answered, routes it to
+        #    re-segmentation when an answer names a reach outside its segment,
+        #    and in deep review the save itself writes the clear marker
+        #    (_save_review). A save per move would let the video leave from
+        #    under the reviewer in the middle of the walk;
+        #  * every save rewrites the shared review index, one large file on
+        #    the share behind a lock all reviewers wait on.
+        # So a move does no disk or network work, and the file is written when
+        # the reviewer FINISHES the video: after its last case (_finish_video),
+        # or by Escalate / Clear (Flag Session also saves, see its docstring).
+        # The forward button says "Record" because nothing is on disk yet.
+        # There is no button that saves and stays, and none that saves a
+        # half-done video and leaves: a reviewer either finishes the video or
+        # nothing of it is saved ("Skip this video").
+        self._record_next_btn = QPushButton(
+            "Record answer + next %s >>" % self._item_words)
+        self._record_next_btn.setStyleSheet(
+            "font-weight: bold; background: #2d5016; color: white;")
+        self._record_next_btn.setToolTip(
+            "Keep this answer and move to the next %s. The answer is held in "
+            "this window and saved to disk with the rest when you finish the "
+            "video: after the last %s this button saves the review and loads "
+            "the next video." % (self._item_words, self._item_words))
+        self._record_next_btn.clicked.connect(self._record_answer_and_advance)
+        self._record_next_btn.setEnabled(False)
+        footer_layout.addWidget(self._record_next_btn)
 
-        self._save_advance_btn = QPushButton("Save Segment + Next")
-        self._save_advance_btn.setToolTip(
-            "Record this segment's answers and advance to the next"
+        self._skip_video_btn = QPushButton("Skip this video (nothing saved)")
+        self._skip_video_btn.setStyleSheet("background: #16405a; color: white;")
+        self._skip_video_btn.setToolTip(
+            "Leave this video without saving: asks first, then drops the "
+            "answers recorded for it in this window and loads the next video "
+            "in the queue. The video stays in the queue as it was."
         )
-        self._save_advance_btn.clicked.connect(self._save_segment_and_advance)
-        self._save_advance_btn.setEnabled(False)
-        footer_layout.addWidget(self._save_advance_btn)
-
-        self._save_next_video_btn = QPushButton("Save Review + Next Video")
-        self._save_next_video_btn.setStyleSheet("background: #16405a; color: white;")
-        self._save_next_video_btn.setToolTip(
-            "Save this video's review and load the next video in the Pending queue."
-        )
-        self._save_next_video_btn.clicked.connect(self._save_and_next_video)
-        self._save_next_video_btn.setEnabled(False)
-        footer_layout.addWidget(self._save_next_video_btn)
+        self._skip_video_btn.clicked.connect(self._skip_video)
+        self._skip_video_btn.setEnabled(False)
+        footer_layout.addWidget(self._skip_video_btn)
 
         self._flag_session_btn = QPushButton("Flag Session (note)")
         self._flag_session_btn.setStyleSheet("background: #5a3a16; color: white;")
@@ -879,7 +917,7 @@ The notes box travels with the video.
             # wrong folder, and answers saved into a bundle that is not this
             # video's. With no bundle loaded those buttons say so and do
             # nothing. The queue folder itself is kept (_queue_pending_dir),
-            # so "Save Review + Next Video" takes up the queue again; the bundle
+            # so "Skip this video" takes up the queue again; the bundle
             # being left counts as visited, as when the next-video button leaves it.
             left = getattr(self, "_bundle_dir", None)
             if left is not None:
@@ -927,7 +965,7 @@ The notes box travels with the video.
             self._queue_pending_dir = bundle_dir.parent
             if not getattr(self, "video_path", None):
                 try:
-                    self._save_next_video_btn.setEnabled(True)
+                    self._skip_video_btn.setEnabled(True)
                 except Exception:
                     pass
             show_error(
@@ -1237,12 +1275,12 @@ The notes box travels with the video.
                 queue_known = False
             if queue_known:
                 try:
-                    self._save_next_video_btn.setEnabled(True)
+                    self._skip_video_btn.setEnabled(True)
                 except Exception:
                     pass
             show_error(f"Error loading video: {e}\n\nNothing is loaded; open "
                        f"another video"
-                       + (" or press 'Save Review + Next Video' to go on to the "
+                       + (" or press 'Skip this video (nothing saved)' to go on to the "
                           "next video in the queue." if queue_known else "."))
             import traceback
             traceback.print_exc()
@@ -1901,8 +1939,9 @@ The notes box travels with the video.
 
         # Update nav button state (visible-list aware: in triaged-only mode the
         # arrows step between triaged elements, not raw segments).
+        # The forward button stays enabled on the last one: there it finishes
+        # the video (_finish_video).
         self._prev_seg_btn.setEnabled(self._prev_visible_idx(self._current_seg_idx) is not None)
-        self._next_seg_btn.setEnabled(self._next_visible_idx(self._current_seg_idx) is not None)
 
         # Load ONLY this segment's reach window (fast; no full-video decode)
         self._load_frame_window(self._compute_segment_window(seg))
@@ -2855,8 +2894,8 @@ The notes box travels with the video.
             # gate route it there (causal_review_io.reach_outside_answers).
             # Refusing it would leave the person to remember to Escalate.
             show_warning(f"{problem}\n\nYour answer is recorded. Because of it this "
-                         "video will go to re-segmentation automatically once you "
-                         "save; after the cuts are fixed it comes back to triage.")
+                         "video will go to re-segmentation automatically once its "
+                         "answers are saved; after the cuts are fixed it comes back to triage.")
             return rec
         if problem:
             self._answer_problem = problem
@@ -3146,8 +3185,16 @@ The notes box travels with the video.
     # Save
     # ===================================================================
 
-    def _save_segment_and_advance(self):
-        """Save current segment's answers and advance."""
+    def _record_answer_and_advance(self):
+        """The forward button: keep the answer on screen IN MEMORY and move to
+        the next triage case / segment; after the last one, finish the video
+        (_finish_video: save the whole review to disk and load the next video).
+
+        Nothing is written to disk before that last step, on purpose (the
+        block comment at the button in _build_ui says why: the watcher acts
+        on the saved file, and a save rewrites the shared index). So the
+        messages here say "recorded" and that it will be saved when the video
+        is finished -- never "saved" for an answer that is only held."""
         record = self._collect_answers()
         if record is None and getattr(self, "_answer_problem", None):
             # Stay on this segment: the reviewer fixes the answer or escalates.
@@ -3160,10 +3207,9 @@ The notes box travels with the video.
             seg_num = record["segment_num"]
             self._review_records[seg_num] = record
             if is_answered(record):
-                show_info(f"Segment {seg_num} recorded")
-                self._status_label.setText(
-                    f"[OK] Recorded segment {seg_num}  "
-                    f"({len(self._review_records)} reviewed so far)")
+                msg = self._recorded_text(record)
+                show_info(msg)
+                self._status_label.setText("[RECORDED] " + msg)
             else:
                 # Said plainly, because moving on without picking is allowed
                 # and silently leaving the video in triage would look like a bug.
@@ -3178,10 +3224,19 @@ The notes box travels with the video.
             self._current_seg_idx = nxt
             self._show_current_segment()
         else:
-            show_info("Last triaged element -- saving review and loading next video."
-                      if self._triage_only
-                      else "Last segment -- saving review and loading next video.")
-            self._save_and_next_video()
+            self._finish_video()
+
+    def _recorded_text(self, record: Dict[str, Any]) -> str:
+        """What the reviewer is told at each press of the forward button: the
+        answer is kept, and when it reaches the disk. Triage speaks of the
+        pellet, deep review of the segment (its walk includes segments that
+        carry no pellet)."""
+        if self._triage_only:
+            what = "Pellet %s" % (record.get("pellet_num") or record.get("segment_num"))
+        else:
+            what = "Segment %s" % record.get("segment_num")
+        return (what + ": answer recorded. It will be saved with the rest when "
+                "you finish this video.")
 
     # ===================================================================
     # Speed bump: an answer both the algorithm and the tray sheet contradict
@@ -3723,11 +3778,36 @@ The notes box travels with the video.
         except Exception as e:
             show_error(f"Could not load next video ({nxt.name}): {e}")
 
-    def _save_and_next_video(self):
-        """Save this video's review, then load the next video in the queue.
+    def _open_cases(self) -> List[int]:
+        """Segment numbers of the cases this window walks that hold no
+        answer yet (is_answered; a case left on "-- select outcome --" is
+        open)."""
+        return [self._segment_list[i]["segment_num"] for i in self._visible_indices()
+                if not is_answered(self._review_records.get(
+                    self._segment_list[i]["segment_num"]))]
 
-        With nothing loaded (a load just failed) there is nothing to save, so
-        this goes straight on to the next bundle."""
+    def _finish_video(self):
+        """The end-of-video step, reached from the forward button on the last
+        case: write the whole review to disk (the only place the walk saves),
+        then load the next video.
+
+        DECISION POINT -- cases left open at the end. As built: the answered
+        cases are saved, the open ones stay open in the file, and the video
+        stays in triage for them (the reviewer is told how many). If the rule
+        becomes "save nothing while cases are open", this is the one place to
+        change: when ``open_cases`` is not empty, tell the reviewer (go back
+        or skip) and return before the save."""
+        open_cases = self._open_cases() if self._triage_only else []
+        if open_cases:
+            show_info("Last triage case of this video. %d case(s) were left open, so "
+                      "the answered ones are saved and the video stays in triage. "
+                      "Loading the next video." % len(open_cases))
+        else:
+            show_info("Last triage case of this video -- saving your answers and "
+                      "loading the next video."
+                      if self._triage_only
+                      else "Last segment of this video -- saving your answers and "
+                           "loading the next video.")
         if getattr(self, "video_path", None) and getattr(self, "_video_stem", None):
             if self._save_review() is False:
                 return   # the reviewer chose to take another look
@@ -3737,6 +3817,38 @@ The notes box travels with the video.
         # comes from listing the queue folder -- and a SQLite database in WAL
         # mode on a network share is a lock and corruption risk for no gain.
         self._load_next_video()
+
+    def _skip_video(self):
+        """"Skip this video (nothing saved)": leave the video without writing
+        anything, after asking. WHY no save here: a half-answered review on
+        disk is what the watcher acts on (block comment at the buttons in
+        _build_ui), so a video is either finished or nothing of it is saved.
+        The answers held in this window are dropped; whatever an earlier
+        session saved stays on disk as it was.
+
+        With nothing loaded (a load just failed) there is nothing to drop, so
+        this goes straight on to the next bundle without asking."""
+        if getattr(self, "video_path", None) and getattr(self, "_video_stem", None):
+            if not self._ask_skip_video():
+                return
+            self._review_records = {}
+            self._status_label.setText(
+                f"[SKIPPED] {self._video_stem}: nothing was saved")
+        self._load_next_video()
+
+    def _ask_skip_video(self) -> bool:
+        """The question before a skip. True = skip; No is the default, and
+        what Esc or closing the box means."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Skip this video")
+        box.setText("Your answers for this video will be dropped. Skip?")
+        yes = box.addButton("Skip", QMessageBox.AcceptRole)
+        no = box.addButton("Stay on this video", QMessageBox.RejectRole)
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.exec_()
+        return box.clickedButton() is yes
 
     def _save_review(self):
         """Save all accumulated review records to the per-video file + index."""
@@ -3852,14 +3964,14 @@ The notes box travels with the video.
             # never the index. Only the shared summary is behind: this video's
             # entries are written again only when it is SAVED again -- nothing
             # retries on its own, and a video that leaves the queue after this
-            # save is never saved again. So the message asks for one more
-            # Save rather than promising a catch-up that may never come.
+            # save is never saved again. So the message says what is missing
+            # rather than promising a catch-up that may never come.
             logger.warning("%s: corpus index not updated: %s", self._video_stem, e)
             show_warning(
                 f"Your answers are saved. The shared review index was not "
-                f"updated ({e}). Press Save again in a few seconds: until this "
-                f"video is saved once more, its answers are missing from the "
-                f"shared index (the pipeline itself does not need the index).")
+                f"updated ({e}). Nothing more is needed for the pipeline, which "
+                f"does not read the index; until this video is saved once more, "
+                f"its answers are missing from the shared index only.")
 
         n_reviewed = sum(1 for s in segments if is_answered(s))
         show_info(
@@ -3929,7 +4041,9 @@ The notes box travels with the video.
     # ===================================================================
 
     def _prev_segment(self):
-        # Save current before leaving
+        # The answer on screen is kept in memory before leaving, as the
+        # forward button keeps it; nothing is written to disk on a move
+        # (block comment at the buttons in _build_ui).
         record = self._collect_answers()
         if record is not None:
             if not self._passes_double_check(record):
@@ -3940,19 +4054,6 @@ The notes box travels with the video.
         prev = self._prev_visible_idx(self._current_seg_idx)
         if prev is not None:
             self._current_seg_idx = prev
-            self._show_current_segment()
-
-    def _next_segment(self):
-        record = self._collect_answers()
-        if record is not None:
-            if not self._passes_double_check(record):
-                return   # "Take another look": stay on this segment
-            self._review_records[record["segment_num"]] = record
-        elif getattr(self, "_answer_problem", None):
-            self._tell_not_recorded()
-        nxt = self._next_visible_idx(self._current_seg_idx)
-        if nxt is not None:
-            self._current_seg_idx = nxt
             self._show_current_segment()
 
     def _load_whole_segment(self):
@@ -4073,11 +4174,9 @@ The notes box travels with the video.
         self._play_rev_btn.setEnabled(enabled)
         self._stop_btn.setEnabled(enabled)
         self._prev_seg_btn.setEnabled(enabled)
-        self._next_seg_btn.setEnabled(enabled)
         self._load_whole_seg_btn.setEnabled(enabled)
-        self._save_btn.setEnabled(enabled)
-        self._save_advance_btn.setEnabled(enabled)
-        self._save_next_video_btn.setEnabled(enabled)
+        self._record_next_btn.setEnabled(enabled)
+        self._skip_video_btn.setEnabled(enabled)
         self._flag_session_btn.setEnabled(enabled)
         self._escalate_btn.setEnabled(enabled and not self._deep_review)
         self._clear_deep_btn.setEnabled(enabled and self._deep_review)

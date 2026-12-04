@@ -105,7 +105,7 @@ def test_changing_an_answer_and_changing_it_back_saves_what_is_on_screen():
     w = _window(copy.deepcopy(saved))
     combo = w._q_widgets["_outcome_combo"]
     combo.setCurrentText("displaced_sa")
-    w._review_records[3] = W._collect_answers(w)          # Save Review stores B
+    w._review_records[3] = W._collect_answers(w)          # a move stores B
     combo.setCurrentText("retrieved")
     rec = W._collect_answers(w)
     assert rec["human"]["outcome"] == "retrieved"

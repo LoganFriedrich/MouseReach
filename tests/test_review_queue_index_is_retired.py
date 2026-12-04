@@ -31,12 +31,15 @@ def test_save_and_next_writes_no_queue_index(tmp_path, monkeypatch):
     (bundle / f"{VID}_pellet_outcomes.json").write_text(json.dumps(
         {"segments": [{"segment_num": 1, "outcome": "retrieved"}]}), encoding="utf-8")
     loaded_next = []
+    import mousereach.review.causal_review_widget as crw
+    monkeypatch.setattr(crw, "show_info", lambda *a, **k: None)
     w = types.SimpleNamespace(video_path=None, _video_stem=VID, _bundle_dir=bundle,
+                              _triage_only=False,
                               _load_next_video=lambda: loaded_next.append(True))
     old_pop = getattr(CausalReviewWidget, "_pop_from_index_if_resolved", None)
     if old_pop is not None:      # the code before the index was retired
         w._pop_from_index_if_resolved = functools.partial(old_pop, w)
-    CausalReviewWidget._save_and_next_video(w)
+    CausalReviewWidget._finish_video(w)
     assert loaded_next == [True]
     assert _no_index_under(tmp_path)
 

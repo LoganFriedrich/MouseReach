@@ -130,7 +130,8 @@ def _stub(record, answer_box, records=None, outcomes=None):
     )
     stub._ask_keep_answer = lambda text: (calls["asked"].append(text), answer_box)[1]
     stub._show_current_segment = lambda: calls.__setitem__("shown", calls["shown"] + 1)
-    stub._save_and_next_video = lambda: calls.__setitem__("saved_video", calls["saved_video"] + 1)
+    stub._finish_video = lambda: calls.__setitem__("saved_video", calls["saved_video"] + 1)
+    stub._recorded_text = lambda rec: CausalReviewWidget._recorded_text(stub, rec)
     stub._passes_double_check = lambda rec: CausalReviewWidget._passes_double_check(stub, rec)
     return stub, calls
 
@@ -144,7 +145,7 @@ def _quiet_qt(monkeypatch):
 def test_take_another_look_saves_nothing_and_stays():
     stub, calls = _stub(_record(3, "retrieved", "displaced_sa"), answer_box=False,
                         outcomes=_scores({3: DISPLACED}))
-    CausalReviewWidget._save_segment_and_advance(stub)
+    CausalReviewWidget._record_answer_and_advance(stub)
     assert len(calls["asked"]) == 1
     assert stub._review_records == {}          # nothing recorded
     assert stub._current_seg_idx == 0          # same question
@@ -155,7 +156,7 @@ def test_take_another_look_saves_nothing_and_stays():
 def test_keep_my_answer_saves_and_advances_with_a_note():
     stub, calls = _stub(_record(3, "retrieved", "displaced_sa"), answer_box=True,
                         outcomes=_scores({3: DISPLACED}))
-    CausalReviewWidget._save_segment_and_advance(stub)
+    CausalReviewWidget._record_answer_and_advance(stub)
     rec = stub._review_records[3]
     assert rec["human"]["outcome"] == "retrieved"   # never changed
     note = rec["answers"][dd.FIELD]
@@ -171,14 +172,14 @@ def test_keep_my_answer_saves_and_advances_with_a_note():
 def test_no_box_when_either_agrees_or_no_hand_score(capsys):
     stub, calls = _stub(_record(3, "retrieved", "displaced_sa"), answer_box=False,
                         outcomes=_scores({3: RETRIEVED}))
-    CausalReviewWidget._save_segment_and_advance(stub)
+    CausalReviewWidget._record_answer_and_advance(stub)
     assert calls["asked"] == [] and 3 in stub._review_records
     assert dd.FIELD not in stub._review_records[3]["answers"]
 
     # no hand-score row for this pellet: saved as usual, one line says so
     stub, calls = _stub(_record(5, "retrieved", "displaced_sa"), answer_box=False,
                         outcomes=_scores({3: RETRIEVED}))
-    CausalReviewWidget._save_segment_and_advance(stub)
+    CausalReviewWidget._record_answer_and_advance(stub)
     assert calls["asked"] == [] and 5 in stub._review_records
     out = capsys.readouterr().out
     assert "check not run" in out and "segment 5" in out

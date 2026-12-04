@@ -2,7 +2,7 @@
 
 The bench check sends a finished pellet back when the hand-scored sheet
 disagrees with the algorithm; the algorithm is usually right, so its outcome
-is pre-selected and "Save Segment + Next" means
+is pre-selected and "Record answer + next triage case" means
 "the algorithm was right". A pellet the algorithm could not decide still opens
 on "-- select outcome --".
 """

@@ -258,11 +258,48 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
 The code is `review/small_screen.py`. A window that was already open keeps
 its old layout: close the tool and open it again.
 
+### The buttons: record, go back, skip
+
+Answers are held in the window and written to disk when you **finish** the
+video. A video is either finished or nothing of it is saved.
+
+| Button | What it does | What the window says |
+|---|---|---|
+| **Record answer + next triage case >>** (deep review: **Record answer + next segment >>**) | Keeps the answer on screen and moves to the next case. Nothing is written to disk. If no outcome was picked, the case is left open and the window says so. | "Pellet N: answer recorded. It will be saved with the rest when you finish this video." (status line and pop-up note; deep review says "Segment N") |
+| the same button **on the last case** | Finishes the video: writes every recorded answer to the video's review file (and the lasting copy and the shared index), then loads the next video. | "Last triage case of this video -- saving your answers and loading the next video.", then "Saved review: k/n segments" |
+| **<< Previous triage case** (deep review: **<< Previous segment**) | Goes back one case; the answer on screen is kept the same way. Nothing is written. | -- |
+| **Skip this video (nothing saved)** | Asks "Your answers for this video will be dropped. Skip?". On "Skip" it writes nothing, forgets the answers recorded for this video in this window, and loads the next video. Answers saved in an earlier session stay on disk. | "[SKIPPED] <video>: nothing was saved" |
+| **Escalate**, **Clear -> re-enter pipeline**, **Flag Session (note)** | As before; each saves the review first (see the sections on them). Escalate and Clear are ways of finishing a video. | |
+
+Closing the window, or opening another video with Load Video, drops the
+answers recorded for the video on screen without asking.
+
+**What happens to the video after its last case.** In triage, once the saved
+review answers every triage case, the watcher's next scan takes the video out
+of the triage queue and runs the rest of the pipeline on it with your answers
+applied; nothing more to press. If cases were left open, the answered ones are
+saved, the window says how many are open, and the video stays in triage for
+them. In deep review the save releases the video when every segment is
+answered and its cuts were saved in the Re-segmentation tool; otherwise press
+Clear.
+
+**Why answers are not saved at each move.** The watcher acts on the saved
+review file whether or not a window has the video open: it releases a video
+whose triage cases are all answered, and sends a video to re-segmentation as
+soon as a saved answer names a reach outside its segment; in deep review the
+save itself writes the release marker. A save at every move would let the
+video leave the queue under the reviewer in the middle of the walk. Every
+save also rewrites the shared review index, one large file on the share that
+all reviewers' saves wait on. So a move does no disk or network work, and the
+forward button says "Record", not "Save" (`_record_answer_and_advance`,
+`_finish_video`, `_skip_video` in `review/causal_review_widget.py`; tests:
+`tests/test_review_answers_held_until_video_finished.py`).
+
 ### An answer that cannot count is not recorded
 
 Two answers can never be used for the segment they are given for, and the tool
 refuses them at the moment of answering, with a message saying why and what to
-do -- nothing is recorded for that segment, and *Save Segment + Next* stays on it:
+do -- nothing is recorded for that segment, and *Record answer + next triage case* stays on it:
 
 - **a reach outside the segment's frames** -- RECORDED and the video goes to re-segmentation on its own (see "A reach
   outside its pellet sends the video to re-segmentation" below);
@@ -383,23 +420,24 @@ cases they do nothing, and the message says why:
   the queue bundle that was on screen: Escalate says "No bundle loaded", Flag Session says "No
   bundle loaded: nothing was flagged or moved" (it writes no session note anywhere -- not in the
   queue and not beside the video you opened), and Clear says there is nothing to clear. The
-  window still knows which queue it was walking: press **Save Review + Next Video** to save the
-  review of the video you opened and go back to the next video in the queue. That review is
-  saved beside the video you opened (as the Save Review button saves it for any video opened by
-  hand), and only when you answered at least one segment; with nothing answered the window says
-  "No segments reviewed yet", writes nothing, and goes on to the queue. The queue video
-  you left counts as visited for the rest of this window's session, as it would if you had
-  moved on with Save Review + Next Video. **Why:** if the window kept the previous queue video's bundle, these buttons would move THAT video's folder under the name of the video you
+  window still knows which queue it was walking: finishing the video you
+  opened (the forward button on its last segment) saves its review and goes back to the next
+  video in the queue, and **Skip this video (nothing saved)** goes back to the queue without
+  saving. That review is saved beside the video you opened, and only when you answered at
+  least one segment; with nothing answered the window says "No segments reviewed yet", writes
+  nothing, and goes on to the queue. The queue video you left counts as visited for the rest
+  of this window's session, as it would if you had finished or skipped it; the answers
+  recorded for it and not yet saved are dropped. **Why:** if the window kept the previous queue video's bundle, these buttons would move THAT video's folder under the name of the video you
   had opened, and answers could be saved into the wrong bundle. And a session note written with no queue loaded could land in the folder of the video you had opened, which may be a
   filed folder where nothing reads it and nothing the review tools do should write.
 - **The video did not load.** When a video cannot be opened (a missing or broken file), the
   window shows the error and forgets everything it had loaded -- the previous video's answers,
   its segments and its bundle. Every button then says no video is loaded until a video loads
-  cleanly, except **Save Review + Next Video**, which stays usable when the window was walking
-  a queue: with nothing loaded it saves nothing and goes straight on to the next video in the
+  cleanly, except **Skip this video (nothing saved)**, which stays usable when the window was walking
+  a queue: with nothing loaded it asks nothing and goes straight on to the next video in the
   queue. The bundle that failed is skipped for the rest of this window's session (also when its
   video file could not be found at all). This holds for the very first bundle of a launch too:
-  if it cannot be opened, Save Review + Next Video is usable at once and moves on to the next
+  if it cannot be opened, Skip this video is usable at once and moves on to the next
   bundle, with no need to close and relaunch the window. **Why:** setting the new video's name before the load fails would let a save write the previous video's answers under the new name; and a launch whose first bundle had no video would never learn which queue it was in, so the next-video button would stay disabled.
 - **Your answers did not save.** Each of the three buttons saves the review first. If that save
   fails (the share is unreachable, a file is locked), the button shows "Your answers did not
@@ -502,7 +540,7 @@ reaches triage, so it arrives together with the video's other questions) or,
 for an older filed video, by an external check routed in with
 `mousereach-route-to-queue` --
 the outcome list opens with the **algorithm's outcome selected**, not
-`-- select outcome --`. The algorithm is usually the one that is right, so if it is, "Save Segment + Next" is all it takes, and that records
+`-- select outcome --`. The algorithm is usually the one that is right, so if it is, "Record answer + next triage case" is all it takes, and that records
 "the algorithm was right". Every other outcome stays in the list for when it is
 not. A pellet the algorithm itself could not decide still opens on
 `-- select outcome --`: there is no outcome to offer (`_make_outcome_picker`,
@@ -548,8 +586,9 @@ file per copy, so neither backup replaces the other. How a pellet is sent back:
 
 ### "Check your answer": when both the algorithm and the tray sheet disagree
 
-**When the box appears.** You pick an outcome for a pellet and save it ("Save
-Segment + Next", "Save Review", "Next Segment" or "Prev Segment"). If your
+**When the box appears.** You pick an outcome for a pellet and move on ("Record
+answer + next triage case" or "Previous triage case"; in deep review the same
+buttons say "segment"). If your
 answer disagrees with what the algorithm said for that pellet **and** with the
 tray sheet's hand score for that pellet, a box appears before anything is
 saved. It says plainly what each one said, for example:
@@ -634,7 +673,7 @@ already recorded the session flag itself; press it again when ready).
 
 Both matter before trusting `outcome_source: "human_review"` in the data.
 
-1. **Any navigation records the current segment.** "Save Segment + Next" (`:2480`), "Next Segment" (`:2939`) and "Prev Segment" (`:2930`) all call `_collect_answers()` and store the result. There is no "I did not answer this" state.
+1. **Any navigation records the current segment.** The forward button (`_record_answer_and_advance`) and the back button (`_prev_segment`) both call `_collect_answers()` and keep the result in the window; it reaches the disk when the video is finished. There is no "I did not answer this" state.
 2. **`_collect_answers` starts from the algorithm's values.** It initialises `human_outcome = seg["outcome"]` and `human_causal_reach = seg["causal_reach"]` (`:2299-2300`) and only replaces them where the reviewer actively picked something. The reach picker also pre-selects the candidate nearest the interaction frame (`:1946-1955`).
 
 The consequence: clicking past a `reach_uncertain` segment without touching anything writes a record whose `human.outcome` is the algorithm's outcome and whose `human.causal_reach` is the pre-selected reach -- a confirmation of the highlighted reach, by design.

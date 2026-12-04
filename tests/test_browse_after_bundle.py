@@ -106,7 +106,7 @@ def test_a_failed_load_forgets_the_previous_video(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------------------
 # The queue survives Browse and a failed load: only the bundle is forgotten.
-# These call the REAL _load_next_video / _save_and_next_video / _flag_session;
+# These call the REAL _load_next_video / _finish_video / _skip_video / _flag_session;
 # only the video decoding, the priority order and the eligibility check are
 # stood in for, so the queue walk itself is what is tested.
 # ---------------------------------------------------------------------------
@@ -129,7 +129,9 @@ class _QueueWindow:
     _pending_dir = crw.CausalReviewWidget._pending_dir
     _review_root = crw.CausalReviewWidget._review_root
     _load_next_video = crw.CausalReviewWidget._load_next_video
-    _save_and_next_video = crw.CausalReviewWidget._save_and_next_video
+    _finish_video = crw.CausalReviewWidget._finish_video
+    _skip_video = crw.CausalReviewWidget._skip_video
+    _triage_only = False
     _pick_eligible = crw.CausalReviewWidget._pick_eligible
     _review_pool_paths = crw.CausalReviewWidget._review_pool_paths
     _flag_session = crw.CausalReviewWidget._flag_session
@@ -150,13 +152,18 @@ class _QueueWindow:
         self._video_label = _Recorder()
         self._progress = _Recorder()
         self._notes_edit = SimpleNamespace(toPlainText=lambda: "")
-        self._save_next_video_btn = _Button()
+        self._skip_video_btn = _Button()
         self._broken = set(broken)
         self.loaded = []
         self.saves = []
+        self.asked = []
+
+    def _ask_skip_video(self):
+        self.asked.append(self._video_stem)
+        return True
 
     def _enable_controls(self, enabled):
-        self._save_next_video_btn.setEnabled(enabled)
+        self._skip_video_btn.setEnabled(enabled)
 
     def _load_video(self, path):
         if path.stem in self._broken:
@@ -217,7 +224,7 @@ def test_next_video_after_browse_goes_back_to_the_queue(tmp_path, monkeypatch):
     w._browse_video()
     assert w._bundle_dir is None
 
-    w._save_and_next_video()
+    w._finish_video()
 
     # The browsed video's review was saved, then the queue was taken up again:
     # the next bundle, not the one left by Browse.
@@ -235,11 +242,12 @@ def test_after_a_failed_load_next_video_skips_the_bundle_that_failed(tmp_path, m
 
     assert w._video_stem is None and w._bundle_dir is None
     # The next-video button stays usable: the queue is still known.
-    assert w._save_next_video_btn.enabled
-    assert any("Save Review + Next Video" in m for _, m in msgs)
+    assert w._skip_video_btn.enabled
+    assert any("Skip this video (nothing saved)" in m for _, m in msgs)
 
-    w._save_and_next_video()
+    w._skip_video()
 
+    assert w.asked == []                         # nothing loaded: nothing to drop, no question
     assert w.saves == []                         # nothing was loaded, nothing saved
     assert w.loaded == [(NEW, pending / NEW)]    # the failed bundle was skipped
     assert w._bundle_dir == pending / NEW
@@ -296,9 +304,9 @@ def test_a_first_bundle_with_no_video_does_not_strand_the_queue(tmp_path, monkey
 
     assert w.loaded == [] and w._bundle_dir is None
     assert any("Could not open review bundle" in m for _, m in msgs)
-    assert w._save_next_video_btn.enabled
+    assert w._skip_video_btn.enabled
 
-    w._save_and_next_video()
+    w._skip_video()
 
     assert w.saves == []
     assert w.loaded == [(NEW, pending / NEW)]

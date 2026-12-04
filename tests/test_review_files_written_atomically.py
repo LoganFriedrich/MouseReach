@@ -828,11 +828,12 @@ def test_a_passing_sharing_refusal_on_the_lock_is_waited_out(tmp_path, monkeypat
     assert json.loads(target.read_text(encoding="utf-8")) == {"x": 1}
 
 
-def test_a_skipped_index_update_asks_for_another_save(review_roots, monkeypatch):
+def test_a_skipped_index_update_promises_no_catch_up(review_roots, monkeypatch):
     """When the index cannot be updated the window must not promise that it
     catches up by itself: nothing retries, and a video that leaves the queue
-    after this save is never saved again. The warning asks for one more Save,
-    and that Save does write the video's index entries."""
+    after this save is never saved again. The warning says the entries are
+    missing until the video is saved once more (the window has no plain save
+    button to ask for), and a later save does write them."""
     import mousereach.review.causal_review_widget as crw
     from mousereach.review import causal_review_io as cio
     monkeypatch.setattr(cio, "INDEX_LOCK_POLL_S", 0.02)
@@ -854,12 +855,12 @@ def test_a_skipped_index_update_asks_for_another_save(review_roots, monkeypatch)
         data_saved=SimpleNamespace(emit=lambda *a: None))
     crw.CausalReviewWidget._save_review(window)
     assert len(warnings) == 1
-    assert "Save again" in warnings[0]
+    assert "saved once more" in warnings[0]
     assert "next time" not in warnings[0]          # no promise of a catch-up
     index_path = review_roots.records / "causal_review_index.json"
     assert not index_path.exists()
 
-    # The lock clears; the Save the warning asks for writes the entries.
+    # The lock clears; the next save of the video writes the entries.
     lock.unlink()
     warnings.clear()
     crw.CausalReviewWidget._save_review(window)
