@@ -6137,8 +6137,10 @@ copy of the video, wherever the file picked in Browse sits. Nothing is pushed in
 - A video in the filed tree, or whose watcher state is filed (`archived`, `outdated`): filed means
   done. A filed video is run again with "Re-run video" on the dashboard or the version re-run.
 - A video held in a review queue (a live triage or deep-review bundle -- checked by the video's
-  name, so a stray copy elsewhere is refused too -- or a state `triage` / `deep_review`): it goes
-  on by itself once reviewed. The tab does not rewrite the bundle's algorithm outputs under the reviewer.
+  name, so a stray copy elsewhere is refused too -- or a state `triage` / `deep_review`) whose
+  review is not finished. One whose review is finished is taken back by the watcher's own return
+  scan and run (see "run chosen videos takes back one finished review"). The run does not rewrite
+  the bundle's algorithm outputs under the reviewer.
 - A crystallized video (locked for a publication).
 - A video the watcher on this machine has no record of and that is not waiting in the posed folder.
 - A video with no pose yet, a quarantined one, or one this machine has no file for.
@@ -7151,7 +7153,7 @@ WHAT HOLDS NOW.
 A person must be able to run everything by hand, easily, from the window and the command line, with the same steps as the watcher.
 
 - The Run Pipeline tab has two buttons. "Run the pipeline now" runs everything waiting (one pass of this machine's watcher, as before; the same as `mousereach-watch --once`). "Run chosen videos..." asks for video files and runs each one now through the watcher's own handlers for that video (watcher/run_one.py: run_chosen_videos, the code the Run All Steps tab ran for one video); `mousereach-run-videos <file> ...` is the same from a terminal. Each chosen video ends filed, held in a review queue (with why), not run (with why), or failed (with the error); the tab lists one line per video.
-- What is not run, and why: a filed video (filed results are final; a person reopens one only with an explicit command such as the dashboard's "Re-run video"), a video held in a review queue (it goes on by itself once its review is finished), a crystallized video, a video the watcher does not know, and anything while a watcher already runs on this machine.
+- What is not run, and why: a filed video (filed results are final; a person reopens one only with an explicit command such as the dashboard's "Re-run video"), a video held in a review queue whose review is not finished (one whose review is finished is taken back and run: see "run chosen videos takes back one finished review"), a crystallized video, a video the watcher does not know, and anything while a watcher already runs on this machine.
 - On a single machine (watcher.mode "standalone"), a chosen video that has no pose yet is posed first by the machine's posing half, with that half's own handlers (adopt the single, pose it, hand the pose on), and a chosen multi-animal recording in Unanalyzed/Multi-Animal is cut first (the posing half's own cut), then each of its videos is run. A recording that has not yet stopped changing for the stability wait is not cut yet, and says so.
 - Retired: the greyed-out "Select Specific Files...", "Clear Selection" and "Reprocess All..." buttons (Reprocess All deleted every segments, reaches and outcomes file in Processing, a person's cuts included, and is not brought back), and the Run All Steps tab (Run chosen videos does the same for one or many). pipeline/run_all.py stays as a thin name for scripts; it calls run_one_video.
 - After a release, the person is told how the video gets back: every release message (Clear in the review tool, "Release finished" on the Review Queues tab, `mousereach-review-release --clear`) now ends "It goes back into the pipeline at the next pass: by itself within about 2 minutes when the automatic watcher runs; otherwise press 'Run the pipeline now' ... (or run mousereach-watch --once)" (review/after_release.py). WHY: they said only "the watcher picks it up", which on a machine where nobody runs the watcher was never true.
@@ -7457,3 +7459,59 @@ says how to check the path against a running watcher's.)
 Tests: `tests/test_no_watcher_database_yet_says_what_to_press.py`; the old pin "refused and none
 is created" in `tests/test_run_all_steps_runs_the_watcher.py` was changed on purpose and states
 the new rule; `tests/test_tools_never_create_a_decoy_watcher_db.py` still holds for the tools.
+
+
+## run chosen videos takes back one finished review
+
+**What was wrong.** On a machine where nobody runs the automatic watcher, a video a person had
+finished reviewing came back into the pipeline only through a whole pass (**Run the pipeline
+now**), which first works through everything else that waits -- on a single machine, a posing
+backlog of hours. **Run chosen videos...** refused every video in a review queue, finished or not,
+with "It goes on by itself once its review is finished": the review WAS finished, and with no
+watcher nothing moved it.
+
+**What holds now.** Choose the video with **Run chosen videos...** (the file in its queue folder,
+any copy of it, or just its name with `mousereach-run-videos <video name>`):
+
+- its review is finished -> it is taken back into Processing and run now, from the step it was
+  held at, with every later check; it ends filed, or held again if something new needs a person;
+- its review is not finished -> nothing is moved and the line says why, in the return scan's own
+  words: how many pellets are still to answer, that its cuts were not set since it arrived
+  ("not re-segmented: ..."), that it has not been released, or that its return was refused (with
+  the log line that says why) -- and names the Review Queues tab;
+- its bundle is still being built (its files are in the queue's `.incoming` folder, where a route
+  into the queue assembles them) -> nothing is run or moved, and the line says exactly that: there
+  is no review to finish yet, and a route in progress is never raced.
+
+A file picked from a folder that is only a leftover kept for a person (it holds the note
+`LEFT_FOR_A_PERSON.json`) does not hold the video: the run goes by the watcher's record and works
+on the watcher's own copy, and that folder is not touched.
+
+**The words cost the automatic watcher nothing.** The scan builds a per-video sentence only for a
+caller that asked for one (`said=`); on the watcher's own scan none is built.
+
+**How, and why this way.** There is still ONE way a video leaves a review queue: the watcher's
+return scan (`review_return.scan_review_queues`). It takes an "only these videos" filter
+(`only=[...]`), and the chosen-video run calls it for the chosen video
+(`run_one._take_back_from_review`). So the finished-review test, the claim against a second mover,
+the all-or-nothing move and the resume point are the watcher's; `run_one` moves no file. A second
+set of rules for a by-hand return could have re-run a video under a reviewer.
+
+A filtered call does to its videos what the unfiltered scan does to them (including the scan's own
+moves of an unfinishable triage bundle to re-segmentation), and for every other video it is a
+no-op: other bundles are passed over before the budget count (not deferred, not read); the status
+cache is not pruned (pruning by what a one-video call saw would drop every other video's cached
+status); the unfinished-route repair does not run. The wait after an earlier refused return is
+forgotten for the chosen video first, because a person choosing it is asking for the return to be
+tried now.
+
+**The automatic watcher's scan is unchanged.** Its call has no filter: same cap per scan, same
+cache pruning, same unfinished-route repair, same waits.
+
+**What is unchanged.** A video is still never run beside a running watcher, with a stop requested,
+while paused, or on a role that does not analyse; those checks now come before the queue question
+instead of after it. On a single machine a queued video is not handed to the posing half.
+
+Where it lives: `watcher/review_return.py` (`scan_review_queues` `only=` / `said=`,
+`forget_return_backoffs`), `watcher/run_one.py` (`_take_back_from_review`, `where_refusal`).
+Tests: `tests/test_run_chosen_takes_back_one_finished_review.py`.

@@ -131,9 +131,10 @@ long time for many videos; the tab shows what is happening.
 
 To run only some videos: **Run chosen videos...** on the same tab (pick the
 files), or `mousereach-run-videos <file> <file> ...`. A video that has no pose
-yet is posed first; a recording is cut first. A video that is already filed is
-not run again (filed results are final), and one held for review waits for its
-review; the tab says so for each.
+yet is posed first; a recording is cut first. A video you have finished
+reviewing is taken back from its review queue and run. A video that is already
+filed is not run again (filed results are final), and one whose review is not
+finished waits for it; the tab says so for each, with what is still open.
 
 The automatic watcher (`mousereach-watch`, or **Start** on the Watcher Control
 tab) does the same continuously, picking up new videos by itself. You do not
@@ -155,7 +156,11 @@ Your answers are final: the program uses them and does not ask again.
 **Then press Run the pipeline now again.** A reviewed video goes back into the
 pipeline at the next pass: on a machine without the automatic watcher, that
 pass is your press (the release message says so). It is then finished and
-filed, or held again if something new needs you.
+filed, or held again if something new needs you. To take back just one video
+without running everything else that waits, choose it with **Run chosen
+videos...** (or `mousereach-run-videos <video name>`): if its review is
+finished it is taken back and run now; if not, the line says what is still
+open.
 
 ## 7. Export the results
 
@@ -211,6 +216,6 @@ Per-reach kinematics: `REACH_KINEMATIC_DATA_DICTIONARY.md`.
 | "No GPU available for DLC inference" | The graphics card, driver, CUDA or cuDNN is missing. Posing needs it. |
 | "DLC config not found" | The model path in setup is wrong: run `mousereach-setup` again. |
 | "nas_root ... has no pipeline_versions.json" | The pipeline folder was not built: run `mousereach-setup` again and answer yes to "only machine". |
-| A reviewed video did not come back | Press **Run the pipeline now** (or `mousereach-watch --once`): without the automatic watcher, nothing takes it back until you do. |
+| A reviewed video did not come back | Press **Run the pipeline now** (or `mousereach-watch --once`), or choose the video with **Run chosen videos...**: without the automatic watcher, nothing takes it back until you do. If its review is not finished, **Run chosen videos...** says what is still open. |
 | The export says "Nothing exported" | No video is filed yet: check the Review Queues tab for videos waiting for you. |
 | `mousereach-watch-status` | Counts of videos by state, failures with their reasons. |

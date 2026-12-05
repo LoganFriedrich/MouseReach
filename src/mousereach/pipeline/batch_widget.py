@@ -31,9 +31,11 @@ through the same steps, now (watcher/run_one.py: run_chosen_videos -- the
 watcher's own handlers for that one video, as the old Run All Steps tab did).
 On a single machine (``standalone``) a chosen video that has no pose yet is
 posed first by the machine's posing half, and a chosen multi-animal recording
-in the intake folder is cut first and each of its videos run. A filed video, a
-video held in a review queue and a crystallized one are refused with the
-reason (filed means final; a held video goes on once its review is finished).
+in the intake folder is cut first and each of its videos run. A video in a
+review queue whose review is finished is taken back and run (the watcher's own
+return scan, for that video only). A filed video, a video whose review is not
+finished and a crystallized one are refused with the reason (filed means
+final; an unfinished review is finished from the Review Queues tab).
 
 No automatic watcher has to be running. The pass refuses to start, with the
 reason shown, where the watcher itself would not start work: another watcher
@@ -153,11 +155,13 @@ SELECTION_NOTE = (
     "chosen videos...\" asks for video files and runs each one now, through the "
     "same steps with every check (on a single machine a video with no pose yet is "
     "posed first, and a multi-animal recording in the intake folder is cut "
-    "first). A filed video, a video held in a review queue and a crystallized one "
-    "are not run, and the reason is shown: filed results are final, and a held "
-    "video goes on by itself once its review is finished. After you finish a "
-    "review, press \"Run the pipeline now\" to take the video back (the automatic "
-    "watcher does it by itself). Same as: mousereach-watch --once (everything) and "
+    "first). After you finish a review, press \"Run the pipeline now\" to take "
+    "every finished video back, or choose that video with \"Run chosen "
+    "videos...\" to take back just that one (the automatic watcher, when it "
+    "runs, does it by itself). A filed video, a video whose review is not "
+    "finished and a crystallized one are not run, and the reason is shown: filed "
+    "results are final, and an unfinished review is finished from the Review "
+    "Queues tab. Same as: mousereach-watch --once (everything) and "
     "mousereach-run-videos <file> ... (chosen)."
 )
 

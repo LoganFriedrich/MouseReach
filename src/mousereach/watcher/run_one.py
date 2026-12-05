@@ -28,9 +28,11 @@ WHAT IS REFUSED (nothing is run or moved; the reason is shown)
   * a video inside the filed tree, or whose watcher record says it is filed
     ('archived', 'outdated'): filed means done; a filed video is run again
     with the dashboard's "Re-run video" or the version re-run;
-  * a video held in a review queue (a live triage or deep-review bundle, or a
-    record saying 'triage'/'deep_review'): it goes on by itself once the
-    review is finished;
+  * a video held in a review queue whose review is NOT finished (a live
+    triage or deep-review bundle the watcher's return scan does not take
+    back): the refusal gives the scan's own reason and names the Review
+    Queues tab. A video whose review IS finished is taken back and run --
+    see "A VIDEO IN A REVIEW QUEUE" below;
   * a crystallized (publication-locked) video;
   * a video the watcher on this machine does not know and that is not waiting
     in the posed folder (it has no record to run);
@@ -63,6 +65,22 @@ the whole run), no stop request, not paused. The hand-score holds this
 machine already has are read first (``_restore_score_waits``), so this run
 neither re-analyses a held video in full nor drops the other held videos from
 this machine's list.
+
+A VIDEO IN A REVIEW QUEUE: taken back if its review is finished. On a machine
+where nobody runs the automatic watcher, a reviewed video came back only
+through a whole pass ("Run the pipeline now"), behind everything else waiting
+-- on a single machine, hours of posing. This run refused every queued video,
+finished or not, saying it "goes on by itself", which without a watcher it
+never does. Now, for a chosen video with a live bundle, the run calls the
+watcher's own return scan for THAT video only
+(``review_return.scan_review_queues(..., only=[video])``): the same
+finished-review test, the same claim against a second mover, the same
+all-or-nothing move, the same resume point. If the scan took the video back,
+its row says 'processing' and the run goes on as for any video. If not, the
+bundle is as it was and the run is refused with the scan's reason (pellets
+still to answer, cuts not set since it arrived, not released, a return that
+was refused) and the tab to finish it on. This module moves no file itself,
+so a bundle is never changed under a reviewer by a second set of rules.
 
 THE WATCHER DATABASE IS SETTLED FIRST (``_database_refusal``), before the
 posing half poses anything and before a recording is cut. A machine where
@@ -212,10 +230,27 @@ def queue_holding(video_id: str) -> Optional[str]:
     return None
 
 
+def _published_in_queue(video_id: str) -> bool:
+    """True when ``video_id`` has a live bundle in a review queue's own
+    folder (where a reviewer finds it and the return scan looks), not only
+    in the queue's build folder (``.incoming``)."""
+    from mousereach.config import Paths
+    from mousereach.watcher.review_routing import is_queue_bundle
+    return any(root and is_queue_bundle(Path(root) / video_id)
+               for root in (getattr(Paths, "DEEP_REVIEW", None),
+                            getattr(Paths, "TRIAGE_REVIEW", None)))
+
+
 def where_refusal(video) -> Optional[str]:
     """Why the chosen file's place alone rules the run out, or None.
-    Read before anything is opened: the filed tree and the review queues."""
-    from mousereach.config import Paths
+    Read before anything is opened: the filed tree.
+
+    A video in a review queue is NOT refused here any more (it was, finished
+    or not). Whether its review is finished is the return scan's question,
+    asked in _drive once the run holds the lock and has its database
+    (_take_back_from_review); every check in between -- the machine's role, a
+    running watcher, a stop request, the lock -- applies to a queued video
+    as to any other."""
     from mousereach.pipeline.analyzed_tree import filed_tree_refusal
     p = Path(str(video))
     video_id = video_id_of(video)
@@ -224,16 +259,77 @@ def where_refusal(video) -> Optional[str]:
                 f"means done: its results are not run again here. To run a filed "
                 f"video again use \"Re-run video\" on the dashboard, or the "
                 f"version re-run (mousereach-version-check --mark).")
-    for root in (getattr(Paths, "TRIAGE_REVIEW", None), getattr(Paths, "DEEP_REVIEW", None)):
-        if p.suffix and _inside(p.parent, root):
-            return (f"{video_id} is in a review queue ({p.parent}). It goes on by "
-                    f"itself once its review is finished; open it from the Review "
-                    f"Queues tab.")
-    held = queue_holding(video_id)
-    if held:
-        return (f"{video_id} is held in the {held} queue. It goes on by itself once "
-                f"its review is finished; open it from the Review Queues tab.")
     return None
+
+
+class _ReturnLogCatch(logging.Handler):
+    """Keeps what the return scan logs about one video at WARNING or above,
+    so a refused return's reason (logged as "Return <video>: ...") can be put
+    into the refusal a person reads."""
+
+    def __init__(self, video_id: str):
+        super().__init__(level=logging.WARNING)
+        self.video_id = video_id
+        self.lines = []
+
+    def emit(self, record):
+        try:
+            msg = record.getMessage()
+            if self.video_id in msg:
+                self.lines.append(msg)
+        except Exception:
+            pass
+
+
+def _take_back_from_review(video_id: str, orch, db) -> Optional[str]:
+    """For a chosen video with a live bundle in a review queue: have the
+    watcher's own return scan take it back if its review is finished. None
+    when it is no longer held (the caller goes on with its row); else why it
+    is not run, with the scan's reason. Moves nothing itself (module
+    docstring, "A VIDEO IN A REVIEW QUEUE").
+
+    The wait after an earlier refused return is forgotten for this video
+    first: a person choosing it is asking for the return to be tried now
+    (review_return.forget_return_backoffs)."""
+    held = queue_holding(video_id)
+    if not held:
+        return None
+    if not _published_in_queue(video_id):
+        # Only in the queue's build folder: a route into the queue is putting
+        # it there right now, or stopped part-way. The return scan does not
+        # look at build folders, so "its review is not finished" would be
+        # untrue -- there is no review to finish yet. Nothing is touched: a
+        # route in progress must not be raced, and the files there are the
+        # video's only copy.
+        return (f"{video_id} is being put into the {held} queue: its files are still "
+                f"in that queue's build folder (.incoming), not yet where a reviewer "
+                f"finds them. Nothing was run or moved. Run it here again in a few "
+                f"minutes. If it is still there after half an hour the route did not "
+                f"finish: the watcher log names the folder, and a person has to look "
+                f"at it (nothing moves or deletes those files by itself).")
+    from mousereach.watcher import review_return
+    said: Dict[str, str] = {}
+    catch = _ReturnLogCatch(video_id)
+    scan_logger = logging.getLogger(review_return.__name__)
+    scan_logger.addHandler(catch)
+    try:
+        review_return.forget_return_backoffs([video_id])
+        review_return.scan_review_queues(db, orch.processing_dir,
+                                         only=[video_id], said=said)
+    except Exception as e:
+        logger.warning(f"review-return scan for {video_id} failed: {e}")
+        said[video_id] = f"the check of its review could not run ({e})"
+    finally:
+        scan_logger.removeHandler(catch)
+    still = queue_holding(video_id)
+    if not still:
+        return None
+    why = said.get(video_id) or "its review is not finished"
+    if "refused" in why and catch.lines:
+        why = f"{why} -- {catch.lines[-1]}"
+    return (f"{video_id} is held in the {still} queue and was not run: {why}. Finish "
+            f"its review from the Review Queues tab, then run it here again (or "
+            f"press 'Run the pipeline now', which takes back every finished review).")
 
 
 def state_refusal(row: dict) -> Optional[str]:
@@ -390,7 +486,9 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
             why = _database_refusal(lock)
             if why:
                 return _refuse(why)
-            if single_machine:
+            # A video in a review queue has its pose already (it was analysed
+            # before it was held); the posing half is not asked to look for it.
+            if single_machine and not queue_holding(video_id):
                 why = _pose_on_this_machine(video_id, full_cfg, _p)
                 if why:
                     return _refuse(why)
@@ -433,6 +531,12 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
     # only when it did not run -- once per run, never twice.
     if not _put_back_interrupted_work(orch):
         orch._score_waits = orch._restore_score_waits()
+
+    # In a review queue: taken back by the watcher's own return scan if its
+    # review is finished, refused with the scan's reason if not.
+    why = _take_back_from_review(video_id, orch, db)
+    if why:
+        return _refuse(why)
 
     row = db.get_video(video_id)
     if row is None and orch.staging_dir:
@@ -749,10 +853,11 @@ def main(argv=None) -> int:
                      "check, hand-score comparison when hand scores are set up, review "
                      "gate, kinematics, filing). On a single machine a video with no pose "
                      "yet is posed first, and a multi-animal recording in the intake "
-                     "folder is cut first. Not run (the reason is printed): a filed video "
-                     "(filed is final), a video held in a review queue, a crystallized "
-                     "one, or anything while a watcher runs on this machine. Everything "
-                     "waiting: mousereach-watch --once."))
+                     "folder is cut first. A video in a review queue whose review is "
+                     "finished is taken back and run. Not run (the reason is printed): a "
+                     "filed video (filed is final), a video whose review is not finished, "
+                     "a crystallized one, or anything while a watcher runs on this "
+                     "machine. Everything waiting: mousereach-watch --once."))
     ap.add_argument("videos", nargs="+", help="video files (or video names)")
     args = ap.parse_args(argv)
     bad = 0
