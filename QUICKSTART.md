@@ -66,6 +66,14 @@ mousereach "C:\path\to\your\video.mp4"
 ### Reviewing
 
 Open the **Review Queues** tab in `mousereach` (or run `mousereach-review-tool`).
+
+**Without the automatic watcher** the whole route is two tabs: **2 - Run
+Pipeline** (press **Run the pipeline now**, or **Run chosen videos...** for the
+files you pick) and **Review Queues** (answer what the pipeline could not
+decide). After reviewing, go back to **2 - Run Pipeline** and press **Run the
+pipeline now** again: nothing takes a reviewed video back by itself unless the
+automatic watcher is running. See docs/STANDALONE_LAB.md for the walkthrough.
+
 The old review-only mode, `mousereach --reviews`, is retired: it opened the old
 whole-video Review Tool, which saved corrections into the algorithm's own files,
 where the next run erased them. It now prints a note and opens the usual tabs.
@@ -75,11 +83,16 @@ on its own: `mousereach-segment-review`, `mousereach-review-pellet-outcomes`
 and `mousereach-review-reaches` (the "Step 2b/3b/4b" names below are what these
 screens were called as tabs of the retired Review Tool; the launcher no longer
 has those tabs). Saving one marks
-that step "validated"; when you run the steps by hand, without the watcher,
-that is how you sign off a step that triage flagged for review. Saving in
+that step "validated" in that step's own file. These screens and the per-step
+commands (`mousereach-segment`, `mousereach-detect-reaches`,
+`mousereach-detect-outcomes` and their `triage` / `advance` commands) are for
+looking at one step's output; they are **not** a route to filed results. They
+skip the quality check, the hand-score comparison, the review gate and the
+review queues. With the current outcome detector they do not get a video to the state filing needs: `mousereach-triage-outcomes` marks every video for review, `mousereach-review-pellet-outcomes` stops with an error on the detector's output, and the three `advance` commands stop with an error.
+To produce results, use the two tabs above. Saving in
 `mousereach-segment-review` also marks the cuts as a person's (a re-run of
 segmentation keeps them) and removes the old reaches, outcomes and kinematics
-files of that video into an `_archived` folder, so run those steps again.
+files of that video into an `_archived` folder.
 
 ---
 

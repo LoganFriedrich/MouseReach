@@ -55,7 +55,7 @@ walkthroughs of the review tools themselves.
 - [Analysis Dashboard](#analysis-dashboard) -- `mousereach-build-database`
 - [Data Explorer (pre-computed statistics database)](#data-explorer-pre-computed-statistics-database) -- `mousereach-build-explorer`, `mousereach-explore`
 - [Database Sync - optional sync to a central database](#database-sync-optional-sync-to-a-central-database) -- `mousereach-sync`, `mousereach-sync-watch`, `mousereach-sync-status`
-- [Watcher - Automated pipeline orchestration](#watcher-automated-pipeline-orchestration) -- `mousereach-watch`, `mousereach-watch-status`, `mousereach-watch-reprocess`, `mousereach-watch-quarantine`, `mousereach-watch-unresolvable`, `mousereach-watch-prioritize`, `mousereach-watch-process-animal`, `mousereach-watch-info`, `mousereach-watch-toggle`, `mousereach-watch-recorders`, `mousereach-send-recordings`, `mousereach-recording-issue`
+- [Watcher - Automated pipeline orchestration](#watcher-automated-pipeline-orchestration) -- `mousereach-watch`, `mousereach-run-videos`, `mousereach-watch-status`, `mousereach-watch-reprocess`, `mousereach-watch-quarantine`, `mousereach-watch-unresolvable`, `mousereach-watch-prioritize`, `mousereach-watch-process-animal`, `mousereach-watch-info`, `mousereach-watch-toggle`, `mousereach-watch-recorders`, `mousereach-send-recordings`, `mousereach-recording-issue`
 - [Version tracking and reprocessing](#version-tracking-and-reprocessing) -- `mousereach-version-check`, `mousereach-reconcile`, `mousereach-aspa-import-collages`, `mousereach-backfill-kinematic-versions`, `mousereach-version-index-build`, `mousereach-version-index-status`, `mousereach-crystallize`, `mousereach-uncrystallize`
 - [Backup watcher](#backup-watcher) -- `mousereach-backup`
 - [Archive migration - One-time Sort/ -> project/cohort restructure](#archive-migration-one-time-sort-project-cohort-restructure) -- `mousereach-migrate-archive`
@@ -1913,6 +1913,74 @@ Before it starts working it checks two things (watcher/singleton.py):
   the stop or update that left it is finished. (A flag created while the
   watcher RUNS is the normal way to stop it: it finishes the current item and
   exits with code 0.)
+
+### `mousereach-run-videos`
+
+*Run chosen videos now through the watcher's own steps (the command-line twin of "Run chosen videos..." on the Run Pipeline tab). Written by hand; a regenerated file must keep it.*
+
+```
+usage: mousereach-run-videos [-h] videos [videos ...]
+
+Run chosen videos now, through the watcher's own steps and checks (take in,
+segmentation, reaches, outcomes, causal reach, quality check, hand-score
+comparison when hand scores are set up, review gate, kinematics, filing). On a
+single machine a video with no pose yet is posed first, and a multi-animal
+recording in the intake folder is cut first. A video in a review queue whose
+review is finished is taken back and run. Not run (the reason is printed): a
+filed video (filed is final), a video whose review is not finished, a
+crystallized one, or anything while a watcher runs on this machine. Everything
+waiting: mousereach-watch --once.
+
+positional arguments:
+  videos      video files (or video names)
+
+options:
+  -h, --help  show this help message and exit
+```
+
+No automatic watcher has to be running; this command and `mousereach-watch --once`
+are the two by-hand ways to run the pipeline, and both run the watcher's own code.
+It runs on the processing machine or on a single machine (`watcher.mode`
+`processing_server` or `standalone`).
+
+A video is named by a file (any copy of it: the name is what counts) or by its
+name alone, for example `mousereach-run-videos 20250704_ABC0101_P1`.
+
+One line is printed per video, and the exit code is 1 when any video was neither
+filed nor held:
+
+| Line | Meaning | What to do |
+|---|---|---|
+| `[OK] <video>: filed` | it passed every check and is in Analyzed | nothing |
+| `[HELD] <video>: ...` | it is in a review queue, or waits in Processing (for its hand scores, or for a queue folder to be cleared) | the line names the Review Queues tab and the press that takes the video back afterwards |
+| `[NOT RUN] <video>: ...` | nothing was run or moved | the line says why and what to do |
+| `[FAIL] <video>: ...` | a step failed | run it again with this command (a failed video gets its retries back and is run at once), or let `mousereach-watch --once` retry it an hour after it failed |
+
+What the command does before it runs anything, in this order:
+
+1. **The role, a running watcher, a stop request, the lock.** Refused on a machine
+   that does not analyse, beside a running watcher (it does the video itself; "Put
+   first" on the Run Pipeline tab moves its animal ahead), and while
+   `watcher_stop.flag` is waiting. A login with no settings file or no role is sent
+   to `mousereach-setup`.
+2. **The watcher database.** Named in the settings but not made yet (no pass has run
+   on this machine): the command makes it, at the path every tool uses, while it
+   holds the one-watcher lock. A login that cannot name the database, and a file
+   that is there but cannot be opened, are refused with the reason; nothing is made.
+3. **What an interrupted run left mid-step** (a video left in `archiving`, a pose in
+   `dlc_running`, a recording in `cropping`) is put back in the queue, as at a
+   watcher start, while the command holds the lock.
+4. **A video in a review queue** is handed to the watcher's own return scan, for that
+   video only. Review finished: it is taken back into Processing and run. Not
+   finished: `[NOT RUN]` with the scan's reason (pellets still to answer, cuts not
+   set since it arrived, not released, a return that was refused) -- nothing is
+   moved.
+5. **A video parked because its files were missing** when the watcher looked is taken
+   in if its video and pose are in the posed folder now.
+
+Then the watcher's own handlers run for that video: take in, analyse, file. The run
+stops where the watcher would stop it (filed, held, failed, or blocked by a stop
+request, a pause or a shared drive that is away -- the line says which).
 
 ### `mousereach-watch-status`
 

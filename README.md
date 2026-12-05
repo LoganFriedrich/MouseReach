@@ -89,13 +89,25 @@ Launch with `mousereach` command. Available tabs:
 | A pellet's outcome or causal reach | Review window (`mousereach-review-tool`, or Review Queues tab) | `{video}_causal_review.json` (a review record the watcher reads) |
 | Segment cuts | Segmentation Fixer (`mousereach-fix-segmentation`), or the boundary review screen (`mousereach-segment-review`) | `{video}_segments.json`, marked as a person's cuts (both save the same way) |
 | Reach frames, or a full frame-by-frame record | GT Tool (`mousereach-gt`) | `{video}_unified_ground_truth.json` |
-| Sign off reaches or outcomes by hand (no watcher) | Per-step review screen (`mousereach-review-reaches`, `mousereach-review-pellet-outcomes`) | That step's own file, marked `validation_status: "validated"` |
+| Look at one step's reaches or outcomes on their own (not a route to filed results; see "Running without the automatic watcher") | Per-step review screen (`mousereach-review-reaches`, `mousereach-review-pellet-outcomes`) | That step's own file, marked `validation_status: "validated"` |
 
 The old "Step 3 - Review Tool" tab is gone (`mousereach --reviews` and `mousereach-review-legacy` print a note instead): it saved corrections into all three algorithm output files, where the next run erased them and the watcher never saw them.
 
 The boundary review screen (`mousereach-segment-review`) saves a person's cuts exactly as the Segmentation Fixer does: they are kept by every later segmentation run, the reaches, outcomes and kinematics computed from the old cuts are archived and removed (run those steps again), and answers given on the old cuts stand only on pellets whose frames did not move (the rest are dropped; such a pellet goes to triage only if the re-run algorithms flag it). It writes nothing for a filed or publication-locked video or one in the triage queue, and says why (docs/REVIEW_TOOLS.md, "Review Tool (retired) and the per-step review screens").
 
-The other per-step review commands (`mousereach-review-reaches`, `mousereach-review-pellet-outcomes`) still save into that step's own file and mark it validated. That is how a person running the steps by hand, without the watcher, signs off a step triage flagged. Know its limit: a later run of the same step writes the file again from the algorithm, so a correction saved there lasts only until that step is run again. With the watcher, review from the Review Queues tab instead.
+The other per-step review commands (`mousereach-review-reaches`, `mousereach-review-pellet-outcomes`) still save into that step's own file and mark it validated. Know their limit: a later run of the same step writes the file again from the algorithm, so a correction saved there lasts only until that step is run again, and the watcher never reads it. They are for looking at one step's output, not for producing results: review from the Review Queues tab.
+
+### Running without the automatic watcher
+
+You do not need the automatic watcher. The route that takes a video from recording to filed results by hand is two tabs of the `mousereach` window:
+
+1. **2 - Run Pipeline**: press **Run the pipeline now** (everything waiting; the same as `mousereach-watch --once`), or **Run chosen videos...** (the files you pick; the same as `mousereach-run-videos <file> ...`). A video ends filed, or held in a review queue with the reason.
+2. **Review Queues**: answer what the pipeline could not decide (Triage Review), or fix a video's cuts (Re-segmentation).
+3. Back on **2 - Run Pipeline**: press **Run the pipeline now** again to take every finished review back (the tab then shows how many were taken back and how many are not finished), or choose one reviewed video with **Run chosen videos...** to take back just that one.
+
+Nothing takes a reviewed video back by itself unless the automatic watcher is running; every message that says a video moves on names the button. The whole walkthrough for a lab with one PC is [docs/STANDALONE_LAB.md](docs/STANDALONE_LAB.md).
+
+**The per-step commands in the sections below (Step 2 to Step 4: segment, detect reaches, detect outcomes, their `triage`, `review` and `advance` commands, and `mousereach-archive`) are not that route.** They run one algorithm on a folder so its output can be looked at or developed against. They skip the quality check, the hand-score comparison, the review gate and the review queues, and they are not kept in step with the watcher's steps. With the current outcome detector these commands do not get a video to the state filing needs: `mousereach-triage-outcomes` marks every video for review, `mousereach-review-pellet-outcomes` stops with an error on the detector's output, and the three `advance` commands stop with an error. Use the two tabs above to produce results.
 
 ---
 

@@ -108,9 +108,11 @@ REVIEW_STEPS_RETIRED = (
     "saved corrections into the algorithm's own files, where the next run erased\n"
     "them. Review now happens from the Review Queues tab (mousereach-review-tool\n"
     "for triage, mousereach-fix-segmentation for cuts, mousereach-gt for reach\n"
-    "frames). Running the steps by hand without the watcher, sign off a flagged\n"
-    "step in its own review screen: mousereach-segment-review,\n"
-    "mousereach-review-reaches, mousereach-review-pellet-outcomes."
+    "frames). Without the automatic watcher, run videos from the Run Pipeline\n"
+    "tab and review them from the Review Queues tab, then press 'Run the\n"
+    "pipeline now' again. The per-step review screens (mousereach-segment-review,\n"
+    "mousereach-review-reaches, mousereach-review-pellet-outcomes) show one\n"
+    "step's output; they are not a route to filed results."
 )
 ALL_STEPS = [w[0] for w in WIDGETS] + REVIEW_STEPS
 
@@ -561,6 +563,11 @@ def launch(video_path=None, steps=None):
     print("  mousereach-segment-review video.mp4      # Boundary review only (~15s)")
     print("  mousereach-review-pellet-outcomes        # Outcome review only (~15s)")
     print("  mousereach-review-reaches                # Reach review only (~15s)")
+    # WHY said here: the three per-step screens above read like the by-hand
+    # route. They show one step's output; filed results come from the two tabs.
+    print("No automatic watcher? Run videos from the Run Pipeline tab, review them")
+    print("from the Review Queues tab, then press 'Run the pipeline now' again.")
+    print("(The per-step screens above are not a route to filed results.)")
 
     # Auto-load video if provided
     if video_path:
