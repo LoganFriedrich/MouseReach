@@ -73,16 +73,20 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if a.db is not None:
         if not a.db.is_file():
-            print(f"[FAIL] no watcher database at {a.db}")
+            # A path the person typed: the remedy is the path, not a pass of
+            # the pipeline (which makes this machine's own database only).
+            print(f"[FAIL] no watcher database at {a.db} (the path given with --db). "
+                  f"Check the path; without --db this machine's own watcher database "
+                  f"is used.")
             return 1
         from mousereach.watcher.db import WatcherDB
         db = WatcherDB(a.db)
         where = str(a.db)
     else:
-        from mousereach.watcher.db_location import open_watcher_db_if_present
-        db, why = open_watcher_db_if_present()
+        from mousereach.watcher.db_location import open_watcher_db_or_say_why
+        db, _reason, says = open_watcher_db_or_say_why()
         if db is None:
-            print(f"[FAIL] {why}")
+            print(f"[FAIL] {says}")
             return 1
         where = str(db.db_path)
 

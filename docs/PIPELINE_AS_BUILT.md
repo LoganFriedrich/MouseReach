@@ -5001,10 +5001,12 @@ filing. Tests: `tests/test_status_shows_held_and_failed.py`.
 Opening the watcher database on a path where it does not exist CREATES an empty one there. A
 tool pointed at the wrong file -- the default `<processing_root>/watcher.db` on a node whose
 watcher writes a configured `watcher.db_path`, or a machine whose watcher has never run -- then
-worked silently on that empty decoy. Now only `mousereach-watch` and the Watcher Control panel's
-Start / Run Once create the database. Everything else opens the database the watcher really
-writes (`db_location.resolve_watcher_db_path`: the configured `db_path` first) and refuses when
-it is missing:
+worked silently on that empty decoy. Now only a run of the watcher's own program creates the
+database: `mousereach-watch`, the Watcher Control panel's Start / Run Once, "Run the pipeline
+now", and -- under the conditions in "no watcher database yet: settled before anything runs, and
+every refusal says what to press" below -- "Run chosen videos...". Everything else opens the
+database the watcher really writes (`db_location.resolve_watcher_db_path`: the configured
+`db_path` first) and refuses when it is missing:
 
 - `mousereach-watch-process-animal` checks before its y/N question; nothing is copied or queued.
 - `mousereach-uncrystallize` refuses (exit 1) instead of unlocking nothing in a new file.
@@ -5013,12 +5015,14 @@ it is missing:
   filing was not recorded and returns False.
 - The Pipeline Dashboard's database buttons (Re-run video, the health line, Publication Lock,
   Reprocess outdated, Import archive) and its video list use the live database and show
-  "no watcher database at <path> -- start the watcher on this machine once to create it" when it
+  "no watcher database at <path> -- " followed by the remedy for that reason when it
   is missing. **Reprocess outdated** in particular used the default path, so on a node with a
   `db_path` override it marked videos out of date in the decoy, where the watcher never looked.
 
-What a person does when a tool says the database is missing: start the watcher on that machine
-once (`mousereach-watch`, or Start in the Watcher Control panel); if the watcher is already
+What a person does when a tool says the database is missing: the message itself now says, by
+reason (next-but-one section). For a file that has simply not been made yet: press **Run the
+pipeline now** on the Run Pipeline tab once (or run `mousereach-watch --once`) -- no automatic
+watcher has to be started; if a watcher is already
 running there, check `watcher.db_path` in `~/.mousereach/config.json` (`mousereach-watch-status`
 prints the file it uses on its first line, `[watcher db] <path>`). A decoy `watcher.db` left
 beside a configured `db_path` is not read by anything: see the next update for the login whose
@@ -6138,7 +6142,7 @@ copy of the video, wherever the file picked in Browse sits. Nothing is pushed in
 - A crystallized video (locked for a publication).
 - A video the watcher on this machine has no record of and that is not waiting in the posed folder.
 - A video with no pose yet, a quarantined one, or one this machine has no file for.
-- On a machine whose role is not the processing machine (this tab runs only there; a graphics-card PC set to analyse does so through its own watcher); when the machine has no watcher database (the tab never creates one: check the processing folder in `mousereach-setup`); while a watcher runs on the machine (it
+- On a machine whose role is not the processing machine (this tab runs only there; a graphics-card PC set to analyse does so through its own watcher); when this login cannot name the machine's watcher database, or the file is there but cannot be opened (a database that is named and simply not made yet is made by the run: see "no watcher database yet: settled before anything runs, and every refusal says what to press"); while a watcher runs on the machine (it
   does the video by itself -- use "Put first" on the Run Pipeline tab); while a stop is requested
   (`watcher_stop.flag`) or the watcher is paused.
 
@@ -7400,3 +7404,56 @@ Where it lives: `watcher/orchestrator.py` (`_reclaim_for_a_person_started_run`, 
 `watcher/run_one.py` (`_put_back_interrupted_work`), `watcher/standalone.py`
 (`watcher_lock_held`), `watcher/cli.py`, `watcher/control_widget.py`. Tests:
 `tests/test_by_hand_run_reclaims_interrupted_work.py`.
+
+
+## no watcher database yet: settled before anything runs, and every refusal says what to press
+
+**What was wrong.** On a machine where nobody starts the automatic watcher, the watcher database
+file does not exist until the first whole pass: Setup names it (`watcher.db_path`) but never
+makes it. A new lab whose first try was **Run chosen videos...** was refused with "There is no
+watcher database ... Check the processing folder in mousereach-setup; nothing was started" -- Setup
+could not help, and on a single machine "nothing was started" was untrue: the posing half had
+already posed the video, and a chosen recording had already been cut, before the check was
+reached. Other tools answered the same missing file with "start the watcher on this machine once",
+"Run 'mousereach-watch' first" or "run it on the machine whose watcher database holds it" -- none
+of them a step a by-hand user can or needs to take.
+
+**Three reasons, three answers** (`watcher/db_location.py`: `open_watcher_db_if_present` now says
+which, `no_watcher_db_remedy` words the remedy once for every tool):
+
+| Reason | What it means | What the person is told |
+|---|---|---|
+| cannot be named | this login's settings cannot be read, do not exist, or name no `watcher.db_path` where one is required | what to fix in the settings (Setup tab / `mousereach-setup`); nothing is created or guessed |
+| named, file not there | no pass of the pipeline has run on this machine yet | press **Run the pipeline now** once (or `mousereach-watch --once`): the first pass makes it; no automatic watcher and no other machine is needed |
+| there, cannot be opened | damaged or locked file, no permission, drive away | a fault on this machine, not a setup step; nothing was changed |
+
+The tools that take their words from there: the dashboard's database buttons,
+`mousereach-route-to-queue`, the watcher commands that need an existing database
+(`mousereach-watch-status`, `-reprocess`, `-quarantine`, `-process-animal`,
+`mousereach-version-check`, `mousereach-crystallize` / `-uncrystallize` and the rest of
+`watcher/cli.py`), `mousereach-repose-videos`, Watcher Control's "Retry a collage",
+`mousereach-filing-time`, the archive migration, bring-current and the review-bundle stager. None
+of them creates a database, as before.
+
+**Run chosen videos settles the question first** (`watcher/run_one.py`, `_database_refusal`),
+before the posing half poses anything and before a recording is cut:
+
+- cannot be named -> refused with the settings fix; nothing made;
+- named, file not there -> **the run makes it**, and goes on. It makes it only at the path every
+  tool resolves (`resolve_watcher_db_path`), only on a role that analyses and files (the run is
+  refused on any other role before this), and only while it really holds the one-watcher lock. A
+  run that could not take the lock makes nothing and says "press Run the pipeline now once";
+- there, cannot be opened -> refused as a fault on this machine; the file is not touched.
+
+**Why the run may create it, when the rule used to be "never".** The decoy the old rule guarded
+against is an EMPTY database at a path the watcher does not use, or beside a database a running
+watcher writes elsewhere. Every case is still excluded: a login that cannot name its database gets
+nothing; nothing is made at a guessed or default path; an existing file is never replaced; and the
+lock means no watcher is running on the machine at that moment -- exactly the conditions under
+which "Run the pipeline now" has always made the same file at the same path. (As with that button,
+a login whose settings name a WRONG path gets a file there; the remedy text for a missing file
+says how to check the path against a running watcher's.)
+
+Tests: `tests/test_no_watcher_database_yet_says_what_to_press.py`; the old pin "refused and none
+is created" in `tests/test_run_all_steps_runs_the_watcher.py` was changed on purpose and states
+the new rule; `tests/test_tools_never_create_a_decoy_watcher_db.py` still holds for the tools.

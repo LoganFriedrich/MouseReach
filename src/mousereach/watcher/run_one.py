@@ -64,6 +64,20 @@ machine already has are read first (``_restore_score_waits``), so this run
 neither re-analyses a held video in full nor drops the other held videos from
 this machine's list.
 
+THE WATCHER DATABASE IS SETTLED FIRST (``_database_refusal``), before the
+posing half poses anything and before a recording is cut. A machine where
+nobody starts the automatic watcher has no database file until its first
+pass, and this run may be that first thing a person tries. Three reasons are
+told apart (watcher/db_location.py): the login cannot NAME the file ->
+refused with what to fix in the settings, nothing created; the file is named
+but not there yet -> this run MAKES it, at the one place every tool resolves
+(``resolve_watcher_db_path``), and only while it really holds the one-watcher
+lock (without the lock: refused, "press 'Run the pipeline now' once"); the
+file is there but cannot be opened -> refused as a fault on this machine,
+the file untouched. WHY the lock: it is what "Run the pipeline now" holds
+when it makes the same file, and it rules out making a second, empty file
+beside a database a running watcher writes somewhere else.
+
 WHAT AN INTERRUPTED RUN LEFT BEHIND IS PUT BACK FIRST. A run cut off while it
 was filing a video leaves it in 'archiving' (while posing: 'dlc_running';
 while cutting a recording: 'cropping'), states nothing selects as work. Each
@@ -111,6 +125,39 @@ _NOT_PUT_BACK = ("A run that holds this machine's one-watcher lock puts it back 
                  "put-back failed: see the log). Nothing is started on it. Press 'Run the "
                  "pipeline now' on the Run Pipeline tab (mousereach-watch --once), or run "
                  "it here again.")
+
+
+def _database_refusal(lock) -> Optional[str]:
+    """Why this run has no watcher database to work with, or None when it
+    has one -- made here if the settings name it, the file is not there yet
+    and ``lock`` (the one-watcher lock) is really held. Asked before anything
+    is posed, cut or run (module docstring, "THE WATCHER DATABASE IS SETTLED
+    FIRST"). Only called on a role that analyses and files. Never raises.
+
+    The decoy protection is kept (watcher/db_location.py): nothing is made
+    for a login that cannot name its database, nothing is made anywhere but
+    the resolved path, and a file that exists is never replaced."""
+    from mousereach.watcher import db_location as loc
+    db, reason, says = loc.open_watcher_db_or_say_why()
+    if db is not None:
+        return None
+    if reason != loc.NO_DB_ABSENT:
+        return f"{says} Nothing was started."
+    if lock is None:
+        return (f"{says} This run did not make it itself: it could not take this "
+                f"machine's one-watcher lock, and only a run that holds the lock "
+                f"makes the database. Nothing was started.")
+    try:
+        from mousereach.watcher.db import WatcherDB
+        path = Path(loc.resolve_watcher_db_path())
+        WatcherDB(path)
+        logger.info(f"Made this machine's watcher database at {path} (it was named "
+                    f"in the settings and not there yet)")
+        return None
+    except Exception as e:
+        return (f"This machine's watcher database is named in the settings but could "
+                f"not be made ({e}). {loc.no_watcher_db_remedy(loc.NO_DB_UNREADABLE)} "
+                f"Nothing was started.")
 
 
 def _put_back_interrupted_work(orch) -> bool:
@@ -338,6 +385,11 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
         if root_logger.getEffectiveLevel() > logging.INFO:
             root_logger.setLevel(logging.INFO)
         try:
+            # Before the posing half runs: is there a watcher database to run
+            # the video against (made here if it only needs making)?
+            why = _database_refusal(lock)
+            if why:
+                return _refuse(why)
             if single_machine:
                 why = _pose_on_this_machine(video_id, full_cfg, _p)
                 if why:
@@ -358,21 +410,23 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
 def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
     """The run itself, under the watcher lock (run_one_video)."""
     from mousereach.watcher.db import crystallized_refusal
-    from mousereach.watcher.db_location import open_watcher_db_if_present
+    from mousereach.watcher.db_location import open_watcher_db_or_say_why
     from mousereach.watcher.orchestrator import ProcessingOrchestrator
 
-    # Never create a database: WatcherDB(path) would build an empty decoy and
-    # then 'no record' would be the confusing answer.
-    db, why_no_db = open_watcher_db_if_present()
+    # The database question was settled before this point (_database_refusal,
+    # which makes a named-but-missing file under the lock). Nothing is made
+    # HERE: WatcherDB(path) on a missing file would build an empty one with
+    # no check of the lock. If it cannot be opened now, say which of the
+    # three reasons it is; the posing half may already have run, so this
+    # never claims that nothing was done.
+    db, _reason, says = open_watcher_db_or_say_why()
     if db is None:
-        return _refuse(f"There is no watcher database on this machine to run the video "
-                       f"against ({why_no_db}). Check the processing folder in "
-                       f"mousereach-setup; nothing was started.")
+        return _refuse(f"The video was not run: {says}")
     orch = ProcessingOrchestrator(cfg, db)
     if orch._run_once_blocked("before starting"):
         return _refuse("The watcher on this machine is paused or a stop is requested "
                        f"({getattr(orch, '_pause_reason', None) or 'watcher_stop.flag'}); "
-                       f"nothing was started.")
+                       f"the video was not run.")
     # What an interrupted run left mid-step is put back first (module
     # docstring). The put-back also reads this machine's hand-score holds
     # (ProcessingOrchestrator._reclaim_orphaned_work), so they are read here
@@ -608,6 +662,13 @@ def cut_recording(video, progress: Optional[Callable[[str, str], None]] = None) 
         global _run_lock
         _run_lock = lock
         try:
+            # Before anything is cut: is there a watcher database for the
+            # videos this recording becomes (run_one_video would otherwise
+            # refuse each of them after the cut)?
+            why = _database_refusal(lock)
+            if why:
+                out["refused"] = why
+                return out
             orch = _posing_half(cfg)
             if orch._run_once_blocked("before cutting"):
                 out["refused"] = "The watcher is paused or a stop was requested; nothing was cut."

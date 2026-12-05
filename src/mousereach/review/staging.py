@@ -578,12 +578,12 @@ def _route_staged_bundle(stem: str, work: Path, queue_root: Path, into_deep: boo
     put in the queue, when the router refuses; the work folder is removed
     when the move emptied it."""
     from mousereach.watcher.db import CrystallizedError
-    from mousereach.watcher.db_location import open_watcher_db_if_present
+    from mousereach.watcher.db_location import open_watcher_db_or_say_why
     from mousereach.watcher.review_gate import (route_to_queue, AlreadyInQueueError,
                                                 DECISION_DEEP, DECISION_TRIAGE)
-    db, why = open_watcher_db_if_present()
+    db, _reason, says = open_watcher_db_or_say_why()
     if db is None:
-        raise RuntimeError(f"{stem} not staged: {why}")
+        raise RuntimeError(f"{stem} not staged: {says}")
     report: Dict[str, Any] = {}
     try:
         bundle = route_to_queue(stem, work, queue_root, "staged for review",

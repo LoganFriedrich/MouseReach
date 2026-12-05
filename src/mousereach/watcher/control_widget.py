@@ -742,8 +742,11 @@ class WatcherControlWidget(QWidget):
         too. The same as mousereach-watch-reprocess --collage NAME."""
         db = self._db()
         if db is None:
-            QMessageBox.information(self, "Retry a collage",
-                                    "This machine has no watcher database yet.")
+            from mousereach.watcher.db_location import why_no_watcher_db
+            _reason, says = why_no_watcher_db()
+            QMessageBox.information(
+                self, "Retry a collage",
+                says or "This machine's watcher database could not be opened.")
             return
         choices = failed_collage_choices(db)
         if not choices:

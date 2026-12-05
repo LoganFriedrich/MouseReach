@@ -498,7 +498,11 @@ def test_a_machine_without_a_watcher_database_is_printed_but_never_listed(
     out = world.run()
     assert "cannot tell whether it is crystallized" in (out.get("error") or ""), out
     printed = capsys.readouterr().out
-    assert V in printed and "machine whose watcher database holds it" in printed, printed
+    # The words changed on purpose: a missing database is not a reason to go to
+    # another machine (db_location says which of its three reasons applies and
+    # the remedy for it; a file not made yet is made by one pass here).
+    assert V in printed and "Nothing is wrong with the video itself" in printed, printed
+    assert "machine whose watcher database holds it" not in printed, printed
     assert _attention(world) == []
     assert _filed_untouched(world)
 

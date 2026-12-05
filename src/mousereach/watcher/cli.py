@@ -619,7 +619,7 @@ status every node last reported.
 
         db_path = _resolve_db_path()
         if not db_path.exists():
-            print("ERROR: Watcher database not found. Run 'mousereach-watch' first.", file=sys.stderr)
+            print(_no_db_yet(db_path), file=sys.stderr)
             sys.exit(1)
 
         db = WatcherDB(db_path)
@@ -1043,7 +1043,7 @@ other state the command says what to do instead and exits with code 1.
 
         db_path = _resolve_db_path()
         if not db_path.exists():
-            print("ERROR: Watcher database not found. Run 'mousereach-watch' first.", file=sys.stderr)
+            print(_no_db_yet(db_path), file=sys.stderr)
             sys.exit(1)
 
         db = WatcherDB(db_path)
@@ -1131,8 +1131,7 @@ def _retry_parked_collage(name) -> int:
         from mousereach.watcher.db import WatcherDB
         db_path = _resolve_db_path()
         if not db_path.exists():
-            print("ERROR: Watcher database not found. Run 'mousereach-watch' first.",
-                  file=sys.stderr)
+            print(_no_db_yet(db_path), file=sys.stderr)
             return 1
         db = WatcherDB(db_path)
         row = db.get_collage(name)
@@ -1152,6 +1151,18 @@ def _retry_parked_collage(name) -> int:
     print(f"Retry: {name} -- retries given back (it had used {old}). The watcher "
           f"tries it again at its next scan while its file is in the intake folder.")
     return 0
+
+
+def _no_db_yet(db_path) -> str:
+    """What a watcher command prints when this machine's watcher database is
+    named but the file is not there. WHY one line for every command: they
+    told the person to start the automatic watcher first,
+    which a lab that runs everything by hand never does and does not need;
+    the file is made by the first pass, and the remedy is worded in one place
+    (db_location.no_watcher_db_remedy). ASCII only."""
+    from mousereach.watcher.db_location import NO_DB_ABSENT, no_watcher_db_remedy
+    return (f"ERROR: Watcher database not found at {db_path}. "
+            f"{no_watcher_db_remedy(NO_DB_ABSENT)}")
 
 
 def _reprocess_next_step(state: str) -> str:
@@ -1282,7 +1293,7 @@ the log cannot be written, the file is kept.
 
         db_path = _resolve_db_path()
         if not db_path.exists():
-            print("ERROR: Watcher database not found. Run 'mousereach-watch' first.", file=sys.stderr)
+            print(_no_db_yet(db_path), file=sys.stderr)
             sys.exit(1)
 
         db = WatcherDB(db_path)
@@ -1745,8 +1756,7 @@ Single_Animal pre-cropped videos and Multi-Animal collages).
         print(f"ERROR: {e} Nothing was queued.", file=sys.stderr)
         sys.exit(1)
     if not db_path.exists():
-        print(f"ERROR: Watcher database not found at {db_path}. Run 'mousereach-watch' "
-              f"once on this machine first; nothing was queued.", file=sys.stderr)
+        print(f"{_no_db_yet(db_path)} Nothing was queued.", file=sys.stderr)
         sys.exit(1)
 
     # Confirm
@@ -2654,7 +2664,7 @@ versions (pipeline_versions.json) and report which videos are out of date.
     try:
         db_path = _resolve_db_path()
         if not db_path.exists():
-            print("ERROR: Watcher database not found. Run 'mousereach-watch' first.", file=sys.stderr)
+            print(_no_db_yet(db_path), file=sys.stderr)
             sys.exit(1)
         db = WatcherDB(db_path)
     except Exception as e:
@@ -2758,7 +2768,7 @@ every machine honors it. Exit code 1 lists any video that was NOT locked.
     try:
         db_path = _resolve_db_path()
         if not db_path.exists():
-            print("ERROR: Watcher database not found.", file=sys.stderr)
+            print(_no_db_yet(db_path), file=sys.stderr)
             sys.exit(1)
         db = WatcherDB(db_path)
     except Exception as e:
@@ -2900,7 +2910,7 @@ Unlock crystallized videos so reprocessing can touch them again.
         # file unlocks nothing, and says "Uncrystallized 0 videos" as if the
         # label had no videos.
         if not db_path.exists():
-            print(f"ERROR: Watcher database not found at {db_path}.", file=sys.stderr)
+            print(_no_db_yet(db_path), file=sys.stderr)
             sys.exit(1)
         db = WatcherDB(db_path)
     except Exception as e:
@@ -3009,8 +3019,7 @@ Handle DB rows whose video file this node cannot find anywhere.
     try:
         db_path = _resolve_db_path()
         if not db_path.exists():
-            print("ERROR: Watcher database not found. Run 'mousereach-watch' first.",
-                  file=sys.stderr)
+            print(_no_db_yet(db_path), file=sys.stderr)
             sys.exit(1)
         db = WatcherDB(db_path)
     except Exception as e:

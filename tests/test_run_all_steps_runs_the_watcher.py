@@ -242,14 +242,42 @@ def test_a_video_the_watcher_does_not_know_is_refused(env):
     assert "no record" in (res.get("refused") or "")
 
 
-def test_no_watcher_database_is_refused_and_none_is_created(env):
+def test_no_watcher_database_yet_is_made_only_by_a_run_that_holds_the_lock(env, monkeypatch):
+    """THE RULE CHANGED ON PURPOSE. This test used to pin "refused, and none
+    is created". On a machine where nobody starts the automatic watcher that
+    refusal sent a new lab to Setup, which never makes the file, for the
+    first thing they tried. Now: a database the settings NAME, whose file is
+    not there yet, is made by the run -- at the resolved path only, and only
+    while the run really holds the one-watcher lock (as "Run the pipeline
+    now" does). Without the lock none is made and the refusal names the
+    button that makes it. A login that cannot name its database, and a file
+    that is there but cannot be opened, are still refused with nothing made
+    (tests/test_no_watcher_database_yet_says_what_to_press.py)."""
     from mousereach.pipeline.run_all import run_all_steps
+    from mousereach.watcher import singleton
+    named = env["tmp"] / "local" / "watcher.db"
     elsewhere = env["tmp"] / "elsewhere"
     mp4 = _video_folder(elsewhere)
+
+    # Without the lock: refused, none created.
+    real = singleton.acquire_watcher_lock
+
+    def _no_lock(*a, **k):
+        raise singleton.LockUnavailable("no machine-wide lock on this system")
+    monkeypatch.setattr(singleton, "acquire_watcher_lock", _no_lock)
     res = run_all_steps(mp4)
     assert env["steps"] == [] and env["dispatched"] == []
-    assert "no watcher database" in (res.get("refused") or "")
-    assert not (env["tmp"] / "local" / "watcher.db").exists()
+    why = res.get("refused") or ""
+    assert "no watcher database" in why.lower() and "Run the pipeline now" in why
+    assert not named.exists()
+
+    # With the lock: made at the named place; the video is then judged like
+    # any other (this one is unknown to the watcher, so it is still not run).
+    monkeypatch.setattr(singleton, "acquire_watcher_lock", real)
+    res = run_all_steps(mp4)
+    assert named.is_file()
+    assert env["steps"] == [] and env["dispatched"] == []
+    assert "no record" in (res.get("refused") or "")
 
 
 def test_a_graphics_card_pc_is_told_this_tab_runs_only_on_the_processing_machine(env,

@@ -359,7 +359,11 @@ def _update_watcher_db_paths(
         print(f"  [!] cannot tell which watcher database to update ({e})")
         return 0
     if not db_path.is_file():
-        print(f"  [!] watcher database not found at {db_path}")
+        # Nothing to update: with no database file there are no rows naming
+        # the old places. Said with the reason's own remedy (db_location).
+        from mousereach.watcher.db_location import NO_DB_ABSENT, no_watcher_db_remedy
+        print(f"  [!] watcher database not found at {db_path}; no row to update. "
+              f"{no_watcher_db_remedy(NO_DB_ABSENT)}")
         return 0
 
     print(f"  Checking watcher.db at: {db_path}")

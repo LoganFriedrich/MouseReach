@@ -723,12 +723,12 @@ def _open_watcher_db(out):
     if not Path(path).is_file():
         # WHY check before constructing: WatcherDB() creates a missing file as
         # an empty database -- a fresh decoy the daemon never reads.
+        from mousereach.watcher.db_location import NO_DB_ABSENT, no_watcher_db_remedy
         print("[FAIL] watcher database not found: %s\n"
               "  Routing is refused: moving videos into a review queue that the "
               "watcher database does not record leaves disk and database "
-              "disagreeing for every video. Check watcher.db_path "
-              "(mousereach-setup) or start the watcher once so it creates its "
-              "database. Nothing was routed." % path, file=out)
+              "disagreeing for every video. %s Nothing was routed."
+              % (path, no_watcher_db_remedy(NO_DB_ABSENT)), file=out)
         return None
     from mousereach.watcher.db import WatcherDB
     try:

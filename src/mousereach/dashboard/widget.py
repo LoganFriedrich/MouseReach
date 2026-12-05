@@ -1059,13 +1059,17 @@ class PipelineDashboard(QWidget):
         Raises RuntimeError when the file is not there: opening WatcherDB on a
         missing path CREATES an empty database, and every button that used
         this would then have read or written that empty decoy without a word.
-        Only the watcher itself (and the Watcher Control panel's Start / Run
-        Once) creates the database. Every caller already catches and shows the
-        error."""
-        from mousereach.watcher.db_location import open_watcher_db_if_present
+        Only a pass of the watcher creates the database (the automatic
+        watcher, "Run the pipeline now" / Run Once, or a "Run chosen videos"
+        run). Every caller already catches and shows the error, which says
+        what to do for the reason at hand (db_location.no_watcher_db_remedy:
+        a file not made yet is made by one press of "Run the pipeline now",
+        not by starting a watcher)."""
+        from mousereach.watcher.db_location import (open_watcher_db_if_present,
+                                                    no_watcher_db_remedy)
         db, why = open_watcher_db_if_present()
         if db is None:
-            raise RuntimeError(why + " -- start the watcher on this machine once to create it")
+            raise RuntimeError(f"{why} -- {no_watcher_db_remedy(why)}".rstrip(" -"))
         return db
 
     def _rerun_selected(self):

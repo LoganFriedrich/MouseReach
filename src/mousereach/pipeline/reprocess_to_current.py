@@ -200,7 +200,9 @@ def _finalize_refusal(video_id: str, action: str = "brought current",
     "watcher" or "no_db" for a refusal that is no fault for a person to fix:
     a crystallized video (the lock is deliberate), one the watcher is working
     on (it is the watcher's to finish, and the watcher shows its own stops),
-    or no watcher database here (the run belongs on another machine).
+    or no watcher database to ask here (db_location says which of its three
+    reasons that is and what to do: a file not made yet is made by one pass
+    on THIS machine; it is not a reason to go to another machine).
     Bring-current prints those with what that means, and does not list them
     for a person (_NOT_LISTED says why).
 
@@ -216,13 +218,13 @@ def _finalize_refusal(video_id: str, action: str = "brought current",
     False: staging a bundle is a person putting a video in front of a
     reviewer, which the rule allows."""
     from mousereach.watcher.db import crystallized_refusal
-    from mousereach.watcher.db_location import open_watcher_db_if_present
-    db, why = open_watcher_db_if_present()
+    from mousereach.watcher.db_location import open_watcher_db_or_say_why
+    db, _reason, says = open_watcher_db_or_say_why()
     if db is None:
         if why_out is not None:
             why_out["not_a_defect"] = "no_db"
-        return (f"cannot tell whether it is crystallized or being worked ({why}); "
-                f"run {tool} on the machine whose watcher database holds it")
+        return (f"cannot tell whether it is crystallized or being worked: {says} "
+                f"Then run {tool} for it again")
     locked = crystallized_refusal(db, video_id, action)
     if locked:
         if why_out is not None:
@@ -294,9 +296,9 @@ def _attention_drop(video_id: str) -> None:
 # deliberate, nothing to fix, and it is never filed, so the item would stay
 # for good); a video the watcher is working on (nothing to fix: it is the
 # watcher's to finish, and the watcher shows its own stops); a machine with
-# no watcher database (nothing to fix about the video: run bring-current on
-# the machine that has one; an item here would be on this machine's list,
-# which that run never clears); and older files left beside an already-filed
+# no watcher database to ask (nothing to fix about the video: the printed line
+# says what to do about the database, and an item here would stay on the list
+# with no filing to clear it); and older files left beside an already-filed
 # generation (no later filing clears it: bring-current skips a video whose
 # filed results are current; the printed line says what to move).
 _NOT_LISTED = False
@@ -307,8 +309,7 @@ _NOT_A_DEFECT_SAYS = {
     "crystallized": "Left as it is: the publication lock is deliberate, and "
                     "bring-current never changes a locked video.",
     "watcher": "Left to the watcher, which is working on it.",
-    "no_db": "Nothing is wrong with the video: run bring-current for it on the "
-             "machine whose watcher database holds it.",
+    "no_db": "Nothing is wrong with the video itself.",
     "filed": "Left as it is: its filed results are final; the new version's "
              "results for it are in the work folder only.",
 }

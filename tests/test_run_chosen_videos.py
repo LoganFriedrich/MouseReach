@@ -103,8 +103,12 @@ def test_a_chosen_recording_on_a_single_machine_is_cut_and_each_video_run(tmp_pa
     rec = intake / "20200101_ABC0101,ABC0102_P1.mp4"
     rec.write_bytes(b"x")
     monkeypatch.setattr(Paths, "MULTI_ANIMAL_SOURCE", intake, raising=False)
+    # The watcher database is named under tmp_path: a chosen recording's run
+    # settles the database question before it cuts (run_one._database_refusal),
+    # and makes a named file that is not there yet.
     monkeypatch.setattr(WatcherConfig, "load", classmethod(
-        lambda cls: WatcherConfig({"mode": "standalone"})))
+        lambda cls: WatcherConfig({"mode": "standalone",
+                                   "db_path": str(tmp_path / "watcher.db")})))
     monkeypatch.setattr(singleton, "acquire_watcher_lock", lambda *a, **k: object())
     monkeypatch.setattr(singleton, "release_watcher_lock", lambda h: None)
     log = []

@@ -200,9 +200,10 @@ def resolve_watcher_db_path() -> Path:
             f"or set it with the Watcher Control panel's settings, or name it once for "
             f"every login as watcher.db_path in this machine's profile in the lab "
             f"profiles file (lab_profiles.json, matched by hostname). On a new machine "
-            f"where no watcher has run yet, set watcher.db_path to the file the watcher "
+            f"where no pass has run yet, set watcher.db_path to the file the watcher "
             f"should create (for example <processing folder>/watcher.db) in every login, "
-            f"then start the watcher. Nothing was read "
+            f"then press 'Run the pipeline now' on the Run Pipeline tab (or start the "
+            f"watcher); the first pass makes the file. Nothing was read "
             f"from or written to <processing folder>/watcher.db, which may be an old "
             f"copy the watcher does not use.")
     return require_processing_root() / "watcher.db"
@@ -230,6 +231,123 @@ def watcher_db_unnamed_reason() -> Optional[str]:
     return None
 
 
+# ---------------------------------------------------------------------------
+# WHY THERE IS NO WATCHER DATABASE TO OPEN: three reasons, three remedies.
+#
+# "No database" used to be one answer with one remedy, and each tool wrote its
+# own: "start the watcher on this machine once", "Run 'mousereach-watch'
+# first", "check the processing folder in mousereach-setup", "run it on the
+# machine whose watcher database holds it". On a machine where nobody starts
+# the automatic watcher -- everything is run by hand from the Run Pipeline
+# tab -- none of those is a step the person can take or needs: the database
+# is made by the first pass, and one press of "Run the pipeline now" is that
+# pass. And the three reasons need different answers:
+#
+#   NO_DB_UNNAMED     this login cannot say which file it is (the settings
+#                     cannot be read, do not exist, or name no watcher.db_path
+#                     where one is required) -> fix the settings; the refusal
+#                     itself says how. Nothing may be created or guessed.
+#   NO_DB_ABSENT      the settings name it, the file is not there yet -> no
+#                     pass has run here; one press makes it.
+#   NO_DB_UNREADABLE  the file is there and cannot be opened -> a fault on
+#                     this machine (damaged or locked file, permissions, a
+#                     drive that is away), never a setup step.
+#
+# no_watcher_db_remedy is the ONE place the remedy is worded; every tool that
+# refuses for a missing database takes it from here.
+# ---------------------------------------------------------------------------
+NO_DB_UNNAMED = "unnamed"
+NO_DB_ABSENT = "absent"
+NO_DB_UNREADABLE = "unreadable"
+
+_NO_DB_REMEDY = {
+    NO_DB_UNNAMED: (
+        "Fix this login's MouseReach settings as that says (the Setup tab, or "
+        "mousereach-setup), then try again. Nothing was created."),
+    NO_DB_ABSENT: (
+        "It has not been made yet: no pass of the pipeline has run on this machine. "
+        "Press 'Run the pipeline now' on the Run Pipeline tab once (or run "
+        "mousereach-watch --once); the first pass makes it. No automatic watcher and "
+        "no other machine is needed. (If a watcher already runs on this machine, this "
+        "login's watcher.db_path names a different file from the one it writes: "
+        "mousereach-watch-status prints that file on its first line.)"),
+    NO_DB_UNREADABLE: (
+        "The file is there, so this is a fault on this machine and not a missing "
+        "setup step: a damaged or locked file, no permission, or a drive that is "
+        "away. Nothing was changed; check the file and its drive, then try again."),
+}
+
+
+class NoWatcherDb(str):
+    """Why there is no watcher database to open: the short text callers have
+    always been given, which also carries WHICH of the three reasons it is
+    (``reason``: NO_DB_UNNAMED, NO_DB_ABSENT or NO_DB_UNREADABLE) and the
+    file concerned (``path``, None when it cannot be named). A plain ``str``
+    everywhere it is printed or put into a sentence."""
+    reason: Optional[str] = None
+    path: Optional[Path] = None
+
+
+def _no_db(text: str, reason: str, path=None) -> NoWatcherDb:
+    why = NoWatcherDb(text)
+    why.reason = reason
+    why.path = Path(path) if path is not None else None
+    return why
+
+
+def no_watcher_db_remedy(why) -> str:
+    """What the person does about a missing watcher database, by reason (block
+    comment above). ``why`` is the text open_watcher_db_if_present returned,
+    or one of the NO_DB_* reasons. A text that carries no reason (another
+    module's own wording) gets no remedy: ''. ASCII only."""
+    reason = getattr(why, "reason", None) or (why if why in _NO_DB_REMEDY else None)
+    return _NO_DB_REMEDY.get(reason, "")
+
+
+def no_watcher_db_says(why) -> str:
+    """One complete answer for a person: the reason, then the remedy for
+    that reason. ``why`` as for no_watcher_db_remedy. ASCII only."""
+    text = str(why).strip().rstrip(".")
+    text = text[:1].upper() + text[1:]
+    remedy = no_watcher_db_remedy(why)
+    return f"{text}. {remedy}".strip()
+
+
+def absent_watcher_db_says(path) -> str:
+    """The answer for a database that is named but not there yet, for a
+    caller that resolved the path itself and found no file."""
+    return no_watcher_db_says(_no_db(f"no watcher database at {path}", NO_DB_ABSENT, path))
+
+
+def why_no_watcher_db() -> Tuple[Optional[str], Optional[str]]:
+    """``(None, None)`` when this login can name its watcher database and the
+    file is there; else ``(reason, what to tell the person)``. Only looks:
+    the file is neither opened nor created (so "there but unreadable" is not
+    found here; open_watcher_db_or_say_why finds it). Never raises."""
+    try:
+        path = resolve_watcher_db_path()
+    except Exception as e:
+        why = _no_db(f"the watcher database could not be found ({e})", NO_DB_UNNAMED)
+        return NO_DB_UNNAMED, no_watcher_db_says(why)
+    try:
+        there = Path(path).is_file()
+    except OSError:
+        there = False
+    if not there:
+        return NO_DB_ABSENT, absent_watcher_db_says(path)
+    return None, None
+
+
+def open_watcher_db_or_say_why():
+    """``(db, None, None)``, or ``(None, reason, what to tell the person)``:
+    open_watcher_db_if_present with the reason told apart and its remedy
+    added (block comment above). Never creates the file, never raises."""
+    db, why = open_watcher_db_if_present()
+    if db is not None:
+        return db, None, None
+    return None, getattr(why, "reason", None), no_watcher_db_says(why)
+
+
 def open_watcher_db_if_present():
     """``(db, None)`` for this node's own watcher database, or ``(None, why)``.
 
@@ -241,15 +359,21 @@ def open_watcher_db_if_present():
     the database still has its own job to do, and says so to the person.
     A caller that would read "no database" as "no watcher on this machine"
     asks watcher_db_unnamed_reason() as well.
+
+    ``why`` is a NoWatcherDb: the same short text as always, carrying which
+    of the three reasons it is, so a caller can add the right remedy
+    (no_watcher_db_remedy) instead of writing its own.
     """
     try:
         path = resolve_watcher_db_path()
     except Exception as e:
-        return None, f"the watcher database could not be found ({e})"
+        return None, _no_db(f"the watcher database could not be found ({e})",
+                            NO_DB_UNNAMED)
     if not Path(path).is_file():
-        return None, f"no watcher database at {path}"
+        return None, _no_db(f"no watcher database at {path}", NO_DB_ABSENT, path)
     try:
         from mousereach.watcher.db import WatcherDB
         return WatcherDB(path), None
     except Exception as e:
-        return None, f"the watcher database {path} could not be opened ({e})"
+        return None, _no_db(f"the watcher database {path} could not be opened ({e})",
+                            NO_DB_UNREADABLE, path)

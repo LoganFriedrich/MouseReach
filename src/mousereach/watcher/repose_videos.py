@@ -603,11 +603,10 @@ def plan_and_move(db, video_id: str, *, label: str, reason: str, hostname: str,
 def _main_clear_finished(args) -> int:
     """mousereach-repose-videos --clear-finished: clear_parked for every
     parked folder, printing each result. ASCII only."""
-    from mousereach.watcher.db_location import open_watcher_db_if_present
-    db, why = open_watcher_db_if_present()
+    from mousereach.watcher.db_location import open_watcher_db_or_say_why
+    db, _reason, says = open_watcher_db_or_say_why()
     if db is None:
-        print(f"ERROR: {why}; nothing done. Run 'mousereach-watch' once on this "
-              f"machine first.", file=sys.stderr)
+        print(f"ERROR: nothing done. {says}", file=sys.stderr)
         return 2
     print(f"[watcher db] {db.db_path}")
     reports = clear_finished(db, dry_run=args.dry_run, limit=args.limit or 0)
@@ -672,13 +671,13 @@ def main(argv=None) -> int:
         print("ERROR: the declared DLC model could not be read from "
               "pipeline_versions.json; nothing done", file=sys.stderr)
         return 2
-    from mousereach.watcher.db_location import open_watcher_db_if_present
+    from mousereach.watcher.db_location import open_watcher_db_or_say_why
     # Never create the database: a re-pose recorded in a new empty file is a
     # request the watcher never sees, while the bundles have already moved.
-    db, why = open_watcher_db_if_present()
+    # The refusal says what to do for the reason at hand (db_location).
+    db, _reason, says = open_watcher_db_or_say_why()
     if db is None:
-        print(f"ERROR: {why}; nothing done. Run 'mousereach-watch' once on this "
-              f"machine first.", file=sys.stderr)
+        print(f"ERROR: nothing done. {says}", file=sys.stderr)
         return 2
     print(f"[watcher db] {db.db_path}")
     host = socket.gethostname()
