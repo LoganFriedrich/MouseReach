@@ -537,6 +537,11 @@ from ~/.mousereach/config.json; run mousereach-setup to configure).
             # _reclaim_for_a_person_started_run says why).
             orchestrator.watcher_lock_held = _lock_held
             orchestrator.run_once()
+            # The same line the Run Pipeline tab shows after a pass.
+            _say = getattr(orchestrator, "pass_summary_line", None)
+            _line = _say() if callable(_say) else None
+            if _line:
+                print(_line)
             logger.info("Once mode complete")
         else:
             logger.info("Starting watcher daemon - press Ctrl+C to stop")

@@ -959,7 +959,13 @@ class WatcherControlWidget(QWidget):
                 # what an interrupted run left mid-step (orchestrator.
                 # _reclaim_for_a_person_started_run says why).
                 orch.watcher_lock_held = lock is not None
+                self._pass_line = None
                 orch.run_once()
+                # One plain line about the pass (how many reviewed videos were
+                # taken back, how many reviews are not finished), shown by the
+                # Run Pipeline tab at its next refresh.
+                say = getattr(orch, "pass_summary_line", None)
+                self._pass_line = say() if callable(say) else None
             except Exception as e:
                 self._run_error = str(e)
                 logger.exception("run_once failed")

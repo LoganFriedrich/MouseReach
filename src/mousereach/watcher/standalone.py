@@ -194,6 +194,13 @@ class StandaloneOrchestrator:
         for _name, half in self.halves:
             half.watcher_lock_held = bool(held)
 
+    def pass_summary_line(self):
+        """The processing half's line about the last pass (how many reviewed
+        videos were taken back, how many reviews are not finished), or None.
+        The posing half has none."""
+        say = getattr(self.processing, "pass_summary_line", None)
+        return say() if callable(say) else None
+
     def run_once(self):
         """One pass: pose everything waiting, then analyse everything posed.
 

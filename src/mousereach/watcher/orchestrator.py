@@ -2571,22 +2571,50 @@ class BaseOrchestrator:
 
         self._reclaim_for_a_person_started_run()
 
+        # What only a pass a person started does before its scan, and after
+        # its work (the review return on the processing program; nothing on a
+        # posing program). The automatic loop (run) calls neither.
+        self._person_pass_begins()
+
         self._maybe_review_reprocess_scan(force=True)
         self._scan_phase()
 
-        processed = 0
+        processed, stopped = self._run_once_drain(0)
+        processed = self._person_pass_after_drain(processed, stopped)
+
+        logger.info(f"Run-once complete: processed {processed} items")
+
+    def _run_once_drain(self, processed: int):
+        """Work through everything pending for run_once. Returns (items
+        processed so far, True when a stop or pause ended it early)."""
         while True:
             work = self._get_next_work_item()
             if work is None:
-                break
+                return processed, False
             # Asked before EVERY item: run-once drains everything pending,
             # which can take hours, and a recording may start part-way.
             if self._run_once_blocked(f"after {processed} item(s)"):
-                break
+                return processed, True
             if self._dispatch_guarded(work) is not False:
                 processed += 1
 
-        logger.info(f"Run-once complete: processed {processed} items")
+    def _person_pass_begins(self) -> None:
+        """Hook: what a pass a person started does before its scan. Nothing
+        here (a posing program has no review return);
+        ProcessingOrchestrator overrides it."""
+
+    def _person_pass_after_drain(self, processed: int, stopped: bool) -> int:
+        """Hook: what a pass a person started does after its work is done.
+        Returns the items processed. Nothing here; ProcessingOrchestrator
+        overrides it."""
+        return processed
+
+    def pass_summary_line(self) -> Optional[str]:
+        """One plain line about the last pass a person started, for the Run
+        Pipeline tab and the command line, or None when there is nothing to
+        say (a posing program; no pass yet). ProcessingOrchestrator
+        overrides it."""
+        return None
 
     # Whether the caller of run_once really holds this machine's one-watcher
     # lock (watcher/singleton.py). Set by whoever took the lock, right after
@@ -6977,6 +7005,128 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # Copies left in Processing after the video was filed into Analyzed.
         self._set_aside_finished_copies()
         return reclaimed
+
+    # ------------------------------------------------------------------
+    # THE REVIEW RETURN IN A PASS A PERSON STARTED (run_once only).
+    #
+    # The return scan was built for a watcher that runs all day, and three of
+    # its limits are right for that loop and wrong for a person who presses
+    # "Run the pipeline now" and waits for the result:
+    #
+    #   * at most MAX_RETURNS_PER_SCAN returns per queue per scan, so a long
+    #     queue never starves the work loop. A pass scanned ONCE, so a person
+    #     who had finished twelve reviews got ten back and no word about the
+    #     other two until they pressed again;
+    #   * a return refused once is not tried again for an hour in the same
+    #     open window (review_return.RETURN_RETRY_S). A person who had just
+    #     removed what was in the way pressed Run and nothing happened;
+    #   * the scan is due 120 s after the last one, and the stamp starts at
+    #     0.0 -- so on a machine whose monotonic clock reads under two
+    #     minutes, the first scan of a pass was never due.
+    #
+    # So a pass a person started: forgets the waits, scans the queues itself
+    # before its scan phase (always, whatever the clock reads), and after its
+    # work is done scans and works again until a scan acts on nothing. The cap
+    # still applies to every single scan -- returning stays interleaved with
+    # running. It then leaves one line saying how many videos were taken back
+    # and how many reviews are not finished, for the Run Pipeline tab.
+    #
+    # The automatic loop (BaseOrchestrator.run and _scan_phase) calls none of
+    # this: its cap, its waits and its two-minute clock are unchanged.
+    # ------------------------------------------------------------------
+    _pass_taken_back = 0
+    _pass_line = None
+
+    def _person_pass_begins(self) -> None:
+        self._pass_taken_back = 0
+        self._pass_line = None
+        try:
+            from mousereach.watcher.review_return import forget_return_backoffs
+            forgotten = forget_return_backoffs()
+            if forgotten:
+                logger.info(f"Run-once: {forgotten} refused return(s) are tried again "
+                            f"now (their wait is for the automatic watcher's scans)")
+        except Exception as e:
+            logger.debug(f"Run-once: could not forget the return waits: {e}")
+        # How many scans the repeat may take: enough for every bundle now in
+        # the queues at the cap per scan, plus two. WHY a bound at all: a
+        # video the gate sends straight back to a queue in a state the scan
+        # returns again would otherwise keep the pass going for ever.
+        try:
+            from mousereach.watcher.review_return import MAX_RETURNS_PER_SCAN
+            waiting = self._live_review_bundles()
+            self._pass_scans_left = waiting // max(1, MAX_RETURNS_PER_SCAN) + 2
+        except Exception:
+            self._pass_scans_left = 2
+        self._person_pass_return_scan()
+
+    def _person_pass_return_scan(self) -> int:
+        """One return scan for a pass a person started; the number of bundles
+        it acted on (taken back, moved to re-segmentation, or sent back to
+        the posed folder). Stamps the scan clock, so the scan phase that
+        follows does not scan the queues a second time."""
+        if not self.processing_dir:
+            return 0
+        summary = {}
+        try:
+            from mousereach.watcher.review_return import scan_review_queues
+            summary = scan_review_queues(self.db, self.processing_dir) or {}
+        except Exception as e:
+            logger.warning(f"Review-return scan failed: {e}")
+        finally:
+            self._last_review_return_mono = time.monotonic()
+        taken = int(summary.get("triage_returned", 0)) + int(summary.get("deep_returned", 0))
+        self._pass_taken_back += taken
+        released = int(summary.get("qc_released", 0))
+        if released:
+            # A lifted quality hold goes back to the posed folder; register
+            # it now (the scan phase's own discovery) so this pass runs it.
+            try:
+                self.state.discover_dlc_staged(self.staging_dir)
+            except Exception as e:
+                logger.warning(f"Could not register the released video(s): {e}")
+        return taken + int(summary.get("diverted_to_deep", 0)) + released
+
+    def _person_pass_after_drain(self, processed: int, stopped: bool) -> int:
+        while not stopped and getattr(self, "_pass_scans_left", 0) > 0:
+            self._pass_scans_left -= 1
+            # Asked before every round, as before every item.
+            if self._run_once_blocked("before another review-return scan"):
+                stopped = True
+                break
+            if not self._person_pass_return_scan():
+                break
+            processed, stopped = self._run_once_drain(processed)
+        not_finished = self._live_review_bundles()
+        self._pass_line = (
+            f"Review: {self._pass_taken_back} video(s) taken back from review, "
+            f"{not_finished} not finished (still in the review queues; open them "
+            f"from the Review Queues tab)."
+            + (" The pass was stopped before it was done; press again to go on."
+               if stopped else ""))
+        logger.info(self._pass_line)
+        return processed
+
+    def _live_review_bundles(self) -> int:
+        """How many videos have a live bundle in a review queue now (a video
+        in both queues counts once; a leftover kept for a person is not a
+        bundle). 0 when the queues cannot be read."""
+        from mousereach.watcher.review_routing import is_queue_bundle
+        names = set()
+        for root in (getattr(Paths, "TRIAGE_REVIEW", None),
+                     getattr(Paths, "DEEP_REVIEW", None)):
+            if not root:
+                continue
+            try:
+                for d in Path(root).iterdir():
+                    if not d.name.startswith(".") and is_queue_bundle(d):
+                        names.add(d.name)
+            except OSError:
+                continue
+        return len(names)
+
+    def pass_summary_line(self) -> Optional[str]:
+        return self._pass_line
 
     def _restore_score_waits(self) -> dict:
         """The hand-score holds this machine had before it stopped, rebuilt

@@ -220,6 +220,14 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self._pause_reason_label.setStyleSheet("color:#c80; font-weight:bold;")
         root.addWidget(self._pause_reason_label)
 
+        # What the last pass did with the review queues: N taken back, M not
+        # finished (the watcher's own line, pass_summary_line). WHY shown: a
+        # pass takes back every finished review, and a person who pressed the
+        # button has to see that it did, and how many still wait for them.
+        self._pass_label = QLabel("")
+        self._pass_label.setWordWrap(True)
+        root.addWidget(self._pass_label)
+
         prio = QGroupBox("Do one animal's videos first")
         pl = QVBoxLayout(prio)
         pi = QLabel(PRIORITY_INTRO)
@@ -399,6 +407,7 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self._status_label.setStyleSheet(f"font-weight:bold; color:{color};")
         self.run_btn.setEnabled(not (panel_running or external_pid))
         self._pause_reason_label.setText(f"Paused: {reason}" if reason else "")
+        self._pass_label.setText(getattr(self, "_pass_line", None) or "")
         self._show_priority()
         self._refresh_stats()
 

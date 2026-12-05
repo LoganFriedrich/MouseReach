@@ -156,7 +156,10 @@ Your answers are final: the program uses them and does not ask again.
 **Then press Run the pipeline now again.** A reviewed video goes back into the
 pipeline at the next pass: on a machine without the automatic watcher, that
 pass is your press (the release message says so). It is then finished and
-filed, or held again if something new needs you. To take back just one video
+filed, or held again if something new needs you. One press takes back every
+video whose review is finished, however many; when the pass is done the tab
+shows "Review: N video(s) taken back from review, M not finished", so you can
+see how many still wait for you in the Review Queues tab. To take back just one video
 without running everything else that waits, choose it with **Run chosen
 videos...** (or `mousereach-run-videos <video name>`): if its review is
 finished it is taken back and run now; if not, the line says what is still

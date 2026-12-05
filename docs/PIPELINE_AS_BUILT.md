@@ -1746,7 +1746,9 @@ videos come back").
    pose staging already had). Such a pose is used in place.
 2. A return that cannot go ahead (no pose, or files still in the queue's build folder)
    is tried again after an hour (`RETURN_RETRY_S`), not every scan. The ERROR says so.
-   The wait is kept in memory, so a watcher restart tries each once more.
+   The wait is kept in memory, so a watcher restart tries each once more -- and so does a
+   press of **Run the pipeline now** or choosing the video with **Run chosen videos...**
+   (see "one press takes back every finished review, and says how many").
 3. A triage bundle's verdict is reused until the bundle changes: each scan lists the
    bundle's files with their sizes and modified times (one cheap listing per bundle)
    and the video's ground-truth file, and re-reads the bundle only when either changed
@@ -5656,7 +5658,9 @@ reach assignment, the quality check, the hand-score comparison and the review ga
 order; a video with a problem goes to its review queue (with its watcher record), a video
 that passed every check gets its kinematics and is filed, and videos returning from review go
 on from where they were sent. The tab shows this machine's videos by state and the most
-recent steps, refreshed every few seconds.
+recent steps, refreshed every few seconds, and after a pass one line about the review queues:
+"Review: N video(s) taken back from review, M not finished ..." (see "one press takes back every
+finished review, and says how many").
 
 **When it refuses** (the reason appears in a notice): a watcher is already running on this
 PC (started from Watcher Control, the command line or a scheduled task -- it is already doing
@@ -7515,3 +7519,50 @@ instead of after it. On a single machine a queued video is not handed to the pos
 Where it lives: `watcher/review_return.py` (`scan_review_queues` `only=` / `said=`,
 `forget_return_backoffs`), `watcher/run_one.py` (`_take_back_from_review`, `where_refusal`).
 Tests: `tests/test_run_chosen_takes_back_one_finished_review.py`.
+
+
+## one press takes back every finished review, and says how many
+
+**What was wrong.** The review return was built for a watcher that runs all day. Three of its
+limits are right for that loop and wrong for a person who presses **Run the pipeline now** and
+waits for the result -- and none of them was shown in the window:
+
+- **Ten per queue per scan.** A scan returns at most `MAX_RETURNS_PER_SCAN` (10) videos from each
+  queue, so a long queue never starves the work loop. A pass scanned once: a person who had
+  finished twelve reviews got ten back, and the other two stayed in the queue until the next
+  press, with no word.
+- **An hour's wait after a refused return.** A return that cannot go ahead (a file in the way, no
+  pose found) is not tried again for an hour, kept in memory for as long as the window is open. A
+  person who had just removed the cause pressed Run and nothing happened.
+- **The first scan waited for the clock.** A scan is due 120 seconds after the last one, and the
+  stamp of "the last one" starts at 0.0. Python's monotonic clock has no defined starting point, so
+  on a machine where it reads less than two minutes when the pass starts, the first scan was
+  never due and the pass did not look at the review queues at all.
+
+**What holds now, for a pass a person started** (`run_once`: **Run the pipeline now**, Watcher
+Control's **Run Once**, `mousereach-watch --once`; on a single machine, its processing half):
+
+1. The waits after refused returns are forgotten, so each is tried once more at the press.
+2. The review queues are scanned before the scan phase, always, whatever the clock reads.
+3. After everything waiting has been worked, the pass scans the queues again and works again,
+   until a scan acts on nothing. Each scan still returns at most ten per queue, so returning stays
+   interleaved with running; the pass simply does not stop while finished reviews remain. A video
+   whose quality hold a scan lifts goes back to the posed folder and is registered and run in the
+   same pass. The number of scans is bounded (enough for every bundle in the queues at the start,
+   plus two), so a video that goes straight back into a queue cannot keep a pass going for ever;
+   a stop request or a pause is asked before every round, as before every item.
+4. The pass leaves one line: **"Review: N video(s) taken back from review, M not finished (still
+   in the review queues; open them from the Review Queues tab)."** N counts videos taken back into
+   Processing; M counts videos that still have a live bundle in a queue (a video in both queues
+   counts once). The Run Pipeline tab shows it under the Run button after the pass;
+   `mousereach-watch --once` prints it; it is in the log. If the pass was stopped early the line
+   says so.
+
+**The automatic watcher is unchanged.** Its loop (`run`) and its scan phase call none of this:
+one scan every two minutes, ten per queue per scan, an hour's wait after a refused return.
+
+Where it lives: `watcher/orchestrator.py` (`run_once`, `_run_once_drain`, the hooks
+`_person_pass_begins` / `_person_pass_after_drain`, `ProcessingOrchestrator.pass_summary_line`),
+`watcher/review_return.py` (`forget_return_backoffs`), `watcher/standalone.py`,
+`watcher/control_widget.py`, `pipeline/batch_widget.py`, `watcher/cli.py`. Tests:
+`tests/test_person_started_pass_takes_back_every_finished_review.py`.
