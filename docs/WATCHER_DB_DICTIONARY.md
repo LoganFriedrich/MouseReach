@@ -398,7 +398,9 @@ READ THIS BEFORE INTERPRETING A STATE
 
   'archiving' is written BEFORE the files move into the
   filed folder. A row left in it means a filing attempt was interrupted; the
-  next watcher start puts it back to 'processed', and the next filing attempt
+  next watcher start -- or the next run a person starts ("Run the pipeline
+  now", mousereach-watch --once, "Run chosen videos...") while it holds the
+  one-watcher lock -- puts it back to 'processed', and the next filing attempt
   records 'archived' if that run's files are already in the filed folder. A
   failed attempt that leaves the files in Processing goes back to 'processed'.
 

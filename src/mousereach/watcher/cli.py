@@ -459,6 +459,7 @@ from ~/.mousereach/config.json; run mousereach-setup to configure).
     # code 0 on "already running": an eager relauncher gets an orderly no-op,
     # not a failure to retry.
     from mousereach.watcher import singleton
+    _lock_held = False
     try:
         _mutex = singleton.acquire_watcher_lock()
         if _mutex is None:
@@ -468,6 +469,7 @@ from ~/.mousereach/config.json; run mousereach-setup to configure).
             sys.exit(0)
         # Keep a reference so the handle lives as long as the process.
         globals()["_watcher_singleton_mutex"] = _mutex
+        _lock_held = True
     except singleton.LockUnavailable as e:
         logger.warning(f"Single-instance guard unavailable ({e}); continuing")
 
@@ -530,6 +532,10 @@ from ~/.mousereach/config.json; run mousereach-setup to configure).
     try:
         if once:
             logger.info("Running once - processing all pending items")
+            # Only a pass that really holds the one-watcher lock puts back
+            # what an interrupted run left mid-step (orchestrator.
+            # _reclaim_for_a_person_started_run says why).
+            orchestrator.watcher_lock_held = _lock_held
             orchestrator.run_once()
             logger.info("Once mode complete")
         else:
@@ -689,15 +695,25 @@ status every node last reported.
     # Anything sitting in a state the watcher only sets WHILE it is working
     # was interrupted -- a stop, a reboot, a crash. Say so plainly rather than
     # leaving it to look like busy work that never finishes.
+    # A recording left in 'cropping' is the same thing for a cut.
+    # WHY the wording: these lines said "the next watcher start puts these
+    # back". On a machine where nobody starts the automatic watcher that never
+    # came; the put-back now also runs at the start of every run a person
+    # starts, so the line names those presses.
     interrupted = {s: video_states.get(s, 0)
                    for s in ('dlc_running', 'archiving')
                    if video_states.get(s, 0)}
+    if collage_states.get('cropping', 0):
+        interrupted['cropping (recordings)'] = collage_states.get('cropping', 0)
     if interrupted:
         print()
-        print("  Interrupted mid-run: "
+        print("  Mid-step now, or left there by a run that stopped: "
               + ", ".join(f"{n} {s}" for s, n in sorted(interrupted.items())))
-        print("  The next watcher start puts these back in the queue by itself.")
-        print("  Nothing is lost and nothing needs doing by hand.")
+        print("  If no watcher is running, these were left by a run that stopped. The")
+        print("  next run puts them back in the queue by itself at its start: the")
+        print("  automatic watcher, 'Run the pipeline now' on the Run Pipeline tab")
+        print("  (mousereach-watch --once), or 'Run chosen videos...'")
+        print("  (mousereach-run-videos). Nothing is lost.")
     print()
 
     _print_held_and_failed(db)

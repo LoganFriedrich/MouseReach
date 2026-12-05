@@ -3426,7 +3426,8 @@ nothing in Processing ("No files found in Processing/") and marked a filed video
 **Now, on both machine roles:**
 - `archiving` is written before anything moves. A row left in `archiving` therefore means "a
   filing attempt was interrupted"; the next watcher start puts it back to `processed` (startup
-  reclaim, as before).
+  reclaim, as before), and so does the next run a person starts (see "a run started by hand puts
+  back what an interrupted run left mid-step").
 - A failed attempt that leaves the files in Processing (a file in use, the share gone) puts the
   row back to `processed` and backs off as before, so it is tried again. (`archiving ->
   processed` is a legal transition for exactly this.)
@@ -7355,3 +7356,47 @@ How to confirm a video's cuts: add the `cuts_confirmed` record to every copy of 
 session's marker. The flag holds nothing.
 
 Tests: `tests/test_confirmed_cuts_not_questioned_by_length.py`.
+
+
+## a run started by hand puts back what an interrupted run left mid-step
+
+**What was wrong.** A watcher sets a video to `archiving` while it files it (`dlc_running` while
+it poses, a recording to `cropping` while it cuts), and nothing selects those states as work. What
+puts such a row back in the queue is the start-up put-back (`_reclaim_orphaned_work`), and it ran
+only when the AUTOMATIC watcher started. On a machine where nobody starts it -- everything is run
+from the Run Pipeline tab -- a window closed, a crash or a power cut part-way through filing left
+the video in `archiving` for good: **Run the pipeline now** passed it over, and **Run chosen
+videos...** refused it with "is being filed right now", which was not true.
+
+**What holds now.** Every run a person starts does the same put-back first:
+
+- **Run the pipeline now**, Watcher Control's **Run Once** and `mousereach-watch --once`
+  (`run_once`): after the stop / pause check, before anything else. On a single machine both
+  halves do it, each for its own states.
+- **Run chosen videos...** and `mousereach-run-videos` (`watcher/run_one.py`): each watcher program
+  the run builds does it first -- the processing program before the chosen video is looked up, the
+  posing program before a chosen video is posed and before a chosen recording is cut.
+
+So a video left in `archiving` is filed by the next press, a pose left in `dlc_running` is posed
+again, and a recording left in `cropping` is cut again. Nothing else about the put-back changed: it
+is the watcher's own method, with its own side effects (on the posing program it first stops a pose
+worker a dead watcher left running; on the processing program it also re-reads this machine's
+hand-score holds and sets aside local copies of videos already filed).
+
+**Only while the run holds the one-watcher lock.** The put-back is a fact rather than a guess only
+because the lock (`watcher/singleton.py`) proves no other process is working on the row. A run that
+could not take the lock (it does not exist on a system that is not Windows, or the call failed)
+puts nothing back; the pass logs that, and a chosen video found in `archiving` is refused with the
+reason and "press Run the pipeline now, or run it here again". The callers say whether they hold
+the lock (`watcher_lock_held`, False unless set); the automatic watcher's own start is unchanged.
+
+**The hand-score holds are read once.** The processing program's put-back reads them itself, so a
+chosen-video run reads them separately only when the put-back did not run.
+
+**What a person sees.** `mousereach-watch-status` lists videos in `dlc_running` / `archiving` and
+recordings in `cropping`, and says which presses put them back when no watcher is running.
+
+Where it lives: `watcher/orchestrator.py` (`_reclaim_for_a_person_started_run`, `run_once`),
+`watcher/run_one.py` (`_put_back_interrupted_work`), `watcher/standalone.py`
+(`watcher_lock_held`), `watcher/cli.py`, `watcher/control_widget.py`. Tests:
+`tests/test_by_hand_run_reclaims_interrupted_work.py`.

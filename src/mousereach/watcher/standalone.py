@@ -181,6 +181,19 @@ class StandaloneOrchestrator:
     def halves(self):
         return (("posing", self.posing), ("processing", self.processing))
 
+    # Whether the caller really holds the one-watcher lock: told to both
+    # halves, each of which puts its own interrupted work back at the start of
+    # a pass only then (BaseOrchestrator._reclaim_for_a_person_started_run).
+    @property
+    def watcher_lock_held(self) -> bool:
+        return all(bool(getattr(half, "watcher_lock_held", False))
+                   for _name, half in self.halves)
+
+    @watcher_lock_held.setter
+    def watcher_lock_held(self, held) -> None:
+        for _name, half in self.halves:
+            half.watcher_lock_held = bool(held)
+
     def run_once(self):
         """One pass: pose everything waiting, then analyse everything posed.
 

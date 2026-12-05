@@ -2569,6 +2569,8 @@ class BaseOrchestrator:
         if self._run_once_blocked("before starting"):
             return
 
+        self._reclaim_for_a_person_started_run()
+
         self._maybe_review_reprocess_scan(force=True)
         self._scan_phase()
 
@@ -2585,6 +2587,39 @@ class BaseOrchestrator:
                 processed += 1
 
         logger.info(f"Run-once complete: processed {processed} items")
+
+    # Whether the caller of run_once really holds this machine's one-watcher
+    # lock (watcher/singleton.py). Set by whoever took the lock, right after
+    # building the orchestrator: mousereach-watch --once, the Run Once / "Run
+    # the pipeline now" button. False until then -- never assumed.
+    watcher_lock_held = False
+
+    def _reclaim_for_a_person_started_run(self) -> None:
+        """Put back what an interrupted run left mid-step, at the start of a
+        run a person started (run_once; "Run chosen videos" calls
+        _reclaim_orphaned_work itself, watcher/run_one.py).
+
+        WHY: the put-back (_reclaim_orphaned_work) ran only when the automatic
+        watcher started. On a machine where nobody starts it, a window closed
+        part-way through filing left the video in 'archiving' -- a state
+        nothing selects -- and no press of any button ever moved it again.
+
+        WHY only with the lock held: the put-back is a fact, not a guess, only
+        because the one-watcher lock proves that no other process is working
+        on the row. A caller that could not take the lock (it is unavailable
+        on this system, or the call failed) cannot tell a row left behind
+        from one another process is filing at this moment -- and on a posing
+        machine the put-back first stops a pose it takes for a leftover -- so
+        nothing is put back and the log says so. Never raises, as at a
+        watcher start: the run goes on even if the put-back fails."""
+        if not self.watcher_lock_held:
+            logger.info("Run-once: the one-watcher lock is not held by this run, so work "
+                        "an earlier run left mid-step is not put back by it.")
+            return
+        try:
+            self._reclaim_orphaned_work()
+        except Exception as e:
+            logger.error(f"Run-once: putting back interrupted work failed (continuing): {e}")
 
     def _run_once_blocked(self, when: str) -> bool:
         """True (and one log line saying why) when run_once must not start

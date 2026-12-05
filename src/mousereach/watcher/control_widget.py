@@ -952,6 +952,10 @@ class WatcherControlWidget(QWidget):
                 db = WatcherDB(Path(resolve_watcher_db_path()))   # as Start does
                 from mousereach.watcher.standalone import make_orchestrator
                 orch = make_orchestrator(cfg, db)
+                # Only a pass that really holds the one-watcher lock puts back
+                # what an interrupted run left mid-step (orchestrator.
+                # _reclaim_for_a_person_started_run says why).
+                orch.watcher_lock_held = lock is not None
                 orch.run_once()
             except Exception as e:
                 self._run_error = str(e)

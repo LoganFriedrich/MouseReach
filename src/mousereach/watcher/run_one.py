@@ -64,6 +64,17 @@ machine already has are read first (``_restore_score_waits``), so this run
 neither re-analyses a held video in full nor drops the other held videos from
 this machine's list.
 
+WHAT AN INTERRUPTED RUN LEFT BEHIND IS PUT BACK FIRST. A run cut off while it
+was filing a video leaves it in 'archiving' (while posing: 'dlc_running';
+while cutting a recording: 'cropping'), states nothing selects as work. Each
+orchestrator this run builds first calls the watcher's own start-up put-back
+(``_reclaim_orphaned_work``), exactly as the automatic watcher does when it
+starts -- so a machine where nobody starts that watcher is not left with a
+video no button moves. Only while the run really holds the one-watcher lock:
+the lock is what proves no other process is working on the row. Where the
+lock could not be taken (``LockUnavailable``) nothing is put back, and the
+refusal says so.
+
 ASCII-only text (it is printed and logged on Windows consoles).
 """
 from __future__ import annotations
@@ -86,6 +97,38 @@ WORK_FOR_STATE = {
 _MAX_STEPS = 6
 
 VIDEO_SUFFIXES = (".mp4", ".avi", ".mkv")
+
+# The one-watcher lock this run holds, or None when it holds none (no run in
+# progress, or the lock could not be taken and the run went on without it).
+# run_one_video and cut_recording set it for the length of the run; the
+# put-back of interrupted work reads it (_put_back_interrupted_work).
+_run_lock = None
+
+# Said wherever a video is found mid-step and this run did not put it back.
+_NOT_PUT_BACK = ("A run that holds this machine's one-watcher lock puts it back by itself "
+                 "at its start; this run did not (it could not take that lock, which is "
+                 "what proves no other run is working on the video right now, or the "
+                 "put-back failed: see the log). Nothing is started on it. Press 'Run the "
+                 "pipeline now' on the Run Pipeline tab (mousereach-watch --once), or run "
+                 "it here again.")
+
+
+def _put_back_interrupted_work(orch) -> bool:
+    """Call ``orch``'s own start-up put-back (_reclaim_orphaned_work) when this
+    run holds the one-watcher lock. True when it was called.
+
+    WHY, and why only with the lock: module docstring, "WHAT AN INTERRUPTED
+    RUN LEFT BEHIND". Never raises, as at a watcher start: a failed put-back
+    is logged and the run goes on (the video then shows its state)."""
+    if _run_lock is None:
+        logger.info("the one-watcher lock is not held by this run; work an earlier "
+                    "run left mid-step is not put back by it")
+        return False
+    try:
+        orch._reclaim_orphaned_work()
+    except Exception as e:
+        logger.error(f"putting back interrupted work failed (continuing): {e}")
+    return True
 
 
 def video_id_of(video) -> str:
@@ -164,8 +207,12 @@ def state_refusal(row: dict) -> Optional[str]:
         return (f"{video_id} is held for a person in the {state.replace('_', ' ')} "
                 f"queue. It goes on by itself once the review is finished.")
     if state == "archiving":
-        return (f"{video_id} is being filed right now (watcher state 'archiving'); "
-                f"nothing is started on it.")
+        # Reached only when the put-back did not run or did not work: with
+        # the lock held, a video left in 'archiving' is back in 'processed'
+        # before this is asked. "Is being filed right now" was said here, and
+        # was untrue whenever no watcher was running.
+        return (f"{video_id} was part-way through being filed when a run stopped, or "
+                f"another run is filing it (watcher state 'archiving'). {_NOT_PUT_BACK}")
     if state in ("discovered", "validated", "dlc_queued", "dlc_running"):
         return (f"{video_id} has no pose yet (watcher state '{state}'). The pose is "
                 f"made on a graphics-card PC; once its pose is in the posed folder, "
@@ -269,6 +316,7 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
             left = None
         if left:
             return _refuse(singleton.stop_flag_message(*left))
+        global _run_lock
         lock = None
         try:
             lock = singleton.acquire_watcher_lock()
@@ -278,6 +326,7 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
         except singleton.LockUnavailable as e:
             logger.warning(f"Single-instance guard unavailable ({e}); continuing")
             lock = None
+        _run_lock = lock
 
         relay = _VideoLogRelay(video_id, _p)
         root_logger = logging.getLogger("mousereach")
@@ -297,6 +346,7 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
         finally:
             root_logger.setLevel(old_level)
             root_logger.removeHandler(relay)
+            _run_lock = None
             singleton.release_watcher_lock(lock)
     except Exception as e:
         logger.exception("run_one_video failed")
@@ -319,12 +369,16 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
                        f"against ({why_no_db}). Check the processing folder in "
                        f"mousereach-setup; nothing was started.")
     orch = ProcessingOrchestrator(cfg, db)
-    # This machine's hand-score holds, read first (module docstring).
-    orch._score_waits = orch._restore_score_waits()
     if orch._run_once_blocked("before starting"):
         return _refuse("The watcher on this machine is paused or a stop is requested "
                        f"({getattr(orch, '_pause_reason', None) or 'watcher_stop.flag'}); "
                        f"nothing was started.")
+    # What an interrupted run left mid-step is put back first (module
+    # docstring). The put-back also reads this machine's hand-score holds
+    # (ProcessingOrchestrator._reclaim_orphaned_work), so they are read here
+    # only when it did not run -- once per run, never twice.
+    if not _put_back_interrupted_work(orch):
+        orch._score_waits = orch._restore_score_waits()
 
     row = db.get_video(video_id)
     if row is None and orch.staging_dir:
@@ -469,6 +523,10 @@ def _pose_on_this_machine(video_id: str, full_cfg, _p) -> Optional[str]:
     except Exception as e:
         return f"the posing half of this machine could not start ({e}); nothing was run."
     db = orch.db
+    # A pose an interrupted run left 'dlc_running' is put back first, by the
+    # posing half's own start-up put-back, which stops a leftover pose worker
+    # before it requeues the video (module docstring).
+    put_back = _put_back_interrupted_work(orch)
     row = db.get_video(video_id)
     if row is None:
         # Not known yet: the posing half's own scan registers new videos in the
@@ -501,7 +559,13 @@ def _pose_on_this_machine(video_id: str, full_cfg, _p) -> Optional[str]:
                 f"(this machine needs an NVIDIA graphics card and the DLC model named "
                 f"in its settings).")
     if state == "dlc_running":
-        return "it is being posed right now; run it again when the pose is done."
+        # With the lock held the put-back has run, so a video still here is
+        # one it could not move. "It is being posed right now" was said here,
+        # and was untrue whenever no watcher was running.
+        return (f"its record says a pose of it was started and never finished (state "
+                f"'dlc_running'). {_NOT_PUT_BACK}" if not put_back else
+                f"its record still says a pose of it is running (state 'dlc_running') "
+                f"after this run tried to put it back; see the log. Nothing more was run.")
     return None
 
 
@@ -541,11 +605,17 @@ def cut_recording(video, progress: Optional[Callable[[str, str], None]] = None) 
         if lock is None:
             out["refused"] = "A watcher is already running on this machine; it cuts the recording by itself."
             return out
+        global _run_lock
+        _run_lock = lock
         try:
             orch = _posing_half(cfg)
             if orch._run_once_blocked("before cutting"):
                 out["refused"] = "The watcher is paused or a stop was requested; nothing was cut."
                 return out
+            # A recording an interrupted run left 'cropping' is put back to
+            # 'stable' first (module docstring), so it is cut below instead of
+            # being refused as "not ready".
+            _put_back_interrupted_work(orch)
             row = orch.db.get_collage(name)
             if row is None or row.get("state") not in ("stable", "cropped"):
                 _p("cut", "registering it (the watcher's scan)")
@@ -562,14 +632,22 @@ def cut_recording(video, progress: Optional[Callable[[str, str], None]] = None) 
                 _p("cut", "cutting it into single-animal videos (the posing half's own step)")
                 orch._dispatch_work({"type": "collage", "id": name, "data": row})
                 state = (orch.db.get_collage(name) or {}).get("state")
+            if state == "cropping":
+                out["refused"] = (f"{name} was part-way through being cut when a run "
+                                  f"stopped (state 'cropping') and could not be put back; "
+                                  f"see the log. Nothing was cut. Press 'Run the pipeline "
+                                  f"now' on the Run Pipeline tab, or run it here again.")
+                return out
             if state not in ("cropped", "stable"):
                 out["refused"] = (f"{name} is not ready to cut (state '{state}'): a "
                                   f"recording is cut once it has stopped changing for "
-                                  f"{getattr(cfg, 'stability_wait_seconds', 60)} s.")
+                                  f"{getattr(cfg, 'stability_wait_seconds', 60)} s. Run it "
+                                  f"again after that.")
                 return out
             out["children"] = [c["offspring_stem"] for c in orch._expected_children(name)]
             _p("cut", f"{len(out['children'])} single-animal video(s)")
         finally:
+            _run_lock = None
             singleton.release_watcher_lock(lock)
     except Exception as e:
         logger.exception("cut_recording failed")
