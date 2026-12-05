@@ -378,11 +378,12 @@ def stage_video(
     if into_queue:
         # Into a review queue: the router's rules (docstring above).
         from mousereach.watcher.review_routing import is_queue_bundle
+        from mousereach.review.after_release import AFTER_REVIEW
         if is_queue_bundle(bundle):
             raise RuntimeError(
                 f"{stem} already has a live bundle in {pending_dir}; a live bundle is "
-                f"never regenerated in place (a reviewer may be working in it). It "
-                f"returns by itself once reviewed.")
+                f"never regenerated in place (a reviewer may be working in it). "
+                f"{AFTER_REVIEW}")
         from mousereach.pipeline.reprocess_to_current import _finalize_refusal
         refusal = _finalize_refusal(stem, action="staged for review",
                                     tool="the stager", require_record=True)

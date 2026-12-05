@@ -6113,13 +6113,18 @@ shows the watcher's own log lines about that video as it goes; the line above it
 ended:
 
 - **[OK] Passed every check and filed.** -- the video went through every step and is in Analyzed.
-- **[HELD] Sent to the triage / deep review queue** -- a check found a question for a person; the
-  video is in that queue now and goes on by itself once it is reviewed (Review Queues tab).
-- **[HELD] Waiting in Processing** -- the video waits for its hand scores (it goes on once the
-  session's scores are imported), or a folder in the review queue is in the way (listed under
-  "Folders left for a person" on the Review Queues tab). It is not filed until that is resolved.
-- **[FAIL] ...** -- a step failed; the watcher's retry and `mousereach-watch-reprocess` apply as
-  for any failed video.
+- **[HELD] ... It is in the triage / re-segmentation queue** -- a check found a question for a
+  person; the video is in that queue now. The line names the Review Queues tab and what takes the
+  video back once it is reviewed: the automatic watcher by itself, or a press of **Run the
+  pipeline now**, or choosing the video again with **Run chosen videos...**.
+- **[HELD] waiting for its hand scores** -- the line says to press Run again once the scores are
+  imported (nothing moves the video by itself on a machine with no automatic watcher); or a
+  folder in the review queue is in the way (listed under "Folders left for a person" on the Review
+  Queues tab). It is not filed until that is resolved.
+- **[FAIL] ...** -- a step failed. The line names both ways to run it again: **Run chosen
+  videos...** gives a failed video its retries back and runs it at once; **Run the pipeline now**
+  retries a failed video by itself one hour after it failed, up to `watcher.max_retries`.
+  (`mousereach-watch-reprocess` gives the retries back without running it.)
 - **[NOT RUN] ...** -- nothing was run or moved; the reason says what to do instead.
 
 **What runs.** Exactly what the automatic watcher runs, through its own code
@@ -7566,3 +7571,53 @@ Where it lives: `watcher/orchestrator.py` (`run_once`, `_run_once_drain`, the ho
 `watcher/review_return.py` (`forget_return_backoffs`), `watcher/standalone.py`,
 `watcher/control_widget.py`, `pipeline/batch_widget.py`, `watcher/cli.py`. Tests:
 `tests/test_person_started_pass_takes_back_every_finished_review.py`.
+
+
+## every message that says a video moves on names the button
+
+**What was wrong.** Many messages promised movement that only a running automatic watcher
+delivers: "it goes on by itself once its review is finished", "the watcher re-injects the video
+automatically -- no further action", "they re-enter automatically within ~2 minutes", "awaiting
+pickup (~2 min)", "the watcher will automatically reprocess them", "it goes on once they are
+imported". On a machine where everything is run by hand none of that happens until a person
+presses a button, and the message did not say which.
+
+**What holds now.** The sentences are kept in one module (`review/after_release.py`: `NEXT_STEP`
+after a release, `AFTER_REVIEW` for a video still held, `TAKEN_BACK_HOW` for guides, `RUN_AGAIN`
+for the press itself) and each says both halves: by itself within about two minutes when the
+automatic watcher runs; otherwise press **Run the pipeline now** on the Run Pipeline tab
+(`mousereach-watch --once`) -- and, for one held video, **Run chosen videos...**. They are used by:
+
+- the review window (its two guides, the Clear tooltip, "Saved review ...", "Review complete --
+  released back to the pipeline"), the segmentation fixer and the boundary screen ("Released back
+  to the pipeline. ..."), the Review Queues tab (guide, intro, the release button's tooltip and
+  question, "already released, waiting for the next pass"), `mousereach-review-release`, and the
+  review-bundle stager's refusal of a live bundle;
+- the chosen-video run (`watcher/run_one.py`): a `[HELD]` line names the Review Queues tab and what
+  takes the video back; a hand-score hold names the press after the scores are imported; a
+  `[FAIL]` line names both presses that run the video again and how they differ;
+- `mousereach-watch-reprocess` (a held video) and `mousereach-version-check --mark`.
+
+**A refusal names what blocked the run.** The watcher's check before starting work
+(`_run_once_blocked`) returned only yes or no, and the chosen-video run reported every block as
+"paused or a stop is requested (watcher_stop.flag)" -- also when the shared drive was away. The
+check now records which of the three fired, and the run says it (`run_once_block_says`): a stop
+request (the flag file, and that it is deleted when the stop or update is finished), a shared
+drive that is not answering (with since when), or a pause (with its reason). The check itself,
+and what the automatic watcher does with it, are unchanged.
+
+**A video parked after an intake miss is offered to the watcher's scan.** The intake parks a posed
+video as `unresolvable` when its files were not all in the posed folder when it looked; the
+posed-folder scan puts such a row back once they are (and keeps the one-hour wait after a failed
+copy). The chosen-video run asked that scan only for a video with no row, and refused a parked one
+with "this machine has no file for it". It now asks the scan for a parked row too, and if the
+video is still parked says what to do: put its video and pose in the posed folder and run it
+again.
+
+**A login that was never set up is sent to Setup.** A login with no settings file, or whose
+settings never say what the machine does (`watcher.mode`), is read as the default role, a
+pose-only graphics-card PC, and was told to "run the video on the processing machine". It is now
+told to open the Setup tab and choose what the machine does. A graphics-card PC whose settings do
+name its role gets the role refusal as before.
+
+Tests: `tests/test_release_message_says_how_to_run_again.py`.

@@ -719,8 +719,10 @@ MouseReach settings exits with a message to run `mousereach-setup` or pass
 usage: mousereach-review-release [-h] [--clear]
 
 List re-segmentation-queue bundles by review completeness (every segment
-answered); --clear writes the release marker for fully-answered bundles so the
-watcher's return scan re-injects them.
+answered); --clear writes the release marker for fully-answered bundles. A
+finished video goes back into the pipeline at the next pass: by itself within
+about 2 minutes when the automatic watcher runs; otherwise press 'Run the
+pipeline now' on the Run Pipeline tab (or run mousereach-watch --once).
 
 options:
   -h, --help  show this help message and exit

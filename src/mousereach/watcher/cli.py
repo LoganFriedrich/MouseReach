@@ -1180,8 +1180,12 @@ def _reprocess_next_step(state: str) -> str:
         return ("It is locked for a publication; unlock it with "
                 "mousereach-uncrystallize first if a re-run is really intended.")
     if state in ('triage', 'deep_review'):
-        return ("It is held for a person in the review queue; it goes on by itself "
-                "once the review is finished.")
+        # "It goes on by itself" was said here; true only beside a running
+        # automatic watcher (review/after_release.py says why and holds the
+        # sentence).
+        from mousereach.review.after_release import AFTER_REVIEW
+        return ("It is held for a person in the review queue; review it from the "
+                f"Review Queues tab. {AFTER_REVIEW}")
     if state == 'unresolvable':
         return ("This machine has no file for it; mousereach-watch-unresolvable "
                 "--list says why.")
@@ -2689,7 +2693,11 @@ versions (pipeline_versions.json) and report which videos are out of date.
         print(scanner.get_version_report())
         if summary['outdated'] > 0:
             print(f"\n{summary['outdated']} videos marked as 'outdated' in the database.")
-            print("The watcher will automatically reprocess them.")
+            # Not "the watcher will automatically reprocess them": that needs a
+            # pass, and on a machine with no automatic watcher a pass is a press.
+            from mousereach.review.after_release import RUN_AGAIN
+            print("They are run again at the next pass of this machine's watcher: by "
+                  f"itself when the automatic watcher runs; otherwise {RUN_AGAIN}.")
     else:
         print(scanner.get_version_report())
         outdated = summary = scanner.scan(mark_outdated=False)

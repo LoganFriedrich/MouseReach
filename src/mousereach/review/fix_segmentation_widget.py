@@ -261,8 +261,10 @@ sent for another reason (a flagged session, a quality hold) is released once
 its cuts are saved: by the "Release finished videos" button on the Review
 Queues tab if every pellet is already answered, otherwise by answering its
 open pellets in Re-segmentation Review (it releases on the save that answers
-the last one, or with "Clear -> re-enter pipeline"). Everything after is
-automatic.
+the last one, or with "Clear -> re-enter pipeline"). A released video is run
+again at the next pass: by itself when the automatic watcher runs; otherwise
+press "Run the pipeline now" on the Run Pipeline tab (the status line says so
+after a save that releases).
 
 "Skip this video" moves on without saving anything.
 """
@@ -1540,7 +1542,8 @@ automatic.
             "Saved %d cuts for %s (%d added, %d removed). Original archived."
             % (len(self.boundaries), self.video_stem, n_added, n_removed)
             + ("  %d downstream file(s) computed from the old cuts were "
-               "archived and removed; the pipeline recomputes them."
+               "archived and removed; they are computed again when the video "
+               "is next run."
                % len(removed) if removed else ""))
 
         # Release the bundle if this fix answers why it was queued

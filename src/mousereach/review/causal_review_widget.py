@@ -573,8 +573,9 @@ Re-segmentation tool instead (Review Queues tab).
   moment and still be bouncing around the SA. You are watching the
   video, so your answer wins -- the box only asks you to be sure.
 * When the whole video is judged (and its cuts are right), press
-  "Clear -> re-enter pipeline". THAT is what releases the video: the watcher
-  re-runs it and results flow to the database automatically.
+  "Clear -> re-enter pipeline". THAT is what releases the video. It is run
+  again at the next pass: by itself when the automatic watcher runs;
+  otherwise press "Run the pipeline now" on the Run Pipeline tab.
 
 The notes box travels with the video -- say what you saw.
 """
@@ -588,7 +589,9 @@ and settle it).
   and pick the causal reach (candidates are offered -- click to jump there).
 * "Save Segment + Next" records the answer and moves on. Answers save into
   the video's review file; when every flagged segment is answered, the
-  watcher re-injects the video automatically -- no further action.
+  video goes back into the pipeline at the next pass: by itself when the
+  automatic watcher runs; otherwise press "Run the pipeline now" on the
+  Run Pipeline tab.
 * "Check your answer" box: if your outcome disagrees with BOTH the
   algorithm and the tray sheet's hand score, a box says what each said
   before anything is saved. "Take another look" (the default) saves
@@ -832,9 +835,11 @@ The notes box travels with the video.
         self._clear_deep_btn = QPushButton("Clear -> re-enter pipeline")
         self._clear_deep_btn.setStyleSheet("background: #3a5a16; color: white; font-weight: bold;")
         self._clear_deep_btn.setToolTip(
-            "Re-segmentation done: save the review, mark this video cleared, and "
-            "let the watcher re-run it from the step after segmentation (your "
-            "cuts are kept; reaches, outcomes and every check run again). Only "
+            "Re-segmentation done: save the review and mark this video cleared. "
+            "The next pass re-runs it from the step after segmentation (your "
+            "cuts are kept; reaches, outcomes and every check run again): by "
+            "itself when the automatic watcher runs, otherwise when you press "
+            "'Run the pipeline now' on the Run Pipeline tab. Only "
             "possible once its cuts were saved in the Re-segmentation tool since "
             "it arrived."
         )
@@ -3862,9 +3867,10 @@ The notes box travels with the video.
                 f"shared index (the pipeline itself does not need the index).")
 
         n_reviewed = sum(1 for s in segments if is_answered(s))
+        from mousereach.review.after_release import TAKEN_BACK_HOW
         show_info(
             f"Saved review: {n_reviewed}/{len(segments)} segments "
-            f"-> {out_path.name}"
+            f"-> {out_path.name}. {TAKEN_BACK_HOW}"
         )
 
         # Deep review: answering and releasing as separate acts would let
@@ -3911,7 +3917,9 @@ The notes box travels with the video.
                                   "answered",
                         "gated_on": "is_answered",
                     }):
-                        show_info("Review complete -- released back to the pipeline.")
+                        from mousereach.review.after_release import NEXT_STEP
+                        show_info(f"Review complete -- released back to the pipeline. "
+                                  f"{NEXT_STEP}")
                     elif marker.exists() or not Path(bundle).is_dir():
                         show_info(f"{self._video_stem} was not released from here: it "
                                   f"has already left the queue or been released.")

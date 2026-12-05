@@ -2652,18 +2652,48 @@ class BaseOrchestrator:
     def _run_once_blocked(self, when: str) -> bool:
         """True (and one log line saying why) when run_once must not start
         work: a stop was requested, or the watcher is paused."""
+        # Which of the three fired is kept (_run_once_block) so a caller that
+        # tells a person why nothing ran can name it (run_once_block_says).
+        # WHY: this returned a bare True, and "Run chosen videos" reported
+        # every block as "paused or a stop is requested (watcher_stop.flag)"
+        # -- for a shared drive that was away, a file that does not exist.
+        self._run_once_block = None
         if self._stop_requested():
             logger.info("Run-once stopped %s: stop requested (watcher_stop.flag).", when)
+            self._run_once_block = ("stop", None)
             return True
         if not self._share_available():
             logger.info("Run-once stopped %s: the shared drive is unavailable. Nothing "
                         "was started; run it again once the drive answers.", when)
+            mon = self._share_monitor()
+            self._run_once_block = ("share", mon.reason() if mon is not None else None)
             return True
         if self._is_paused():
             logger.info("Run-once stopped %s: watcher is paused (%s). Nothing "
                         "was started.", when, getattr(self, '_pause_reason', None))
+            self._run_once_block = ("pause", getattr(self, '_pause_reason', None))
             return True
         return False
+
+    _run_once_block = None
+
+    def run_once_block_says(self) -> Optional[str]:
+        """Why the last _run_once_blocked check said no, in words for a
+        person, with what ends it -- or None when it did not. ASCII only."""
+        kind, detail = self._run_once_block or (None, None)
+        if kind == "stop":
+            return ("a stop was requested: the file watcher_stop.flag is in this machine's "
+                    "processing folder. It is left by a stop or an update; delete it when "
+                    "that is finished, then run again")
+        if kind == "share":
+            return ("the shared pipeline drive is not answering"
+                    + (f" ({detail})" if detail else "")
+                    + ". Run again once the drive is back")
+        if kind == "pause":
+            return ("the watcher is paused" + (f" ({detail})" if detail else "")
+                    + ". Run again when the pause is over (a pause by hand is lifted "
+                      "with Resume on the Watcher Control tab)")
+        return None
 
     def _maybe_review_reprocess_scan(self, force: bool = False):
         """Periodically scan this node's archived videos for freshly-saved reviews

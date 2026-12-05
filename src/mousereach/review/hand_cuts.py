@@ -535,7 +535,11 @@ def release_after_hand_cuts(bundle, stem: str) -> str:
             "gated_on": "boundary_source",
             "routing_reason": reason_txt,
         }):
-            return "  Released back to the pipeline." + asked_again_note(bundle, stem)
+            # The release only marks it finished; how it gets back is said
+            # in the one shared sentence (after_release.py).
+            from .after_release import NEXT_STEP
+            return ("  Released back to the pipeline. " + NEXT_STEP
+                    + asked_again_note(bundle, stem))
         return ("  Not released from here: it has "
                 "already left the queue or been released.")
     except Exception as e:

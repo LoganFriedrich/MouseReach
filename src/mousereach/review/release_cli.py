@@ -294,13 +294,17 @@ def _completeness(bundle: Path, stem: str) -> Tuple[int, int]:
     return len(resolved_segments(doc)), len(segs)
 
 
+# What happens to a released bundle, for the help text and the listing (the
+# same fact as after_release.NEXT_STEP, which is printed after a release).
+from mousereach.review.after_release import TAKEN_BACK_HOW as NEXT_STEP_FOR_HELP  # noqa: E402
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="mousereach-review-release",
         description="List re-segmentation-queue bundles by review completeness "
                     "(every segment answered); --clear writes the release "
-                    "marker for fully-answered bundles so the watcher's "
-                    "return scan re-injects them.")
+                    "marker for fully-answered bundles. " + NEXT_STEP_FOR_HELP)
     ap.add_argument("--clear", action="store_true",
                     help="write {stem}_deep_review_cleared.json for every "
                          "COMPLETE bundle (every segment answered). Without "
@@ -356,8 +360,7 @@ def main(argv=None) -> int:
     if not args.clear:
         if complete or fixed_release:
             print("\nRun again with --clear to release the complete and "
-                  "fixed-releasable bundle(s). The watcher's return scan "
-                  "re-injects them over the following cycles.")
+                  "fixed-releasable bundle(s). " + NEXT_STEP_FOR_HELP)
         return 0
 
     n, failures = release_finished(Path(queue), cls)

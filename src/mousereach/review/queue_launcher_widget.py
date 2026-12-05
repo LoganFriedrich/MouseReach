@@ -37,6 +37,10 @@ from qtpy.QtCore import QTimer
 
 from napari.utils.notifications import show_info, show_error
 
+# How a finished video gets back into the pipeline, worded once for every
+# tool (review/after_release.py says why).
+from mousereach.review.after_release import TAKEN_BACK_HOW
+
 logger = logging.getLogger(__name__)
 
 
@@ -55,9 +59,14 @@ The pipeline holds videos it cannot finish on its own in two queues; this
 tab is where a person clears them. Counts refresh on open and via the
 Refresh button.
 
+A video you finish here goes back into the pipeline at the next pass: by
+itself within about 2 minutes when the automatic watcher runs; otherwise
+press "Run the pipeline now" on the Run Pipeline tab (every finished video),
+or "Run chosen videos..." there (just the one you pick).
+
 * Open Triage Review -- per-segment questions (which reach, what outcome,
-  bench-sheet disagreements). Resolving every flagged segment releases the
-  video automatically.
+  bench-sheet disagreements). Resolving every flagged segment finishes the
+  video; it goes back at the next pass (above).
 * Open Re-segmentation Review -- full-video walk for videos held for their
   cuts; its "Clear -> re-enter pipeline" button releases one, once its cuts
   were saved in Re-segmentation since it arrived.
@@ -101,7 +110,7 @@ Each tool opens in its own window and has its own ? guide.
         intro = QLabel(
             "Clear the pipeline's human-review queues. Each opens in its own "
             "window. Resolving a triage video (or clearing a re-segmentation video) "
-            "sends it back through the pipeline automatically."
+            "finishes it. " + TAKEN_BACK_HOW
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color:#888;")
@@ -154,8 +163,10 @@ Each tool opens in its own window and has its own ? guide.
             "Removes every FINISHED video from this queue and sends it back "
             "through the pipeline: reviews with every segment answered, and "
             "hand-fixed segmentations on videos that were routed here FOR a "
-            "segmentation problem. The watcher picks them up within about two "
-            "minutes and re-runs from the reach stage on the existing pose; "
+            "segmentation problem. They are picked up at the next pass (by itself "
+            "within about two minutes when the automatic watcher runs; otherwise "
+            "press 'Run the pipeline now' on the Run Pipeline tab) and re-run from "
+            "the reach stage on the existing pose; "
             "hand-set cuts are preserved. Videos held for other reasons (a QC "
             "hold, no routing reason recorded) are NOT touched by this button "
             "-- open Re-segmentation Review and use 'Clear -> re-enter pipeline' on those "
@@ -296,8 +307,10 @@ Each tool opens in its own window and has its own ? guide.
             bits.append(f"{pw} answered for every triaged segment -- open "
                         f"Re-segmentation Review to judge and Clear them")
         if c["already"]:
-            bits.append(f"{len(c['already'])} already released, awaiting "
-                        f"pickup (~2 min)")
+            bits.append(f"{len(c['already'])} already released, waiting for the "
+                        f"next pass (by itself within ~2 min when the automatic "
+                        f"watcher runs; otherwise press 'Run the pipeline now' on "
+                        f"the Run Pipeline tab)")
         if c.get("not_resegmented"):
             bits.append(f"{len(c['not_resegmented'])} not re-segmented since they "
                         f"arrived -- they stay until someone sets or confirms "
@@ -331,8 +344,10 @@ Each tool opens in its own window and has its own ? guide.
                f"  {len(c['complete'])} with every segment answered\n"
                f"  {len(c['fixed_release'])} with segmentation fixed by hand "
                f"(routed here for segmentation)\n\n"
-               f"They re-enter automatically within ~2 minutes; hand-set cuts "
-               f"are preserved.")
+               f"They re-enter at the next pass (by itself within ~2 minutes "
+               f"when the automatic watcher runs; otherwise press 'Run the "
+               f"pipeline now' on the Run Pipeline tab); hand-set cuts are "
+               f"preserved.")
         if held:
             msg += (f"\n\n{held} video(s) will NOT be touched (routed for "
                     f"something a cut-fix does not address) -- they stay in "

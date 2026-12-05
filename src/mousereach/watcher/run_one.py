@@ -2,8 +2,9 @@
 
 WHAT THIS IS
 ------------
-The code behind the launcher's "Run All Steps" tab. A person picks one video
-and presses Run; this drives the processing machine's watcher
+The code behind "Run chosen videos..." on the Run Pipeline tab and
+mousereach-run-videos. A person picks one video; this drives the processing
+machine's watcher
 (``orchestrator.ProcessingOrchestrator``) for that one video: take it in from
 the posed folder, run the analysis (segmentation, reach detection, outcome
 detection, reach assignment), the quality check, the hand-score comparison,
@@ -60,6 +61,15 @@ for a queue folder to be cleared), failed, or did not move on. A step that
 fails during the run is not retried here: the run reports [FAIL] and the
 watcher's own retry rules apply.
 
+EVERY LINE THAT ENDS A RUN NAMES THE NEXT PRESS. A hold, a failure and a
+refusal each say what the person does next, in words that are true on a
+machine where nobody runs the automatic watcher (review/after_release.py
+holds the shared sentences): a held video names the Review Queues tab and the
+press that takes it back; a hand-score hold names the press after the scores
+are imported; a failure names both presses that run it again; a refusal for a
+stop, a pause or a shared drive that is away names the one that fired
+(``run_once_block_says``).
+
 The same guards as Run Once: one watcher per machine (the lock is held for
 the whole run), no stop request, not paused. The hand-score holds this
 machine already has are read first (``_restore_score_waits``), so this run
@@ -70,8 +80,9 @@ A VIDEO IN A REVIEW QUEUE: taken back if its review is finished. On a machine
 where nobody runs the automatic watcher, a reviewed video came back only
 through a whole pass ("Run the pipeline now"), behind everything else waiting
 -- on a single machine, hours of posing. This run refused every queued video,
-finished or not, saying it "goes on by itself", which without a watcher it
-never does. Now, for a chosen video with a live bundle, the run calls the
+finished or not, promising it would move on with nobody pressing anything,
+which without a watcher it never does. Now, for a chosen video with a live
+bundle, the run calls the
 watcher's own return scan for THAT video only
 (``review_return.scan_review_queues(..., only=[video])``): the same
 finished-review test, the same claim against a second mover, the same
@@ -143,6 +154,47 @@ _NOT_PUT_BACK = ("A run that holds this machine's one-watcher lock puts it back 
                  "put-back failed: see the log). Nothing is started on it. Press 'Run the "
                  "pipeline now' on the Run Pipeline tab (mousereach-watch --once), or run "
                  "it here again.")
+
+
+def _not_set_up_refusal(cfg) -> Optional[str]:
+    """Why this login is not set up to run anything, or None.
+
+    WHY before the role check: a login with no settings file at all, or whose
+    settings never say what this machine does (``watcher.mode``), is read by
+    WatcherConfig as the default role, a pose-only graphics-card PC. The
+    refusal then said "this machine's role is 'dlc_pc', not the processing
+    machine ... run the video on the processing machine" -- to a person on a
+    lab's only PC who had simply not been through Setup. Only a config that
+    was loaded from the settings file is judged (one built by a caller names
+    its own role)."""
+    source = getattr(cfg, "source_file", None)
+    if source is None:
+        return None
+    setup = ("Open the Setup tab (mousereach-setup) and choose what this machine "
+             "does -- 'Single machine' for a lab's only MouseReach PC -- then come "
+             "back. Nothing was run.")
+    if getattr(cfg, "source_mtime", 0) is None:
+        return (f"MouseReach is not set up for this login yet (no settings file "
+                f"{source}). {setup}")
+    try:
+        from mousereach.config import _load_config
+        named = "mode" in ((_load_config() or {}).get("watcher") or {})
+    except Exception:
+        named = True                # unreadable settings are refused elsewhere
+    if not named:
+        return (f"The MouseReach settings of this login ({source}) do not say what "
+                f"this machine does. {setup}")
+    return None
+
+
+def _blocked_says(orch) -> str:
+    """Why ``orch`` just refused to start work (its _run_once_blocked said
+    so), in its own words (BaseOrchestrator.run_once_block_says)."""
+    try:
+        said = orch.run_once_block_says()
+    except Exception:
+        said = None
+    return said or "the watcher is paused or a stop was requested"
 
 
 def _database_refusal(lock) -> Optional[str]:
@@ -347,8 +399,12 @@ def state_refusal(row: dict) -> Optional[str]:
         return (f"{video_id} is crystallized (locked for a publication); not run. "
                 f"Unlock it first with mousereach-uncrystallize if this is intended.")
     if state in ("triage", "deep_review"):
+        # Reached when the record says "held" and there is no live bundle for
+        # the return scan to take back (_take_back_from_review handles the
+        # live ones).
+        from mousereach.review.after_release import AFTER_REVIEW
         return (f"{video_id} is held for a person in the {state.replace('_', ' ')} "
-                f"queue. It goes on by itself once the review is finished.")
+                f"queue; review it from the Review Queues tab. {AFTER_REVIEW}")
     if state == "archiving":
         # Reached only when the put-back did not run or did not work: with
         # the lock held, a video left in 'archiving' is back in 'processed'
@@ -359,15 +415,23 @@ def state_refusal(row: dict) -> Optional[str]:
     if state in ("discovered", "validated", "dlc_queued", "dlc_running"):
         return (f"{video_id} has no pose yet (watcher state '{state}'). The pose is "
                 f"made on a graphics-card PC; once its pose is in the posed folder, "
-                f"run it again.")
+                f"run it here again.")
     if state == "quarantined":
         return (f"{video_id} is quarantined; see the Quarantine tab "
                 f"(mousereach-watch-quarantine --list).")
     if state == "unresolvable":
-        return (f"This machine has no file for {video_id} (watcher state "
-                f"'unresolvable': {row.get('error_message') or '?'}). "
-                f"mousereach-watch-unresolvable --list says why.")
-    return f"{video_id} is in watcher state '{state}', which is not work this tab starts."
+        # Reached only when the posed-folder scan did not put the row back
+        # (_drive asks it first): its files are still not all there, or a
+        # failed copy is waiting out its hour.
+        return (f"{video_id} could not be taken in: the watcher did not find all of "
+                f"its files (watcher state 'unresolvable': "
+                f"{row.get('error_message') or '?'}). Put its video and its pose file "
+                f"into the posed folder and run it here again; it is then taken in. "
+                f"(After a copy that failed it is tried again one hour after the last "
+                f"attempt.) mousereach-watch-unresolvable --list shows every such "
+                f"video and why.")
+    return (f"{video_id} is in watcher state '{state}', which is not work "
+            f"'Run chosen videos' starts.")
 
 
 class _VideoLogRelay(logging.Handler):
@@ -425,6 +489,9 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
         except Exception as e:
             return _refuse(f"MouseReach is not set up on this machine ({e}). Use the "
                            f"Setup tab (mousereach-setup), then come back.")
+        why = _not_set_up_refusal(cfg)
+        if why:
+            return _refuse(why)
         from mousereach.watcher.standalone import analyses_and_files, STANDALONE, split_config
         single_machine = getattr(cfg, "mode", None) == STANDALONE
         full_cfg = cfg
@@ -436,7 +503,8 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
         if not analyses_and_files(getattr(cfg, "mode", None)):
             return _refuse(
                 f"This machine's role is '{getattr(cfg, 'mode', '?')}', not the processing "
-                f"machine, and this tab runs only on the processing machine (a "
+                f"machine, and 'Run chosen videos' runs only on the processing machine "
+                f"or a single machine (a "
                 f"graphics-card PC set to analyse does so through its own watcher). "
                 f"Run the video on the processing machine (or press \"Run the pipeline now\" on the Run "
                 f"Pipeline tab here for this machine's own work).")
@@ -522,9 +590,7 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
         return _refuse(f"The video was not run: {says}")
     orch = ProcessingOrchestrator(cfg, db)
     if orch._run_once_blocked("before starting"):
-        return _refuse("The watcher on this machine is paused or a stop is requested "
-                       f"({getattr(orch, '_pause_reason', None) or 'watcher_stop.flag'}); "
-                       f"the video was not run.")
+        return _refuse(f"The video was not run: {_blocked_says(orch)}.")
     # What an interrupted run left mid-step is put back first (module
     # docstring). The put-back also reads this machine's hand-score holds
     # (ProcessingOrchestrator._reclaim_orphaned_work), so they are read here
@@ -539,12 +605,21 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
         return _refuse(why)
 
     row = db.get_video(video_id)
-    if row is None and orch.staging_dir:
+    parked = row is not None and row.get("state") == "unresolvable"
+    if (row is None or parked) and orch.staging_dir:
         # Waiting in the posed folder but not yet registered: the watcher's
         # own discovery step (the first thing each pass does) registers it.
+        # The same scan puts back a video the intake parked because its files
+        # were not all there when it looked ('unresolvable'), once they are
+        # (state.discover_dlc_staged; it also keeps the hour's wait after a
+        # failed copy). WHY asked for a parked row too: this run refused it
+        # with "this machine has no file", although the person had just put
+        # the files in the posed folder and the watcher's next scan would
+        # have taken it.
         staged = Path(orch.staging_dir)
         if (staged / f"{video_id}.mp4").is_file() or any(staged.glob(f"{video_id}DLC*.h5")):
-            _p("intake", "registering it from the posed folder (the watcher's scan)")
+            _p("intake", "looking for it in the posed folder (the watcher's scan)"
+               if parked else "registering it from the posed folder (the watcher's scan)")
             orch.state.discover_dlc_staged(orch.staging_dir)
             row = db.get_video(video_id)
     if row is None:
@@ -592,7 +667,8 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
         if work_type is None:
             break                      # filed, held, failed, or not work for this run
         if orch._run_once_blocked(f"before its '{work_type}' step"):
-            result["error"] = "stopped: the watcher was paused or a stop was requested"
+            result["error"] = (f"stopped before its '{work_type}' step: "
+                               f"{_blocked_says(orch)}")
             break
         _p(work_type, "running")
         orch._dispatch_work({"type": work_type, "id": video_id, "data": row})
@@ -610,17 +686,32 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
     elif state in ("triage", "deep_review"):
         result["held"] = state
         result["hold_reason"] = final.get("error_message") or "held for a person"
-        _p("held", f"sent to the {state.replace('_', ' ')} queue")
+        _p("held", f"sent to the {state.replace('_', ' ')} queue; review it from the "
+                   f"Review Queues tab")
     elif state == "processing":
         result["held"] = "processing"
         wait = (getattr(orch, "_score_waits", {}) or {}).get(video_id)
-        if wait:
+        if result["error"]:
+            # The run was stopped before a step (a stop request, a pause, a
+            # shared drive that is away) and the video is still where it was.
+            # That is why it is here, so that is what the line says -- not
+            # "left in Processing", which hid the reason.
+            result["hold_reason"] = result["error"]
+        elif wait:
+            # "It goes on once they are imported" was said here. Nothing
+            # moves it on a machine with no automatic watcher: the check runs
+            # again at the next pass, so the press is named.
+            from mousereach.review.after_release import RUN_AGAIN
             result["hold_reason"] = ("waiting for its hand scores"
                                      + (f" ({wait.get('error')})" if wait.get("error") else "")
-                                     + "; it goes on once they are imported")
+                                     + f". Once they are imported, {RUN_AGAIN} or run it "
+                                       f"here again: the check then runs again (the "
+                                       f"automatic watcher, when it runs, does that by "
+                                       f"itself)")
         elif orch._held_for_refused_route(video_id):
             result["hold_reason"] = ("its review-queue folder is in the way; see "
-                                     "'Folders left for a person' on the Review Queues tab")
+                                     "'Folders left for a person' on the Review Queues tab, "
+                                     "then run it here again")
         else:
             result["hold_reason"] = final.get("error_message") or "left in Processing"
         _p("held", result["hold_reason"])
@@ -704,7 +795,8 @@ def _pose_on_this_machine(video_id: str, full_cfg, _p) -> Optional[str]:
         if work is None:
             break
         if orch._run_once_blocked(f"before its '{work}' step"):
-            return "stopped: the watcher is paused or a stop was requested; nothing more was run."
+            return (f"stopped before its '{work}' step: {_blocked_says(orch)}. Nothing "
+                    f"more was run.")
         _p("pose", f"{work} (the posing half's own step)")
         orch._dispatch_work({"type": work, "id": video_id, "data": row})
         after = db.get_video(video_id) or {}
@@ -775,7 +867,7 @@ def cut_recording(video, progress: Optional[Callable[[str, str], None]] = None) 
                 return out
             orch = _posing_half(cfg)
             if orch._run_once_blocked("before cutting"):
-                out["refused"] = "The watcher is paused or a stop was requested; nothing was cut."
+                out["refused"] = f"Nothing was cut: {_blocked_says(orch)}."
                 return out
             # A recording an interrupted run left 'cropping' is put back to
             # 'stable' first (module docstring), so it is cut below instead of
@@ -878,9 +970,29 @@ def chosen_summary_line(r: dict) -> str:
     if r.get("done"):
         return f"[OK] {v}: filed"
     if r.get("held"):
-        return f"[HELD] {v}: {r.get('hold_reason') or r['held']}"
+        line = f"[HELD] {v}: {r.get('hold_reason') or r['held']}"
+        if r["held"] in ("triage", "deep_review"):
+            # In a review queue: the tab to review it on, and what takes it
+            # back afterwards (true with or without the automatic watcher).
+            from mousereach.review.after_release import AFTER_REVIEW
+            queue = "re-segmentation" if r["held"] == "deep_review" else "triage"
+            line += (f". It is in the {queue} queue: review it from the Review Queues "
+                     f"tab. {AFTER_REVIEW}")
+        return line
     if r.get("error"):
-        return f"[FAIL] {v}: {r['error']}"
+        if r.get("state_after") not in (None, "failed"):
+            # Stopped, not failed (a stop request, a pause or a drive that is
+            # away before a step; a step that did not move the video on): the
+            # reason already says what ends it. Advice about a failed video's
+            # retries would be untrue here.
+            return f"[FAIL] {v}: {r['error']}"
+        # A failure names both presses that run the video again, and how they
+        # differ (the whole pass waits; this button does not).
+        return (f"[FAIL] {v}: {r['error']}. To run it again: choose it with 'Run chosen "
+                f"videos...' (mousereach-run-videos), which gives a failed video its "
+                f"retries back and runs it at once; 'Run the pipeline now' "
+                f"(mousereach-watch --once) retries a failed video by itself one hour "
+                f"after it failed, up to the retry limit (watcher.max_retries).")
     return f"[?] {v}: now '{r.get('state_after')}'"
 
 
