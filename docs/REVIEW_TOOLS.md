@@ -49,20 +49,27 @@ Three more files in `review/` are worth naming, and none of them is a review too
 ### The "videos left" line
 
 The top of the window carries one quiet grey line, for example
-`Triage queue: 4,328 videos left (PROJA 4,300 | PROJB 28)` (the numbers and
-project names here are examples). It says how many videos the window's queue
-listing holds and in which projects; the projects are read from the video names
-in the queue, never from a list. It is a tally of the list of names the window
-already made (`_pool_cache`, from `_review_pool_paths`) minus the videos already
-visited this session: it reads no folder and opens no file
-(`review/queue_count.py`, `causal_review_widget._refresh_queue_line`). It goes
-down by one each time a video is finished and is made again from the new listing
-whenever the window lists the queue again. With `--worklist` it says
-`(your worklist only)`; the deep-review window calls it the
-`Re-segmentation queue`; an empty queue says `nothing left`. The count is the
-queue as listed (the same number the status line calls "in the queue folder"):
-a video that turns out not to need a person is dropped from it when the window
-reaches it.
+`Triage queue: 1,234 videos left in the queue (PROJA 1,000 | PROJB 234)` (the
+numbers and project names here are made up). **What it counts, exactly:** the
+videos of the queue folder's listing that the window has not moved past. At open
+that is every bundle in the folder (`_queue_listing`, the list `load_pending_queue`
+makes, by name only); some of those bundles may need no review, and the window
+finds that out one bundle at a time as it picks, and skips them by itself. The
+number goes down by one for every bundle the window moves past, whether the
+person answered it (`_reviewed_this_session`) or the window skipped it as
+needing nothing, or because another window holds it (`_queue_skipped`, filled by
+`_pick_eligible`), and says `nothing left` only when the walk is over. A press
+of "next" that passes several skipped bundles takes that many off at once. A
+skipped bundle stays counted as passed when the folder is listed again, so the
+number never goes up for a video already passed; a bundle staged since then
+adds one. It is not the number of videos that need a review: that is known only
+when the walk is over, and finding it out would mean opening every bundle. The
+line reads no folder and opens no file: it uses names already in memory
+(`review/queue_count.py`, `causal_review_widget._refresh_queue_line`); its
+tooltip says the same in words. The projects are read from the video names,
+never from a list. With `--worklist` it says `(your worklist only)`; the
+deep-review window calls it the `Re-segmentation queue`. Tests:
+`tests/test_review_queue_line.py` (a stand-in with bundles that need no review).
 
 ### How a video is chosen
 
@@ -1118,9 +1125,10 @@ The line under the video name says why the video was sent and why it cannot
 leave yet.
 
 A grey line at the very top says how many videos are left in the queue, by
-project (`Re-segmentation queue: N videos left (...)`; the same tally as the
-triage window, `review/queue_count.py`). It counts the list the tool built when
-it opened (`_queue`), reads nothing more from disk, and goes down by one each
+project (`Re-segmentation queue: N videos left in the queue (...)`; the same
+tally as the triage window, `review/queue_count.py`). It counts the list the tool
+built when it opened (`_queue`), which already holds only the videos that need
+their cuts checked; it reads nothing more from disk and goes down by one each
 time a video is finished or skipped because another window has it open.
 
 Why: a list of "needs_human, a mislabel, or a routing reason naming segmentation -- unless the cuts were ever set by hand" would leave a video sent back after an earlier hand fix, and a video sent for a flagged session, in the queue with no tool that would show them, while every exit still required new cuts. Videos with the most unused

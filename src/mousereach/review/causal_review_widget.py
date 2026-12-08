@@ -325,22 +325,29 @@ def _pick_by_priority(bundles):
 
 
 def _refresh_queue_line(window) -> None:
-    """Show how many videos are left in the queue this window walks.
+    """Show how many videos of this window's queue the person has not got to yet.
 
-    Tallies the names of the listing the window ALREADY holds (``_pool_cache``,
-    made by ``_review_pool_paths``) minus the videos already visited this
-    session: no folder is read and no file opened. Called after the pool is
-    listed and after each pick, so it goes down by one when a video is finished
-    and is made again from the new listing whenever the window lists the queue
-    again. A stand-in window without the label is left alone; the line never
-    stops a review (queue_count.show_queue_line).
+    The count is the queue folder's listing, as made when the window opened (or
+    when it last listed the folder again), minus every bundle the window has
+    moved past: one the person answered (``_reviewed_this_session``) and one
+    the window skipped as needing nothing or as open in another window
+    (``_queue_skipped``, filled by ``_pick_eligible``). So it starts at the
+    listing's size, goes down by one for each bundle passed, and says
+    "nothing left" only when the walk is over. It is not the number that need
+    review: that is known only after every bundle has been looked at.
+
+    Only names already in memory are used: no folder is read and no file
+    opened. Called after the pool is listed and after each pick. A stand-in
+    window without the label is left alone; the line never stops a review
+    (queue_count.show_queue_line).
     """
-    cache = getattr(window, "_pool_cache", None)
-    if cache is None:
+    listing = getattr(window, "_queue_listing", None)
+    if listing is None:
         names = None
     else:
-        seen = getattr(window, "_reviewed_this_session", None) or ()
-        names = [b.name for b in cache if str(b) not in seen]
+        gone = set(getattr(window, "_reviewed_this_session", None) or ())
+        gone |= set(getattr(window, "_queue_skipped", None) or ())
+        names = [Path(b).name for b in listing if str(b) not in gone]
     if getattr(window, "_worklist", None):
         scope = "your worklist only"
     elif getattr(window, "_group", None):
@@ -3614,13 +3621,19 @@ The notes box travels with the video.
         """The bundle to show next: the lab's priority order picks a group and
         a random video inside it (_pick_by_priority), and that one video is
         checked (_bundle_eligible). One that does not need review is dropped
-        from the cached pool so it is never checked twice, and the pick is
-        made again. Returns (bundle, tier) or (None, None)."""
+        from the cached pool so it is not checked again from it, noted in
+        ``_queue_skipped`` (the queue line counts it as passed), and the pick
+        is made again. Returns (bundle, tier) or (None, None)."""
         pool = list(candidates)
+        skipped = getattr(self, "_queue_skipped", None)
+        if skipped is None:
+            skipped = self._queue_skipped = set()
         while pool:
             b, tier_n = _pick_by_priority(pool)
             if self._bundle_eligible(b, root) and _claim_for_pick(self, b):
+                skipped.discard(str(b))   # on screen now: left until it is passed
                 return b, tier_n
+            skipped.add(str(b))   # passed: the queue line counts it down for good
             pool.remove(b)
             cache = getattr(self, "_pool_cache", None)
             if cache and b in cache:
@@ -3706,7 +3719,9 @@ The notes box travels with the video.
         root = pending_dir.parent
         self._queue_pending_dir = pending_dir   # the queue this window walks
         self._reviewed_this_session = set()
+        self._queue_skipped = set()      # bundles passed as needing nothing (queue line)
         self._pool_cache = self._review_pool_paths(pending_dir, root)  # folder listing, by name
+        self._queue_listing = list(self._pool_cache)   # whole, for the queue line
         b, tier_n = self._pick_eligible(self._pool_cache, root)
         _refresh_queue_line(self)
         if b is None:
@@ -3746,6 +3761,7 @@ The notes box travels with the video.
             # Cache exhausted -> list the folder again; this also catches
             # bundles staged since launch.
             self._pool_cache = self._review_pool_paths(pending, root)
+            self._queue_listing = list(self._pool_cache)
             candidates = [b for b in self._pool_cache if str(b) not in seen]
             nxt, tier_n = self._pick_eligible(candidates, root)
         _refresh_queue_line(self)

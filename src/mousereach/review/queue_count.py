@@ -2,11 +2,26 @@
 
 WHAT IT SAYS
 ------------
-    Triage queue: 4,328 videos left (PROJA 4,300 | PROJB 28)
+    Triage queue: 1,234 videos left in the queue (PROJA 1,000 | PROJB 234)
 
-One line: how many videos are still in the queue the tool is walking, split by
-the project each video's name carries. The numbers and project names above are
-an example; the projects come from the video names in the queue.
+One line: how many videos of the queue the tool is walking the person has not
+got to yet, split by the project each video's name carries. The numbers and
+project names above are made up; the projects come from the video names.
+
+WHAT IS COUNTED, EXACTLY
+------------------------
+The videos of the tool's own listing that the tool has not moved past. In the
+triage / causal tool the listing is every bundle in the queue folder, made when
+the tool opens (and again whenever the folder is listed again), and some of
+those bundles may need no review: the tool finds that out one bundle at a time
+as it picks, and skips them by itself. So the number is the listing's size at
+open and goes down by one for every bundle the tool moves past -- one the
+person answered or one the tool skipped as needing nothing -- ending at
+"nothing left" only when the walk ends. It is NOT a count of the videos that
+need review: that is known only when the walk is over, and finding it out would
+mean opening every bundle. In the re-segmentation tool the listing is already
+the videos that need their cuts checked (the tool decides that when it opens),
+so there the number is exactly those.
 
 WHY A SEPARATE, PURE MODULE
 ---------------------------
@@ -78,7 +93,7 @@ class QueueCount:
             return "%s: nothing left" % head
         word = "video" if self.total == 1 else "videos"
         split = " | ".join("%s %s" % (p, format(n, ",")) for p, n in self.by_project())
-        return "%s: %s %s left (%s)" % (head, format(self.total, ","), word, split)
+        return "%s: %s %s left in the queue (%s)" % (head, format(self.total, ","), word, split)
 
 
 # The three modes of the triage / causal tool, in the words a person sees.
@@ -117,14 +132,27 @@ def show_queue_line(widget, names: Optional[Iterable[str]], queue_name: str,
         return None
 
 
-def make_queue_line_label():
+# What the line counts, in words, for each tool (the label's tooltip).
+LISTED_TOOLTIP = (
+    "The videos in this queue's folder listing that you have not got to yet, by "
+    "project. At the start it is every video listed; some of them may need no "
+    "review, and the tool skips those by itself. It goes down by one for every "
+    "video you finish and for every video the tool skips, and says 'nothing "
+    "left' when the last one has been passed. It is not the number of videos "
+    "that need a review.")
+CHECKED_TOOLTIP = (
+    "The videos in this queue that you have not got to yet, by project. The "
+    "tool already checked, when it opened, that each of them needs its cuts "
+    "looked at. It goes down by one for every video you finish and for every "
+    "video skipped because another window has it open.")
+
+
+def make_queue_line_label(tooltip: str = LISTED_TOOLTIP):
     """The label both tools put at their top: small, grey, hidden until a queue
     is loaded. Qt is imported here, not at module load."""
     from qtpy.QtWidgets import QLabel
     label = QLabel("")
     label.setStyleSheet("color: #888; font-size: 10px; padding: 1px 2px;")
-    label.setToolTip("How many videos are left in this queue, by project. "
-                     "It counts the queue as it was listed; it goes down by "
-                     "one each time you finish a video.")
+    label.setToolTip(tooltip)
     label.setVisible(False)
     return label

@@ -66,7 +66,8 @@ from qtpy.QtWidgets import (
 
 from .small_screen import (CollapsibleSection, fit_review_window,
                            scrollable_body, wrap_all_labels)
-from .queue_count import RESEG_QUEUE, make_queue_line_label, show_queue_line
+from .queue_count import (CHECKED_TOOLTIP, RESEG_QUEUE, make_queue_line_label,
+                          show_queue_line)
 
 # Candidate chips per row in the guided walk (a grid, so five chips never
 # make the panel wider than a small screen allows).
@@ -130,9 +131,11 @@ def _refresh_queue_line(window) -> None:
     """Show how many videos are left in the re-segmentation queue.
 
     Tallies the list the window already holds (``_queue``, built once by
-    ``_load_queue``): no folder is read and no file opened. Called after that
-    listing and each time a video leaves the list, so it goes down by one when
-    a video is finished. A stand-in window without the label is left alone.
+    ``_load_queue``, which kept only the videos that need their cuts checked):
+    no folder is read and no file opened. Called after that listing and each
+    time a video leaves the list (finished, or skipped because another window
+    has it open), so it goes down by one for each. A stand-in window without
+    the label is left alone.
     """
     queue = getattr(window, "_queue", None)
     names = None if queue is None else [Path(b).name for b in queue]
@@ -296,7 +299,7 @@ after a save that releases).
 
         # One quiet line at the very top: how many videos are left in this
         # queue, by project (queue_count.py). Hidden until the queue is listed.
-        self._queue_line = make_queue_line_label()
+        self._queue_line = make_queue_line_label(CHECKED_TOOLTIP)
         outer.insertWidget(0, self._queue_line)
 
         head_row = QHBoxLayout()
