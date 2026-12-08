@@ -279,10 +279,13 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
   boundary is right), **Here** (move it to the frame the video is on) and
   **None** (no boundary here); each button's tooltip says it in full. Block 2
   has the play and step controls, the frame and time, and *Back a boundary*.
-  Block 3, pinned at the bottom, is **Save these cuts** / **Skip this video**.
+  Block 3, pinned at the bottom, is **Save these cuts** / **Skip this video**;
+  a small line under it says what the last action did, for a save
+  `Saved N cuts. Released.` (the video left the queue: its clear marker is
+  there) or `Saved N cuts. Not released.` (it stays; hover the line for why).
   No text on the panel is longer than the question; every explanation is
   behind the **?** (the reason line and the status line also carry their full
-  text as a tooltip);
+  text as a tooltip, and the last save's account is a section of the help);
 - every other control is in one section, **More** (the candidate frames,
   *Go to frame*, *Back to the algorithm's cuts* with the cut count, the cut
   table with its add/drop buttons, and the segment table). It is closed when
