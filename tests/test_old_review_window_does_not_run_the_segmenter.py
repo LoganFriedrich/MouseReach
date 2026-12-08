@@ -1,8 +1,8 @@
 """The old per-step review window never runs the segmenter on the window's own thread.
 
 The segmenter takes minutes. Run inside the window it froze the screen for all of them, and a person's marks made meanwhile could not be told from the new cuts. When a
-video has no segments file the window now says which tool cuts it (the segmentation step: "Run chosen videos..." or mousereach-segment) and shows the fallback cuts
-marked as not a result. A video that HAS a segments file loads it as before.
+video has no segments file the window now says which tool cuts it (the segmentation step: "Run chosen videos..." or mousereach-segment) and shows no cuts and
+keeps its saving buttons off. A video that HAS a segments file loads it as before.
 
 The window's method is called on a stand-in for the window (no screen is opened); the segmenter is replaced by a call that fails the test.
 """
@@ -41,8 +41,9 @@ def test_a_video_without_a_segments_file_is_not_cut_inside_the_window(tmp_path, 
     monkeypatch.setattr(notes, "show_warning", lambda m: shown.append(m))
     w = _window(tmp_path)
     rw.BoundaryReviewWidget._load_algorithm_boundaries(w)
-    assert shown and "Run chosen videos" in shown[0] and "mousereach-segment" in shown[0] and "not a result" in shown[0]     # names the tool that does it
-    assert len(w.boundaries) == 21 and w.bounds_listed == 1                                                                   # the window still opens, with the fallback cuts
+    assert shown and "Run chosen videos" in shown[0] and "mousereach-segment" in shown[0] and "nothing can be saved" in shown[0]     # names the tool that does it
+    # no invented cuts: evenly spaced ones would be saved as a person's; the window opens empty and says the saving buttons stay off
+    assert w.boundaries == [] and w._cuts_missing is True and w.bounds_listed == 1
 
 
 def test_a_video_with_a_segments_file_loads_it_as_before(tmp_path, monkeypatch):
@@ -50,4 +51,4 @@ def test_a_video_with_a_segments_file_loads_it_as_before(tmp_path, monkeypatch):
     (tmp_path / ("%s_segments.json" % STEM)).write_text(json.dumps({"boundaries": [10, 1800, 3600], "segmenter_version": "3.0.0", "overall_confidence": 0.9}), encoding="utf-8")
     w = _window(tmp_path)
     rw.BoundaryReviewWidget._load_algorithm_boundaries(w)
-    assert w.boundaries == [10, 1800, 3600] and "v3.0.0" in w.status_label.text
+    assert w.boundaries == [10, 1800, 3600] and "v3.0.0" in w.status_label.text and w._cuts_missing is False

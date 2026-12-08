@@ -641,12 +641,14 @@ class BoundaryReviewWidget(QWidget):
             self._load_algorithm_boundaries()
             
             # Enable controls
-            self.set_bound_btn.setEnabled(True)
-            self.accept_bound_btn.setEnabled(True)
-            self.prev_bound_btn.setEnabled(True)
-            self.next_bound_btn.setEnabled(True)
-            self.save_btn.setEnabled(True)
-            self.save_gt_btn.setEnabled(True)
+            # (nothing to edit or save while there are no cuts: see _load_algorithm_boundaries)
+            _can = not getattr(self, "_cuts_missing", False)
+            self.set_bound_btn.setEnabled(_can)
+            self.accept_bound_btn.setEnabled(_can)
+            self.prev_bound_btn.setEnabled(_can)
+            self.next_bound_btn.setEnabled(_can)
+            self.save_btn.setEnabled(_can)
+            self.save_gt_btn.setEnabled(_can)
             self.goto_spin.setRange(0, self.n_frames - 1)
 
             # Connect frame change
@@ -712,12 +714,14 @@ class BoundaryReviewWidget(QWidget):
             self._load_algorithm_boundaries()
 
             # Enable controls
-            self.set_bound_btn.setEnabled(True)
-            self.accept_bound_btn.setEnabled(True)
-            self.prev_bound_btn.setEnabled(True)
-            self.next_bound_btn.setEnabled(True)
-            self.save_btn.setEnabled(True)
-            self.save_gt_btn.setEnabled(True)
+            # (nothing to edit or save while there are no cuts: see _load_algorithm_boundaries)
+            _can = not getattr(self, "_cuts_missing", False)
+            self.set_bound_btn.setEnabled(_can)
+            self.accept_bound_btn.setEnabled(_can)
+            self.prev_bound_btn.setEnabled(_can)
+            self.next_bound_btn.setEnabled(_can)
+            self.save_btn.setEnabled(_can)
+            self.save_gt_btn.setEnabled(_can)
             self.goto_spin.setRange(0, self.n_frames - 1)
 
             # Connect frame change
@@ -834,12 +838,12 @@ class BoundaryReviewWidget(QWidget):
         # version, so every current file was flagged OUTDATED against a "current
         # version" older than itself.
         try:
-            from mousereach.segmentation.core.engine import (
-                segmenter_version, COMPATIBLE_SEGMENTER_VERSIONS)
+            from mousereach.segmentation.core.engine import segmenter_version
+            from mousereach.pipeline.versions import get_current_versions, version_acceptable
             current_version = segmenter_version()
         except ImportError:
             current_version = None
-            COMPATIBLE_SEGMENTER_VERSIONS = ()
+            version_acceptable = None
         
         # Extract video_id from video path (handle both mp4 and h5 loading)
         video_id = self.video_path.stem
@@ -852,6 +856,7 @@ class BoundaryReviewWidget(QWidget):
         # Ground truth files take highest priority - they're the authoritative source
         seg_file = None
         self._using_ground_truth = False
+        self._cuts_missing = False
         for pattern in [
             f"{video_id}_seg_ground_truth.json",  # Ground truth (highest priority)
             f"{video_id}_seg_validation.json",    # Human-validated
@@ -891,8 +896,15 @@ class BoundaryReviewWidget(QWidget):
                 file_version = data.get('segmenter_version', '1.0.0')
 
                 # Check if outdated
-                if (current_version and file_version != current_version
-                        and file_version not in COMPATIBLE_SEGMENTER_VERSIONS):
+                # the same floor rule as every other step's check (pipeline.versions.version_acceptable)
+                outdated = False
+                if current_version and file_version != current_version:
+                    try:
+                        declared = get_current_versions() if version_acceptable else {}
+                    except Exception:
+                        declared = {}
+                    outdated = not (version_acceptable and version_acceptable(declared, 'segmenter', file_version))
+                if outdated:
                     from napari.utils.notifications import show_warning
                     show_warning(f"Segments file is outdated (v{file_version} vs v{current_version}). Re-run with: mousereach-segment -i <dir>")
                     self.status_label.setText(f"⚠ OUTDATED v{file_version} - {seg_file.name}")
@@ -926,41 +938,26 @@ class BoundaryReviewWidget(QWidget):
         # screen: running it here froze the window for the whole time, and a
         # person's marks made meanwhile could not be told from the new cuts. So
         # it is NOT run in this window: the person is told which tool cuts the
-        # video, and the window shows the fallback below, which is not a result.
+        # video, and the window shows no cuts and cannot save any.
         self.status_label.setText("No segments file yet: cut this video first (see the message)")
+        self._cuts_missing = True
         try:
             from napari.utils.notifications import show_warning
             show_warning("This video has no segments file, and the segmenter is not run inside this window "
                          "(it takes minutes). Cut it first with 'Run chosen videos...' on the Run Pipeline tab "
-                         "(or mousereach-segment), then open it here again. The evenly spaced cuts shown now "
-                         "are not a result: do not save them.")
+                         "(or mousereach-segment), then open it here again. No cuts are shown and nothing can "
+                         "be saved until it has been cut.")
         except Exception:
             pass
-
-        # Fallback: try old segments file
-        seg_files = list(self.video_path.parent.glob(f"{self.video_path.stem}*_segments.json"))
-        
-        if seg_files:
-            with open(seg_files[0]) as f:
-                data = json.load(f)
-            self.boundaries = data.get('boundaries', [])
-            self.status_label.setText(f"⚠ OLD FORMAT - {seg_files[0].name}")
-            from napari.utils.notifications import show_warning
-            show_warning("Using old segments format. Run batch_segment.py to upgrade.")
-        else:
-            # Last resort: evenly spaced
-            interval = self.n_frames / 22
-            self.boundaries = [int((i + 1) * interval) for i in range(21)]
-            self.status_label.setText("Using evenly spaced defaults")
-        
-        # No padding and no truncating to 21: a tray that stopped early has
-        # fewer cuts, and cuts the window invented would pass for the segmenter's.
-        
-        # Store original for change tracking
-        self._original_boundaries = self.boundaries.copy()
-        
+        # No cuts are shown at all, and nothing here can be saved: evenly spaced
+        # cuts would be saved as a person's cuts.
+        self.boundaries = []
+        self._original_boundaries = []
+        self.anomalies = []
+        self.anomaly_annotations = {}
         self._update_bounds_list()
-    
+        return
+
     def _on_frame_change(self, event):
         """Update display when frame changes."""
         frame_idx = self.viewer.dims.current_step[0]
