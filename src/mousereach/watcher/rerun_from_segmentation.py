@@ -93,7 +93,11 @@ def triage_videos(group: Optional[str] = None) -> List[str]:
 
 # ------------------------------------------------------------------------------------------------------------------------------ one video
 def refusal(video_id: str, db) -> Optional[str]:
-    """Why this video is not taken back, or None. Nothing is moved or written here."""
+    """Why this video is not taken back, or None. Nothing is moved or written here.
+
+    EVERY refusal is asked here, before the bundle leaves its queue: the video's own (crystallized, in flight, open in a window, a person's work in it) and the ones
+    the chosen run makes about the machine (its role, a stop request, the one-watcher lock, the watcher database: run_one.preflight_refusal). A video refused here is
+    exactly where it was."""
     from mousereach.watcher.db import crystallized_refusal
     from mousereach.watcher.route_cli import IN_FLIGHT_STATES
     from mousereach.watcher.review_routing import is_queue_bundle
@@ -122,6 +126,10 @@ def refusal(video_id: str, db) -> Optional[str]:
     if work:
         return ("%s holds a person's work, which a re-run from segmentation would replace, so nothing was done (%s). Finish it from the Review Queues tab instead: the review "
                 "tools keep a person's cuts and marks." % (video_id, "; ".join(work)))
+    from mousereach.watcher import run_one
+    why = run_one.preflight_refusal(video_id, watcher_runs_here=_watcher_is_running())
+    if why:
+        return "%s was not taken back: %s" % (video_id, why)
     return None
 
 
@@ -254,6 +262,7 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
         vid = run_one.video_id_of(v)
         rec: Dict = {"video": vid, "did": "refused", "said": ""}
         out.append(rec)
+        taken = False
         try:
             why = refusal(vid, db)
             if why:
@@ -268,6 +277,7 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
                 rec["said"] = why
                 _say(vid, why)
                 continue
+            taken = True            # from here on the video is in Processing, set to start at segmentation: whatever goes wrong, it is there for the watcher or a later run
             if _watcher_is_running():
                 rec.update(did="taken back and queued for the watcher",
                            said=("%s was taken back from the triage queue; the watcher on this machine runs it from segmentation at its next pass (its earlier answers "
@@ -285,7 +295,12 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
             _say(vid, rec["said"])
         except Exception as e:
             logger.exception("re-run from segmentation: %s", vid)
-            rec["said"] = "%s: not done (%s)" % (vid, e)
+            if taken:
+                rec["did"] = "taken back"
+                rec["said"] = ("%s was taken back from the triage queue and is waiting in Processing, set to run from segmentation; the run stopped (%s). The watcher runs it "
+                               "at its next pass, or run it with \"Run chosen videos...\"." % (vid, e))
+            else:
+                rec["said"] = "%s: not done (%s)" % (vid, e)
     return out
 
 
@@ -301,7 +316,9 @@ def main(argv=None) -> int:
                      "detection, outcomes, reach assignment, the quality check, the hand-score check and the review gate run, and each video ends filed or in a queue "
                      "again. Answers a person already gave stay with the pellets their frames fall in; an answer whose frames no longer fall in one stretch is kept on "
                      "record and its pellet is asked again. With a watcher running on this machine the videos are queued for it; without one they are run now, by hand. "
-                     "Refused (and said): a video not in the triage queue, a crystallized one, one the watcher is working on, one open in a review window."))
+                     "Refused (and said, per video, before anything is moved): a video not in the triage queue, a crystallized one, one the watcher is working on, one open "
+                     "in a review window, one whose cuts a person set or confirmed or whose reach, outcome or assignment file holds a person's mark, and any video on a "
+                     "machine that would refuse the run (its role, a stop request, the one-watcher lock)."))
     ap.add_argument("videos", nargs="*", help="video names")
     ap.add_argument("--list", dest="list_file", help="a text file with one video name per line")
     ap.add_argument("--project", "--group", dest="group", help="every triage video of this project (or cohort)")

@@ -187,6 +187,96 @@ def _not_set_up_refusal(cfg) -> Optional[str]:
     return None
 
 
+def _machine_refusal():
+    """``(why, cfg, full_cfg, single_machine)``: whether this machine's settings let
+    it run a chosen video at all -- set up, and a role that analyses and files --
+    with the config the run uses. ``why`` is None when it can. Reads only."""
+    from mousereach.config import WatcherConfig
+    try:
+        cfg = WatcherConfig.load()
+    except Exception as e:
+        return (f"MouseReach is not set up on this machine ({e}). Use the "
+                f"Setup tab (mousereach-setup), then come back."), None, None, False
+    why = _not_set_up_refusal(cfg)
+    if why:
+        return why, cfg, cfg, False
+    from mousereach.watcher.standalone import analyses_and_files, STANDALONE, split_config
+    single_machine = getattr(cfg, "mode", None) == STANDALONE
+    full_cfg = cfg
+    if single_machine:
+        # A single machine: the run is its processing half, the processing
+        # server's own program (watcher/standalone.py) -- after its posing
+        # half has posed the video, if it has no pose yet.
+        cfg = split_config(cfg)[1]
+    if not analyses_and_files(getattr(cfg, "mode", None)):
+        return (f"This machine's role is '{getattr(cfg, 'mode', '?')}', not the processing "
+                f"machine, and 'Run chosen videos' runs only on the processing machine "
+                f"or a single machine (a "
+                f"graphics-card PC set to analyse does so through its own watcher). "
+                f"Run the video on the processing machine (or press \"Run the pipeline now\" on the Run "
+                f"Pipeline tab here for this machine's own work)."), cfg, full_cfg, single_machine
+    return None, cfg, full_cfg, single_machine
+
+
+def preflight_refusal(video, watcher_runs_here: bool = False) -> Optional[str]:
+    """Why a run of this video would be refused for a reason that is not about the
+    video's own state, or None -- asked WITHOUT running anything, so a caller that
+    must move the video first (the re-run from segmentation takes a bundle out of
+    its queue) can refuse before it moves anything.
+
+    The same checks run_one_video makes before it opens the video, in the same
+    order: the video's place (the filed tree), the settings and the machine's role,
+    a watcher already running here, a stop request, the one-watcher lock (taken
+    and let go at once), and the watcher database. ``watcher_runs_here``: the
+    caller leaves the video for the running watcher, so a running watcher, a stop
+    request and the lock are not asked. Never raises; a check that cannot be made
+    is a refusal that says so."""
+    try:
+        why = where_refusal(video)
+        if why:
+            return why
+        why, _cfg, _full, _single = _machine_refusal()
+        if why:
+            return why
+        from mousereach.watcher import singleton
+        from mousereach.config import require_processing_root
+        if watcher_runs_here:
+            from mousereach.watcher import db_location as loc
+            db, _reason, says = loc.open_watcher_db_or_say_why()
+            return None if db is not None else f"{says} Nothing was done."
+        try:
+            from mousereach.watcher.health import watcher_running
+            import os
+            pid = watcher_running()
+            if pid and pid != os.getpid():
+                return ("A watcher is already running on this machine; it does this video "
+                        "by itself. To have it done first, put its animal first on the Run "
+                        "Pipeline tab (\"Put first\").")
+        except Exception as e:
+            logger.debug(f"running-watcher check unavailable: {e}")
+        try:
+            left = singleton.stop_flag_left(require_processing_root() / "watcher_stop.flag")
+        except Exception:
+            left = None
+        if left:
+            return singleton.stop_flag_message(*left)
+        lock = None
+        try:
+            lock = singleton.acquire_watcher_lock()
+            if lock is None:
+                return ("A watcher is already running on this machine (another "
+                        "login or window); it does this video by itself.")
+        except singleton.LockUnavailable as e:
+            logger.warning(f"Single-instance guard unavailable ({e}); continuing")
+            lock = None
+        try:
+            return _database_refusal(lock)
+        finally:
+            singleton.release_watcher_lock(lock)
+    except Exception as e:
+        return f"this machine could not be checked before the run ({e}); nothing was done"
+
+
 def _blocked_says(orch) -> str:
     """Why ``orch`` just refused to start work (its _run_once_blocked said
     so), in its own words (BaseOrchestrator.run_once_block_says)."""
@@ -483,31 +573,10 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
         if why:
             return _refuse(why)
 
-        from mousereach.config import WatcherConfig, require_processing_root
-        try:
-            cfg = WatcherConfig.load()
-        except Exception as e:
-            return _refuse(f"MouseReach is not set up on this machine ({e}). Use the "
-                           f"Setup tab (mousereach-setup), then come back.")
-        why = _not_set_up_refusal(cfg)
+        from mousereach.config import require_processing_root
+        why, cfg, full_cfg, single_machine = _machine_refusal()
         if why:
             return _refuse(why)
-        from mousereach.watcher.standalone import analyses_and_files, STANDALONE, split_config
-        single_machine = getattr(cfg, "mode", None) == STANDALONE
-        full_cfg = cfg
-        if single_machine:
-            # A single machine: the run is its processing half, the processing
-            # server's own program (watcher/standalone.py) -- after its posing
-            # half has posed the video, if it has no pose yet (below).
-            cfg = split_config(cfg)[1]
-        if not analyses_and_files(getattr(cfg, "mode", None)):
-            return _refuse(
-                f"This machine's role is '{getattr(cfg, 'mode', '?')}', not the processing "
-                f"machine, and 'Run chosen videos' runs only on the processing machine "
-                f"or a single machine (a "
-                f"graphics-card PC set to analyse does so through its own watcher). "
-                f"Run the video on the processing machine (or press \"Run the pipeline now\" on the Run "
-                f"Pipeline tab here for this machine's own work).")
 
         from mousereach.watcher import singleton
         try:
