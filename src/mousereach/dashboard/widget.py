@@ -968,6 +968,20 @@ class PipelineDashboard(QWidget):
         self.summary_note.setWordWrap(True)
         self.summary_note.setStyleSheet("color: #888; font-size: 10px; padding: 2px;")
         main_layout.addWidget(self.summary_note)
+        # One plain line: what the summary counts that the per-video table does not.
+        self.summary_scope = QLabel("")
+        self.summary_scope.setWordWrap(True)
+        self.summary_scope.setStyleSheet("color: #888; font-size: 10px; padding: 2px;")
+        self.summary_scope.setToolTip(
+            "The summary counts every video the folder scan found, once, where it is "
+            "(a video in two folders counts once). A recording whose single-animal "
+            "videos are all cut already is not counted: its videos are counted where "
+            "they are (Statistics follows the same rule). The per-video table differs "
+            "in three ways: it leaves out the tray types the pipeline does not "
+            "support, it lists each recording already cut (with its cutting progress, "
+            "to retire it), and it can list a stopped video the folders do not show, "
+            "from the watcher's own record.")
+        main_layout.addWidget(self.summary_scope)
         self.summary_status = QLabel("Counting the pipeline folders (about a minute the "
                                      "first time)...")
         self.summary_status.setWordWrap(True)
@@ -1097,6 +1111,7 @@ class PipelineDashboard(QWidget):
         table.resizeRowsToContents()
         self._fit_summary_height()
         self.summary_note.setText(result.note)
+        self.summary_scope.setText(result.scope_note)
         import time as _time
         stamp = getattr(self, "_scan_finished_at", None)
         when = "just now" if stamp is None else "at %s" % _time.strftime(
@@ -2144,9 +2159,14 @@ class PipelineDashboard(QWidget):
         # video, also one whose file is in no scanned folder.
         from mousereach.watcher.stopped import matches, merge_row_states
         merged = merge_row_states(self.all_files, getattr(self, "_stopped_rows", None) or [])
+        # The tray types the pipeline does not support are not listed (the
+        # summary and Statistics count them). A recording already fully cut IS
+        # listed, with its cutting progress: the table is where it is retired.
+        # The summary does not count it (its videos are counted); the line
+        # under the summary says so (summary.scope_note).
         filtered_files = {
             k: v for k, v in merged.items()
-            if v.get("tray_supported", True)
+            if summary_mod.tray_listed_in_table(v)
         }
 
         # Apply stage filter (plain-language groups -> sets of raw states)
@@ -2410,10 +2430,14 @@ class PipelineDashboard(QWidget):
         across the whole shown corpus (the old per-step validation counts only
         applied to videos currently sitting in Processing)."""
         from collections import Counter
-        total = len(self.all_files)
-        state_counts = Counter(info.get("current_stage", "unknown") for info in self.all_files.values())
-        review_counts = Counter(info.get("review_status", "none") for info in self.all_files.values())
-        has_gt = sum(1 for info in self.all_files.values() if info.get("ground_truths"))
+        # The summary's rule: every video of every tray type, once; a recording
+        # already fully cut is not a video here (its videos are counted).
+        counted = {k: v for k, v in self.all_files.items()
+                   if summary_mod.place_of(v) is not None}
+        total = len(counted)
+        state_counts = Counter(info.get("current_stage", "unknown") for info in counted.values())
+        review_counts = Counter(info.get("review_status", "none") for info in counted.values())
+        has_gt = sum(1 for info in counted.values() if info.get("ground_truths"))
 
         lines = [f"Total videos: {total}", "", "By stage:"]
         for state, n in sorted(state_counts.items(), key=lambda kv: (-kv[1], kv[0])):
@@ -2433,7 +2457,7 @@ class PipelineDashboard(QWidget):
         # version index, or the fallback scan behind 'Check versions').
         vs_fn = getattr(self.adapter, "version_status_for", None)
         if vs_fn is not None and getattr(self.adapter, "_version_status_map", None):
-            vc = Counter(vs_fn(f) for f in self.all_files)
+            vc = Counter(vs_fn(f) for f in counted)
             lines += [
                 "",
                 "Versions vs the shipped set:",

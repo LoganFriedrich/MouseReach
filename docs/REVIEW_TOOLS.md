@@ -1967,6 +1967,24 @@ list in code. A cohort whose letter encodes its number is labelled with the
 tool's own decoding (`aspa.identity`): `G (PROJECT_07)`. A recording counts for
 every project and cohort it holds an animal of; blank camera slots are no cohort.
 
+**Summary, per-video table and Statistics agree, under one stated rule.**
+Every video is counted once, where the scan puts it. The summary and Statistics
+count videos of every tray type and count a recording whose single-animal videos
+all exist further on nowhere as a recording (its videos are counted where they
+are). The per-video table differs in exactly two ways: it lists only the tray
+types the pipeline supports (it leaves out Easy and Flat trays), and it lists
+each recording already cut, with its cutting progress, because that is where a
+completed recording is retired. So: summary total = table rows + videos on other
+tray types - recordings already cut. A plain line under the summary says how
+many of each there are. The table can also list a stopped video the folders do
+not show, from the watcher's own record (the Stopped tab's rows); the summary
+does not read that record. For the same reason the row "In progress or stopped"
+does not claim a stopped video is running: telling a stopped video in the
+working folder from a running one needs the watcher's record, and reading it is
+slow; "Stopped: in the Failed folder" counts only what the Failed folder holds.
+Test: `tests/test_dashboard_summary_matches_table.py` (one small tree, the real
+scan, the real window).
+
 **Against the tracking sheets.** The rows always count every video found, by
 place, each video in exactly one row. When the lab's settings name a hand-scores
 file (`hand_scores.path`, written by the database tool from the sheets), a second
@@ -2000,7 +2018,8 @@ that tab's own widget (`_run_once`, one pass of this machine's watcher). When th
 window has no Run Pipeline tab one is made and docked first.
 
 Tests: `tests/test_dashboard_summary.py`, `tests/test_dashboard_opens_light.py`,
-`tests/test_dashboard_headline.py`, `tests/test_run_pipeline_button_is_shared.py`.
+`tests/test_dashboard_headline.py`, `tests/test_dashboard_summary_matches_table.py`,
+`tests/test_run_pipeline_button_is_shared.py`.
 
 ## What importing the review package loads
 

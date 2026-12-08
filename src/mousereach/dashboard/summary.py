@@ -110,12 +110,12 @@ LABELS: Dict[str, str] = {
     TO_CUT: "Recordings waiting to be cut",
     TO_POSE: "Videos waiting to be posed",
     POSED: "Posed, waiting for analysis",
-    IN_PROGRESS: "In progress (being analyzed)",
+    IN_PROGRESS: "In progress or stopped",
     RESEG: "Waiting for a person: re-segmentation",
     TRIAGE: "Waiting for a person: triage",
     FILED: "Filed (finished)",
     NEW_POSE: "Sent back to be posed again",
-    STOPPED: "Stopped: failed, needs a look",
+    STOPPED: "Stopped: in the Failed folder, needs a look",
     SET_ASIDE: "Set aside: the file could not be read",
     OTHER: "Somewhere not named here",
     NO_VIDEO: "On the sheets, no video yet",
@@ -127,21 +127,33 @@ TOOLTIPS: Dict[str, str] = {
     TO_POSE: "Single-animal videos waiting for pose tracking (DeepLabCut) on a "
              "graphics-card machine.",
     POSED: "Pose tracking is finished; the analysis has not started yet.",
-    IN_PROGRESS: "The analysis steps are running on these.",
+    IN_PROGRESS: "In the working folder, past posing: the analysis steps are running "
+                 "on these or have stopped on some of them. A video that stopped "
+                 "there looks like any other until the watcher's own record is read, "
+                 "which this summary does not do (it would be slow), so the two are "
+                 "not told apart here. 'Stopped: needs a person' in the 'Every video' "
+                 "section below lists the stopped ones.",
     RESEG: "Held for a person to fix where the video's segments are cut "
            "(Review Queues tab, re-segmentation).",
     TRIAGE: "Held for a person to answer questions about pellets "
             "(Review Queues tab, triage).",
     FILED: "Finished: the final results are in the final output folder.",
     NEW_POSE: "Taken out of a review queue so its pose can be made again.",
-    STOPPED: "The pipeline stopped on these; open 'Every video: Re-run video, "
-             "Stopped: needs a person, ...' below and use the 'Stopped: needs a "
-             "person' tab.",
+    STOPPED: "Videos in the Failed folder: the pipeline stopped on these. Others may "
+             "have stopped inside 'In progress or stopped'; open 'Every video: Re-run "
+             "video, Stopped: needs a person, ...' below and use the 'Stopped: needs a "
+             "person' tab for every stopped video.",
     SET_ASIDE: "Set aside because the file or its name could not be read.",
 }
 
 NO_SHEETS_NOTE = ("No tracking sheets are set up for this tool, so these are video "
                   "counts, not counts against the sheets.")
+
+
+def tray_listed_in_table(info: Mapping) -> bool:
+    """Does the per-video table list this video? It lists only the tray types
+    the pipeline supports; the summary and Statistics count every type."""
+    return bool(info.get("tray_supported", True))
 
 
 def place_of(info: Mapping) -> Optional[str]:
@@ -348,6 +360,9 @@ class Summary:
     sheet_column: Optional[str] = None     # "On the sheets" when sheet information is used
     against_sheets: bool = False
     note: str = ""                         # the one line that says what is counted
+    scope_note: str = ""                   # the one line that says what the table leaves out
+    unlisted: int = 0                      # videos counted here that the table does not list
+    cut_recordings: int = 0                # recordings the table lists that are not counted here
     total: int = 0                         # videos: what the rows add up to
     sheet_total: int = 0                   # sessions on the sheets (for this project/cohort)
     sheet_lines: List[Row] = field(default_factory=list)
@@ -383,6 +398,26 @@ def _offspring_of_waiting_recordings(files: Mapping[str, Mapping]) -> Set[str]:
     return out
 
 
+def scope_note(unlisted: int, cut_recordings: int = 0) -> str:
+    """The plain line under the summary: it counts videos of every tray type,
+    the per-video table lists only the supported types; and the table lists a
+    recording already fully cut (with its cutting progress), which the summary
+    does not count (its videos are counted where they are)."""
+    if unlisted:
+        text = ("Counts videos of every tray type, %s of them on Easy or Flat trays, which "
+                "the per-video table below does not list (it lists only the tray types the "
+                "pipeline supports)." % format(unlisted, ","))
+    else:
+        text = ("Counts videos of every tray type; the per-video table below lists only the "
+                "tray types the pipeline supports (none of these videos is on another type).")
+    if cut_recordings:
+        text += (" The table also lists %s recording%s already cut, which %s not counted here "
+                 "(their videos are)." % (format(cut_recordings, ","),
+                                          "" if cut_recordings == 1 else "s",
+                                          "is" if cut_recordings == 1 else "are"))
+    return text
+
+
 def summarise(files: Mapping[str, Mapping], project: Optional[str] = None,
               cohort: Optional[str] = None,
               sheet: Optional[SheetInfo] = None) -> Summary:
@@ -408,10 +443,17 @@ def summarise(files: Mapping[str, Mapping], project: Optional[str] = None,
             elements[stem] = place
     counts = tally({}, elements)["by_element"]
     rows = _rows(counts)
+    unlisted = sum(1 for stem in elements if not tray_listed_in_table(files[stem]))
+    cut_recordings = sum(1 for stem, info in files.items()
+                         if stem not in elements and matches(stem, project, cohort)
+                         and place_of(info) is None and tray_listed_in_table(info))
     if sheet.usable:
         _add_sheet_counts(rows, files, project, cohort, sheet, tally)
         result = _against_sheets(rows, files, project, cohort, sheet)
         result.total = len(elements)
+        result.unlisted = unlisted
+        result.cut_recordings = cut_recordings
+        result.scope_note = scope_note(unlisted, cut_recordings)
         return result
     if sheet.status == "unreadable":
         note = ("The tracking sheets could not be read (%s), so these are video counts, "
@@ -419,7 +461,9 @@ def summarise(files: Mapping[str, Mapping], project: Optional[str] = None,
     else:
         note = NO_SHEETS_NOTE
     return Summary(rows=rows, column="Videos", against_sheets=False,
-                   note=note, total=len(elements))
+                   note=note, total=len(elements), unlisted=unlisted,
+                   cut_recordings=cut_recordings,
+                   scope_note=scope_note(unlisted, cut_recordings))
 
 
 def _rows(counts: Mapping[str, int]) -> List[Row]:
