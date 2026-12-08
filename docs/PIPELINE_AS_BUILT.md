@@ -2584,8 +2584,11 @@ The Pipeline Dashboard shows every item of every list in `<NAS root>/attention/`
 `needs_person` is true in a red "Needs your attention (N)" panel (hidden when there is none), and
 counts the waiting ones on a grey line (`watcher/attention.py`, `dashboard/widget.py`
 `_update_attention`). The panel is in the closed section "Needs your attention: problems and
-videos waiting for a person": the lists are read when a person opens that section, then every 5
-minutes and on Refresh -- not when the dashboard opens. Tests: `tests/test_attention_panel.py`,
+videos waiting for a person": the panel is filled when a person opens that section, then every 5
+minutes (while it is open) and on Refresh. The closed section's title carries the number of red
+items ("Needs your attention (3)", red; no number at 0), counted from the attention lists and the
+nodes' status files by the folder scan's worker thread, once per scan
+(`dashboard/attention_count.py`). Tests: `tests/test_attention_panel.py`,
 `tests/test_dashboard_opens_light.py`.
 
 ## the shared version index is no longer in WAL mode

@@ -429,10 +429,10 @@ very score the pipeline compared with. A video analysed by a version without thi
 kept scores until it is analysed again; for it the box never appears.
 
 **Where you see it.** The **Pipeline Dashboard** (first tab of `mousereach`)
-shows, in red inside its **Needs your attention** section (click the title to open it), **Needs your attention (N)** with one line per thing
+shows a **Needs your attention** section, red with the number (**Needs your attention (N)**) when something needs a person; click the title to open it and see one line per thing
 a person must fix (for example a hand-score check that cannot run, or a session
 whose hand scores are missing after its sheet was imported) and what to do; it
-is hidden when nothing needs a person, and refreshes every 5 minutes and on
+says so when nothing needs a person, and refreshes every 5 minutes while open and on
 Refresh. Videos held for the sheet's next import are counted on a grey line
 below it, and the census (`mousereach-census`) prints how many of the videos in
 the analysis step are only waiting for hand scores. The

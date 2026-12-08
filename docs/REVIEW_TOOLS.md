@@ -2005,10 +2005,24 @@ button) and "Every video: Re-run video, Stopped: needs a person, statistics,
 publication lock" (the per-video table with Re-run video, File Details,
 Refresh, Rebuild Index, Check versions, Reprocess outdated, Import archive,
 Change folders, Retire collages and Restart processor; Statistics; the Stopped:
-needs a person tab; the Publication Lock tab). Nothing in them is built, read
-or shown at open -- not the attention lists, the stopped-videos table, the
-version index, the table or the lock list; the folder scan runs once and the
-summary is made from it. Opening a section reads what it shows once; closing and
+needs a person tab; the Publication Lock tab). Nothing in them is built or
+shown at open, and the only reads at open besides the folder scan are the small
+ones behind the number in the attention section's title (below): not the
+recording-issue reason files, the stopped-videos table, the health report, the
+version index, the table, Statistics or the lock list. The folder scan runs once
+and the summary is made from it.
+
+**The number in the "Needs your attention" title.** When something needs a
+person the closed section's title reads `Needs your attention (3): problems and
+videos waiting for a person` and is red; with nothing, there is no number and no
+red. The number counts the red items from the watchers' attention lists
+(`<NAS root>/attention/*.json`) and the nodes' status files (recordings a
+recording PC holds, videos failed on any machine), read by the folder scan's own
+worker thread once per scan (`dashboard/attention_count.py`; Refresh counts
+again). When the state source is the watcher database or the index rather than
+the folder scan, a worker thread of its own counts at each refresh. The recording-issue reason files are listed only when the section is
+opened, and then the title shows the panel's own number (the same three reads
+plus those files). Opening a section reads what it shows once; closing and
 reopening reads nothing more. Nothing was removed: the same buttons and tabs are
 in the second section.
 

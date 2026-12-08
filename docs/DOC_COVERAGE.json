@@ -233,6 +233,7 @@
     "scripts/backfill_causal_review_spans.py",
     "src/mousereach/analysis/data.py",
     "src/mousereach/config.py",
+    "src/mousereach/dashboard/attention_count.py",
     "src/mousereach/dashboard/summary.py",
     "src/mousereach/dashboard/widget.py",
     "src/mousereach/improvement/eval_all.py",

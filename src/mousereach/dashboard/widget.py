@@ -68,6 +68,25 @@ DETAILS_TITLE = ("Every video: Re-run video, Stopped: needs a person, statistics
                  "publication lock")
 
 
+def problems_title(count=None) -> str:
+    """The attention section's title: with the number of things that need a
+    person when it is above 0 ("Needs your attention (3): ..."), without any
+    number when it is 0 or not known."""
+    if count:
+        return PROBLEMS_TITLE.replace("Needs your attention",
+                                      "Needs your attention (%d)" % count, 1)
+    return PROBLEMS_TITLE
+
+
+def _show_attention_count(dashboard, count) -> None:
+    """Put the number of things that need a person in the attention section's
+    title (red while it is above 0). A stand-in without the section is left
+    alone."""
+    section = getattr(dashboard, "problems_section", None)
+    if section is not None:
+        section.set_title(problems_title(count), marked=bool(count))
+
+
 class _LazySection(QWidget):
     """A titled section that stays closed -- and EMPTY -- until a person opens it.
 
@@ -78,6 +97,9 @@ class _LazySection(QWidget):
     table and the problem lists out of the way of its summary: opening the tab
     does none of their work.
     """
+
+    _STYLE = "QToolButton { border: none; font-weight: bold; }"
+    _STYLE_MARKED = "QToolButton { border: none; font-weight: bold; color: #e5483b; }"
 
     def __init__(self, title: str, builder, on_first_open=None, on_toggled=None,
                  parent=None):
@@ -92,7 +114,8 @@ class _LazySection(QWidget):
         self.toggle.setChecked(False)
         self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.toggle.setArrowType(Qt.RightArrow)
-        self.toggle.setStyleSheet("QToolButton { border: none; font-weight: bold; }")
+        self.marked = False
+        self.toggle.setStyleSheet(self._STYLE)
         self.toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.content = QWidget()
         self.content.setVisible(False)
@@ -127,6 +150,18 @@ class _LazySection(QWidget):
 
     def is_open(self) -> bool:
         return self.toggle.isChecked()
+
+    def set_title(self, title: str, marked: bool = False):
+        """Change the title (the content is untouched) and, when ``marked``,
+        show it in red so it is seen while the section is closed."""
+        self.toggle.setText(title)
+        self.marked = bool(marked)
+        self.toggle.setStyleSheet(self._STYLE_MARKED if marked else self._STYLE)
+
+
+class _AttentionCountWorker(QObject):
+    """Carries the attention count from its worker thread to the GUI."""
+    done = Signal(object)
 
 
 class _VersionCheckWorker(QObject):
@@ -212,6 +247,7 @@ import napari
 from napari.utils.notifications import show_info, show_error
 
 from mousereach.config import Paths
+from mousereach.dashboard import attention_count
 from mousereach.dashboard import summary as summary_mod
 
 
@@ -747,6 +783,10 @@ class PipelineDashboard(QWidget):
                 # can raise and the file's reader can wait for a half-written
                 # pair. Never raises (summary.read_sheet_info).
                 self._sheet_info = summary_mod.read_sheet_info()
+                # The number in the "Needs your attention" title: the small
+                # attention and node status files only, read HERE on the worker
+                # thread (attention_count.py). None when it cannot be counted.
+                self._cheap_attention = attention_count.cheap_count(Paths.NAS_ROOT)
                 # Resolve version data on this same worker thread -- but only
                 # once the per-video table has been opened: the Version column
                 # is part of that table, and nothing in a closed section is
@@ -763,10 +803,38 @@ class PipelineDashboard(QWidget):
         self._scan_thread = threading.Thread(target=job, daemon=True, name="folder-scan")
         self._scan_thread.start()
 
+    def _start_attention_count(self):
+        """The title's number, for a state source that has no folder scan (the
+        watcher database or the index): counted on a worker thread, as the
+        scan's own worker does it (attention_count.py)."""
+        thread = getattr(self, "_count_thread", None)
+        if thread is not None and thread.is_alive():
+            return
+        worker = _AttentionCountWorker()
+        worker.done.connect(self._on_attention_counted)
+        self._count_worker = worker
+
+        import threading
+
+        def job():
+            worker.done.emit(attention_count.cheap_count(Paths.NAS_ROOT))
+
+        self._count_thread = threading.Thread(target=job, daemon=True, name="attention-count")
+        self._count_thread.start()
+
+    def _on_attention_counted(self, count):
+        self._cheap_attention = count
+        if not self.problems_section.built:
+            _show_attention_count(self, count)
+
     def _on_folder_scan_done(self):
         import time as _time
         self._scan_finished = True
         self._scan_finished_at = _time.time()      # when the folders were last read
+        # The title's number, from the scan worker's cheap read. Once the
+        # section has been opened its panel (_update_attention) owns the number.
+        if not self.problems_section.built:
+            _show_attention_count(self, getattr(self, "_cheap_attention", None))
         self._refresh_data()
         show_info(f"Pipeline scan complete: {len(self.all_files)} videos.")
 
@@ -775,43 +843,16 @@ class PipelineDashboard(QWidget):
 
     def _update_attention(self):
         """Fill the red panel from the watchers' lists (watcher/attention.py)."""
-        try:
-            from mousereach.config import Paths
-            from mousereach.watcher.attention import read_items, without_repeats
-            # without_repeats: every GPU node lists the same stuck crop claim;
-            # a person sees it once.
-            items = without_repeats(read_items(Paths.NAS_ROOT)) if Paths.NAS_ROOT else []
-        except Exception as e:
-            items = [{"needs_person": True, "says": "The attention lists could not be read (%s)." % e}]
-        # Recordings a recording PC holds and cannot send (node status,
-        # watcher/recording_outbox.py): red too, because nothing brings such a
-        # recording in until a person acts.
-        try:
-            from mousereach.config import Paths
-            from mousereach.watcher.node_status import held_recordings
-            items = list(items) + [{"needs_person": True, "says": line}
-                                   for line in (held_recordings(Paths.NAS_ROOT)
-                                                if Paths.NAS_ROOT else [])]
-        except Exception:
-            pass
-        # Videos FAILED on any machine (its status report's "stopped" counts,
-        # watcher/node_status.py): red, because a failed video waits for a
-        # person and a graphics-card PC's were seen only from a terminal there.
-        try:
-            from mousereach.config import Paths
-            from mousereach.watcher.node_status import stopped_lines
-            items = list(items) + [{"needs_person": True, "says": line}
-                                   for line in (stopped_lines(Paths.NAS_ROOT)
-                                                if Paths.NAS_ROOT else [])]
-        except Exception:
-            pass
+        # The watchers' lists and the nodes' status files (held recordings,
+        # failed videos): the same small reads that make the section's title
+        # (attention_count.cheap_items).
+        items = attention_count.cheap_items(Paths.NAS_ROOT)
         # Recordings set aside as RECORDING ISSUES (watcher/recording_issue.py):
         # failed recordings, never cut. Listed under the panel, not as alarms:
         # the pipeline has nothing left to do with them, and the lab
         # acknowledges each in its database tool. A reason file that cannot be
         # read IS an alarm.
         try:
-            from mousereach.config import Paths
             from mousereach.watcher.recording_issue import attention_items
             items = list(items) + (attention_items(Paths.NAS_ROOT) if Paths.NAS_ROOT else [])
         except Exception as e:
@@ -820,6 +861,7 @@ class PipelineDashboard(QWidget):
         urgent = [i for i in items if i.get("needs_person")]
         waiting = [i for i in items if not i.get("needs_person")]
         self._attention_items = urgent
+        _show_attention_count(self, len(urgent))
         # The Resolve button shows when an item can be resolved from here
         # (watcher/attention_actions.py): a review-queue folder that needs a
         # decision is never something to sort out in a file browser.
@@ -1879,6 +1921,7 @@ class PipelineDashboard(QWidget):
             import time as _time
             self._scan_finished = True      # a database / index adapter is read at once
             self._scan_finished_at = _time.time()
+            self._start_attention_count()   # no scan worker here to count for the title
         self._fill_projects()
         self._update_summary()
         if not getattr(self, "_details_built", False):
