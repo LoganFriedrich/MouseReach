@@ -4,7 +4,8 @@ it physically lives in.
 The dashboard's source of truth is the pipeline folders themselves: a video's
 stage is simply *where it sits*. This walks every known pipeline folder (across
 the shared nas_root side and the local processing_root side), finds every video, and -- when a
-video appears in more than one folder -- keeps the furthest-along one.
+video appears in more than one folder -- keeps the copy with the highest
+_PRIORITY (a review-queue copy beats a filed one; see _PRIORITY).
 
 It is intentionally coarse + fast-ish: it identifies videos by cheap markers
 (media files, ``_reaches.json``, review-bundle dirs, quarantine notes) and does

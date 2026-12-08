@@ -11,8 +11,12 @@ at the dashboard wants this first; the long per-video table is behind a click.
 NO SECOND WAY OF COUNTING
 -------------------------
 * WHERE a video is: the dashboard's own folder scan
-  (``folder_scan.scan_pipeline_folders``) decides it, once, furthest-along
-  place winning. This module only names those places in plain words.
+  (``folder_scan.scan_pipeline_folders``) decides it, once: when a video is in
+  two folders the copy with the highest ``folder_scan._PRIORITY`` wins (a
+  review-queue copy beats every other, then quarantine, Failed, the filed copy,
+  the working folder, the posed folder, a parked bundle, the cut video, the
+  recording), so a video both filed and in a review queue counts as waiting for
+  a person. This module only names those places in plain words.
 * The counting itself is the census's ``locate_sessions.tally``; the project of
   an animal is read as the census and the filing rules read it
   (``config.AnimalID``).

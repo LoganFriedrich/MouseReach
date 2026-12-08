@@ -1955,9 +1955,14 @@ many videos are there: recordings waiting to be cut; videos waiting to be posed;
 posed, waiting for analysis; in progress; waiting for a person (re-segmentation
 and triage on their own rows); filed. Stopped, set-aside and sent-back-for-a-new-pose
 rows appear only when something is there. Where a video is comes from the
-dashboard's own folder scan (`folder_scan.scan_pipeline_folders`, furthest-along
-place wins, so a video in two folders counts once, under the later place); the
-counting is the census's `locate_sessions.tally`. A recording whose single-animal
+dashboard's own folder scan (`folder_scan.scan_pipeline_folders`). A video in two
+folders counts once, and the copy with the highest `folder_scan._PRIORITY` wins:
+deep review (121), triage (120), quarantine (115), Failed (110), the filed copy
+in Analyzed (100), the working folder (50), the posed folder (40), a bundle parked
+for a new pose (35), the cut video (30), the recording (20). It is not "the
+furthest along": a video that is both filed and in a review queue counts as waiting
+for a person (the actionable state), not as filed. The counting is the census's
+`locate_sessions.tally`. A recording whose single-animal
 videos all exist further on counts where they are, not as waiting to be cut.
 
 **Project and Cohort** drop-downs (both "All" at first) narrow the counts. The

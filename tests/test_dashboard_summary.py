@@ -3,7 +3,7 @@
 WHY: a person opening the dashboard wants to know how many videos are waiting
 to be cut, posed, analyzed, reviewed or filed -- not scroll one row per video.
 The counts come from the dashboard's own folder scan (one place per video, the
-furthest-along one winning) and the census's tally; this module only names the
+highest folder_scan._PRIORITY winning) and the census's tally; this module only names the
 places in plain words, filters them by project and cohort, and, when the lab
 has told the tool about its tracking sheets, counts against the sessions on
 the sheets.
@@ -101,7 +101,7 @@ def test_a_recording_already_cut_is_not_waiting_to_be_cut():
 
 def test_a_video_in_two_folders_is_counted_once_where_the_scan_puts_it(tmp_path, monkeypatch):
     """A video that sits in the posed folder AND has a review bundle is one
-    video, in the review queue (the scan keeps the furthest place)."""
+    video, in the review queue (the scan keeps the highest-priority copy)."""
     import mousereach.config as cfg
     from mousereach.config import Paths
     from mousereach.dashboard import folder_scan
@@ -134,6 +134,17 @@ def test_a_video_in_two_folders_is_counted_once_where_the_scan_puts_it(tmp_path,
     counts = _labels(s)
     assert counts["triage"] == 1 and counts["posed"] == 1
     assert s.total == 2
+
+
+def test_the_copy_that_wins_when_a_video_is_in_two_places_is_the_documented_order():
+    """docs/REVIEW_TOOLS.md and summary.py state this order; the scan's
+    _PRIORITY is what really decides. Not 'the furthest along': a review-queue
+    copy beats a filed one."""
+    from mousereach.dashboard import folder_scan
+    order = sorted(folder_scan._PRIORITY, key=lambda k: -folder_scan._PRIORITY[k])
+    assert order == ["deep_review", "triage", "quarantined", "failed", "analyzed",
+                     "processing", "dlc_complete", "parked_for_repose", "cropped",
+                     "raw_collage"]
 
 
 # --- project and cohort ---------------------------------------------------------
