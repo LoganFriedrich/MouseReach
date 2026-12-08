@@ -632,13 +632,13 @@ def test_cuts_added_to_a_video_with_none_save_the_files_the_cut_tables_add_alway
     seg, marker = _saved_after(tmp_path, monkeypatch,
                                dict(uncut=True, reason="segmentation_failed: synthetic"),
                                [("add", 500), ("add", 2300), ("add", 4100), ("add", 5900)])
-    assert seg == _lf(GOLDEN / "from_nothing_saved.json")
-    assert marker == _lf(GOLDEN / "from_nothing_cleared.json")
+    assert seg == _lf(GOLDEN / "from_nothing_saved.golden")
+    assert marker == _lf(GOLDEN / "from_nothing_cleared.golden")
 
 
 def test_cuts_added_after_a_finished_walk_save_the_files_the_cut_tables_add_always_did(tmp_path, monkeypatch):
     seg, marker = _saved_after(tmp_path, monkeypatch,
                                dict(n_cuts=3, human=False, reason="segmentation: cuts wrong"),
                                [("yes", 0), ("yes", 0), ("yes", 0), ("add", 7000), ("add", 9000)])
-    assert seg == _lf(GOLDEN / "after_walk_saved.json")
-    assert marker == _lf(GOLDEN / "after_walk_cleared.json")
+    assert seg == _lf(GOLDEN / "after_walk_saved.golden")
+    assert marker == _lf(GOLDEN / "after_walk_cleared.golden")

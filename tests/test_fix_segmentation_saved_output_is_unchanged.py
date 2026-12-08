@@ -55,9 +55,9 @@ def test_the_files_a_fixed_run_of_answers_saves_are_the_files_it_always_saved(tm
     bundle = "Review/deep_review/%s/" % stem
     saved = fx.tree_text(tmp_path)
     assert saved[bundle + stem + "_segments.json"] == \
-        (GOLDEN / "saved_segments.json").read_text(encoding="utf-8").replace("\r\n", "\n")
+        (GOLDEN / "saved_segments.golden").read_text(encoding="utf-8").replace("\r\n", "\n")
     assert saved[bundle + stem + "_deep_review_cleared.json"] == \
-        (GOLDEN / "cleared_marker.json").read_text(encoding="utf-8").replace("\r\n", "\n")
+        (GOLDEN / "cleared_marker.golden").read_text(encoding="utf-8").replace("\r\n", "\n")
     # The original is archived untouched, and nothing else is written.
     assert sorted(saved) == sorted([
         bundle + stem + "_segments.json",
