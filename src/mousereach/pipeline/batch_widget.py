@@ -217,6 +217,19 @@ def role_explanation(mode, also_process=False) -> str:
 
 RUN_PIPELINE_BUTTON_TEXT = "Run the pipeline now"
 RUN_CHOSEN_BUTTON_TEXT = "Run chosen videos..."
+RERUN_BUTTON_TEXT = "Re-run triage videos from segmentation..."
+
+# Shown under the button (watcher/rerun_from_segmentation.py is the code, and the command).
+RERUN_NOTE = (
+    "\"Re-run triage videos from segmentation...\" takes videos that wait in the triage "
+    "queue back and runs them again from the segmentation step: the segmenter cuts them "
+    "again, then reaches, outcomes, causal reach, the quality check, the hand-score check "
+    "and the review gate run, and each ends filed or in a queue again. Answers already "
+    "given stay with the pellets their frames fall in; one whose frames no longer fall in "
+    "one stretch is kept on record and its pellet is asked again. Choose a project, or a "
+    "list file of video names. With the automatic watcher running the videos are queued "
+    "for it; otherwise they are run now. Same as: mousereach-rerun-from-segmentation."
+)
 
 # Shown under the two buttons (module docstring).
 SELECTION_NOTE = (
@@ -343,6 +356,18 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self._chosen_relay.line.connect(self._chosen_log.append)
         self._chosen_relay.done.connect(self._chosen_finished)
 
+        # Triage videos, run again from segmentation (module docstring of
+        # watcher/rerun_from_segmentation.py: one function, this button and the command).
+        self.rerun_btn = QPushButton(RERUN_BUTTON_TEXT)
+        self.rerun_btn.setStyleSheet("padding: 8px;")
+        self.rerun_btn.setToolTip(RERUN_NOTE)
+        self.rerun_btn.clicked.connect(self._pick_and_rerun)
+        root.addWidget(self.rerun_btn)
+        rerun_note = QLabel(RERUN_NOTE)
+        rerun_note.setWordWrap(True)
+        rerun_note.setStyleSheet("color: #888;")
+        root.addWidget(rerun_note)
+
         selection = QLabel(SELECTION_NOTE)
         selection.setWordWrap(True)
         selection.setStyleSheet("color: #888;")
@@ -412,7 +437,64 @@ class UnifiedPipelineWidget(WatcherControlWidget):
                                                name="run-chosen-videos")
         self._chosen_thread.start()
 
+    def _pick_and_rerun(self):
+        """Ask which triage videos (a project, or a list file), say how many, then re-run them."""
+        from qtpy.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+        from mousereach.watcher import rerun_from_segmentation as rr
+        project, ok = QInputDialog.getText(
+            self, RERUN_BUTTON_TEXT,
+            "Project (every triage video of that project). Leave empty to choose a list file of video names instead:")
+        if not ok:
+            return
+        try:
+            if project.strip():
+                ids = rr.triage_videos(project.strip())
+                what = "project %s" % project.strip()
+            else:
+                path, _ = QFileDialog.getOpenFileName(self, "Choose a list of video names", "", "Text files (*.txt *.csv);;All files (*)")
+                if not path:
+                    return
+                ids = rr.read_list_file(path)
+                what = "the list %s" % path
+        except Exception as e:
+            self._chosen_log.append("[NOT DONE] could not read the choice: %s" % e)
+            return
+        if not ids:
+            self._chosen_log.append("[NOT DONE] no triage video found for %s." % what)
+            return
+        if QMessageBox.question(
+                self, RERUN_BUTTON_TEXT,
+                "%d video(s) from %s will be taken back from the triage queue and run again from "
+                "segmentation. Continue?" % (len(ids), what)) != QMessageBox.Yes:
+            return
+        self.rerun(ids)
+
+    def rerun(self, ids) -> None:
+        """Re-run ``ids`` from segmentation on a background thread (watcher/rerun_from_segmentation.py:
+        rerun_from_segmentation, the function the command calls); each result is shown on the tab."""
+        if self._chosen_thread is not None and self._chosen_thread.is_alive():
+            self._chosen_log.append("A run of chosen videos is still going; wait for it.")
+            return
+        relay = self._chosen_relay
+
+        def _work():
+            from mousereach.watcher.rerun_from_segmentation import rerun_from_segmentation, summary_line
+            try:
+                for rec in rerun_from_segmentation(
+                        list(ids), progress=lambda st, msg: relay.line.emit(f"  {st}: {msg}")):
+                    relay.line.emit(summary_line(rec))
+            except Exception as e:
+                relay.line.emit(f"[FAIL] {e}")
+            relay.done.emit()
+
+        self._chosen_log.append(f"Re-running {len(ids)} triage video(s) from segmentation...")
+        self.chosen_btn.setEnabled(False)
+        self.rerun_btn.setEnabled(False)
+        self._chosen_thread = threading.Thread(target=_work, daemon=True, name="rerun-from-segmentation")
+        self._chosen_thread.start()
+
     def _chosen_finished(self):
+        self.rerun_btn.setEnabled(True)
         self.chosen_btn.setEnabled(True)
         self._chosen_log.append("Done.")
         try:
@@ -490,7 +572,7 @@ class UnifiedPipelineWidget(WatcherControlWidget):
 
 __all__ = ["UnifiedPipelineWidget", "run_the_pipeline_now", "run_pipeline_widget",
            "run_pipeline_allowed", "live_run_pipeline_widget", "RUN_PIPELINE_INTRO", "RUN_PIPELINE_BUTTON_TEXT",
-           "RUN_CHOSEN_BUTTON_TEXT", "SELECTION_NOTE", "PRIORITY_INTRO",
+           "RUN_CHOSEN_BUTTON_TEXT", "RERUN_BUTTON_TEXT", "RERUN_NOTE", "SELECTION_NOTE", "PRIORITY_INTRO",
            "role_explanation", "chosen_summary_line"]
 
 

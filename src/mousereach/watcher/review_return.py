@@ -781,11 +781,18 @@ def _files_in_the_way(stem: str, plan) -> List[str]:
 
 @_with_return_claim
 def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
-                          reason: str) -> bool:
+                          reason: str, resume_from: Optional[str] = None) -> bool:
     """Move a cleared bundle's data files into ``processing_dir`` and set the
     video to ``processing`` so the pipeline re-runs it. Queue-only metadata
     (manifest / routing) is dropped so the bundle disappears from the queue.
-    Returns True on success."""
+    Returns True on success.
+
+    ``resume_from`` (one of resume_point.RUN_STAGES) is where the run starts
+    instead of the step the queue's routing names -- the one caller that sets
+    it is the person-started re-run from the segmentation step
+    (watcher/rerun_from_segmentation.py): nothing else about the return
+    differs, so it takes the same claim, makes the same durable copy of the
+    review, moves the same files all-or-nothing and sets the same row."""
     # Refuse while this video still has files in the queue's build folder
     # (<queue>/.incoming/<stem>). WHY: a route whose publish fell back to moving
     # files in one by one leaves a file it could not move there -- most likely
@@ -913,7 +920,9 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
     # even an undo that cannot finish never leaves a clear in the queue
     # beside a bundle missing its files.
     h5_dest: Optional[Path] = pose_src
-    resume = _resume_stage(bundle, stem, db, reason)
+    from .resume_point import RUN_STAGES
+    resume = (resume_from if resume_from in RUN_STAGES
+              else _resume_stage(bundle, stem, db, reason))
     metadata: List[Path] = []
     plan: List[tuple] = []
     for f in list(bundle.iterdir()):

@@ -55,7 +55,7 @@ walkthroughs of the review tools themselves.
 - [Analysis Dashboard](#analysis-dashboard) -- `mousereach-build-database`
 - [Data Explorer (pre-computed statistics database)](#data-explorer-pre-computed-statistics-database) -- `mousereach-build-explorer`, `mousereach-explore`
 - [Database Sync - optional sync to a central database](#database-sync-optional-sync-to-a-central-database) -- `mousereach-sync`, `mousereach-sync-watch`, `mousereach-sync-status`
-- [Watcher - Automated pipeline orchestration](#watcher-automated-pipeline-orchestration) -- `mousereach-watch`, `mousereach-run-videos`, `mousereach-watch-status`, `mousereach-watch-reprocess`, `mousereach-watch-quarantine`, `mousereach-watch-unresolvable`, `mousereach-watch-prioritize`, `mousereach-watch-process-animal`, `mousereach-watch-info`, `mousereach-watch-toggle`, `mousereach-watch-recorders`, `mousereach-send-recordings`, `mousereach-recording-issue`
+- [Watcher - Automated pipeline orchestration](#watcher-automated-pipeline-orchestration) -- `mousereach-watch`, `mousereach-run-videos`, `mousereach-rerun-from-segmentation`, `mousereach-watch-status`, `mousereach-watch-reprocess`, `mousereach-watch-quarantine`, `mousereach-watch-unresolvable`, `mousereach-watch-prioritize`, `mousereach-watch-process-animal`, `mousereach-watch-info`, `mousereach-watch-toggle`, `mousereach-watch-recorders`, `mousereach-send-recordings`, `mousereach-recording-issue`
 - [Version tracking and reprocessing](#version-tracking-and-reprocessing) -- `mousereach-version-check`, `mousereach-reconcile`, `mousereach-aspa-import-collages`, `mousereach-backfill-kinematic-versions`, `mousereach-version-index-build`, `mousereach-version-index-status`, `mousereach-crystallize`, `mousereach-uncrystallize`
 - [Backup watcher](#backup-watcher) -- `mousereach-backup`
 - [Archive migration - One-time Sort/ -> project/cohort restructure](#archive-migration-one-time-sort-project-cohort-restructure) -- `mousereach-migrate-archive`
@@ -1942,6 +1942,41 @@ No automatic watcher has to be running; this command and `mousereach-watch --onc
 are the two by-hand ways to run the pipeline, and both run the watcher's own code.
 It runs on the processing machine or on a single machine (`watcher.mode`
 `processing_server` or `standalone`).
+
+### `mousereach-rerun-from-segmentation`
+
+*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab). Written by hand; a regenerated file must keep it.*
+
+```
+usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
+                                          [--project GROUP] [--preview]
+                                          [videos ...]
+
+Take videos that wait in the TRIAGE queue back and run them again from the
+segmentation step: the segmenter in use cuts them again, then reach detection,
+outcomes, reach assignment, the quality check, the hand-score check and the
+review gate run, and each video ends filed or in a queue again. Answers a
+person already gave stay with the pellets their frames fall in; an answer
+whose frames no longer fall in one stretch is kept on record and its pellet is
+asked again. With a watcher running on this machine the videos are queued for
+it; without one they are run now, by hand. Refused (and said): a video not in
+the triage queue, a crystallized one, one the watcher is working on, one open
+in a review window.
+
+positional arguments:
+  videos                video names
+
+options:
+  -h, --help            show this help message and exit
+  --list LIST_FILE      a text file with one video name per line
+  --project GROUP, --group GROUP
+                        every triage video of this project (or cohort)
+  --preview             only say which videos would be taken back; move
+                        nothing
+```
+
+One line is printed per video (`[OK]` or `[NOT DONE]`, then what was done or why not); the exit code is 1 when any video was refused. The take-back is the
+return scan's own (`watcher/review_return.py`), the run by hand is `mousereach-run-videos`' own.
 
 A video is named by a file (any copy of it: the name is what counts) or by its
 name alone, for example `mousereach-run-videos 20250704_ABC0101_P1`.
