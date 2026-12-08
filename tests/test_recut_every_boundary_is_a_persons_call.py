@@ -134,7 +134,8 @@ def _fixer(boundaries):
         _refresh_candidates=lambda: None, _refresh_segments=lambda: None,
         _goto=lambda f: None, _gw_fill_candidate_row=lambda *a, **k: None)
     for name in ("_call", "_uncall", "_uncalled", "_first_uncalled_idx", "_gw_load",
-                 "_gw_confirm", "_gw_remove_boundary"):
+                 "_gw_confirm", "_gw_remove_boundary", "_set_adding", "_gw_show_adding",
+                 "_playhead_frame"):
         setattr(stub, name, (lambda f: lambda *a, **k: f(stub, *a, **k))(getattr(W, name)))
     return stub
 

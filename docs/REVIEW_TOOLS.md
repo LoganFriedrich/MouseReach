@@ -1189,6 +1189,21 @@ Per boundary:
   within the question's 10-frame tolerance are not offered (same answer as Yes).
 - **None** deletes an invented cut in one click: the two segments it
   separated merge, and every later segment renumbers automatically.
+- **Add** is the one button shown when there is no boundary to ask about: the
+  video has none yet (the segmenter could not cut it, or bailed out and left
+  none), or every boundary it has is answered. The question then reads "No
+  boundary yet. Is the wall on the slit middle here?" or "N boundaries set. Add
+  the next one?". With the video on the frame where the centre of the wall is
+  on the slit middle, **Add** puts a boundary there by the same code as *Add a
+  cut at the current frame* under **More** (it counts as answered), so the
+  saved file is the same as before. The panel moves between the two states by
+  itself: it asks (Yes / Here / None) while a boundary is unanswered; when the
+  last answer is given, or the last boundary is removed, it offers **Add**;
+  *Back a boundary* from **Add** returns to the last boundary and asks again; a
+  video with no boundaries starts at **Add**. **Here** and **Add** place a
+  boundary by the frame the video is on, so with no video file loaded they say
+  "No video loaded" and place nothing (a playhead with no video is not a frame
+  of this video).
 
 Corrections apply to the cuts immediately. Each answer is kept under the
 cut's FRAME -- its frame after a move -- never under its position in the list

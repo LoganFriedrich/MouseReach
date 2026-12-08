@@ -107,6 +107,9 @@ def build_panel(root, monkeypatch, **kw):
     app = _APP
     viewer = Viewer()
     panel = fsw.FixSegmentationWidget(viewer, Path(root) / "Review" / "deep_review")
+    # The stand-in viewer plays the part of a loaded video: its playhead takes
+    # any frame (a panel with no video refuses to place anything by it).
+    panel._video_ok = True
     return app, viewer, panel
 
 

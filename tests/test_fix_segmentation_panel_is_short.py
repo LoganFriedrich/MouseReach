@@ -117,8 +117,9 @@ def test_no_text_on_the_panel_is_longer_than_the_question(panel):
 
 def test_the_answers_are_three_big_one_word_buttons_in_a_block_of_their_own(panel):
     block = panel.findChild(QFrame, "answer_block")
-    buttons = [b for b in block.findChildren(QAbstractButton)]
+    buttons = [b for b in block.findChildren(QAbstractButton) if b.text() != "Add"]
     assert [b.text() for b in buttons] == ["Yes", "Here", "None"]
+    assert not panel.add_button.isVisibleTo(panel)           # only when nothing is left to ask
     assert [l.text() for l in block.findChildren(QLabel)][0] == QUESTION_1_OF_21
     biggest_other = max(b.sizeHint().height() for b in panel.findChildren(QAbstractButton)
                         if b not in buttons)
@@ -136,7 +137,7 @@ def test_the_panel_is_three_separate_blocks(panel):
         return {b.text() for b in f.findChildren(QAbstractButton)}
     assert texts_in("nav_block") >= {"Rev", "Play", "Stop", "<seg", "seg>", "+1", "< Back a boundary"}
     assert texts_in("save_block") == {"Save these cuts", "Skip this video"}
-    assert texts_in("answer_block") == {"Yes", "Here", "None"}
+    assert texts_in("answer_block") == {"Yes", "Here", "None", "Add"}
     # Video name, queue count and the reason are outside all three.
     blocks = [panel.findChild(QFrame, n) for n in ("answer_block", "nav_block", "save_block")]
     for w in (panel.header, panel._queue_line, panel.why):
@@ -149,7 +150,9 @@ def test_the_question_is_worded_in_one_place(panel):
     assert fsw.BOUNDARY_QUESTION.format(n=1, m=21, frame=201) == QUESTION_1_OF_21
     assert panel.gw_plain.text() == QUESTION_1_OF_21
     src = Path(fsw.__file__).read_text(encoding="utf-8")
-    assert src.count("Is the wall on the slit middle here?") == 1
+    # One constant for the asking question; the two for "nothing to ask" sit beside it.
+    assert src.count('"Boundary {n} of {m}, frame {frame}. "') == 1
+    assert src.count('NO_BOUNDARY_QUESTION = ') == 1 and src.count('BOUNDARIES_SET_QUESTION = ') == 1
     # The guide quotes the same constant.
     assert fsw.BOUNDARY_QUESTION.format(n="N", m="M", frame="X") in fsw.FixSegmentationWidget.QUICK_GUIDE
 
@@ -327,6 +330,7 @@ def test_the_last_answer_says_what_is_left_to_do(tmp_path, monkeypatch):
     fx.button(p, "Yes").click()
     assert p._uncalled() == []
     assert p.gw_status.text() == "All 2 boundaries answered."
+    assert p.gw_plain.text() == "2 boundaries set. Add the next one?"
 
 
 def test_back_a_boundary_goes_to_the_one_before(tmp_path, monkeypatch):
@@ -479,7 +483,7 @@ def test_no_text_on_the_panel_is_longer_than_the_question_in_any_state(tmp_path,
     app, viewer, p = fx.build_panel(tmp_path / "b", monkeypatch, n_cuts=1, human=False)
     p.boundaries = []
     p._gw_load()
-    assert p.gw_plain.text() == "No boundaries. Add cuts under More."
+    assert p.gw_plain.text() == "No boundary yet. Is the wall on the slit middle here?"
     check(p)
     viewer.dims.current_step = []
     p.boundaries = [100]
@@ -488,3 +492,153 @@ def test_no_text_on_the_panel_is_longer_than_the_question_in_any_state(tmp_path,
     check(p)
     app, viewer, p = fx.build_panel(tmp_path / "c", monkeypatch, uncut=True)
     check(p)
+
+
+# --------------------------------------- nothing to ask about: the "Add" state
+
+def _answers_shown(p):
+    return [b.text() for b in p.findChildren(QAbstractButton)
+            if b.text() in ("Yes", "Here", "None", "Add") and b.isVisibleTo(p)]
+
+
+def _uncut(tmp_path, monkeypatch):
+    app, viewer, p = fx.build_panel(tmp_path, monkeypatch, uncut=True,
+                                    reason="segmentation_failed: synthetic")
+    p._pose_frames = 40000
+    return viewer, p
+
+
+def test_a_video_with_no_boundaries_asks_to_add_one_and_has_one_big_button(tmp_path, monkeypatch):
+    viewer, p = _uncut(tmp_path, monkeypatch)
+    assert p.gw_plain.text() == "No boundary yet. Is the wall on the slit middle here?"
+    assert _answers_shown(p) == ["Add"]
+    assert "< Back a boundary" in fx.visible_texts(p)
+    assert "frame the video is on" in p.add_button.toolTip()
+    assert p.add_button.minimumHeight() >= 56
+    assert len(p.gw_plain.text()) <= len(QUESTION_1_OF_21)
+
+
+def test_add_puts_a_boundary_on_the_frame_the_video_is_on_and_counts_them(tmp_path, monkeypatch):
+    viewer, p = _uncut(tmp_path, monkeypatch)
+    viewer.step[0] = 500
+    fx.button(p, "Add").click()
+    assert p.boundaries == [500] and p._calls[500]["action"] == "added"
+    assert p.gw_plain.text() == "1 boundary set. Add the next one?"
+    viewer.step[0] = 2300
+    fx.button(p, "Add").click()
+    assert p.boundaries == [500, 2300]
+    assert p.gw_plain.text() == "2 boundaries set. Add the next one?"
+    assert _answers_shown(p) == ["Add"]
+    viewer.step[0] = 2300
+    fx.button(p, "Add").click()                       # a frame that is already a cut
+    assert p.boundaries == [500, 2300]
+    assert p.status.text() == "There is already a cut at frame 2300."
+
+
+def test_add_does_what_the_cut_tables_add_button_does(tmp_path, monkeypatch):
+    viewer, p = _uncut(tmp_path / "a", monkeypatch)
+    viewer.step[0] = 700
+    fx.button(p, "Add").click()
+    viewer2, q = _uncut(tmp_path / "b", monkeypatch)
+    viewer2.step[0] = 700
+    fx.button(q, "Add a cut at the current frame").click()
+    assert p.boundaries == q.boundaries == [700]
+    assert {k: v["action"] for k, v in p._calls.items()} == {k: v["action"] for k, v in q._calls.items()}
+
+
+def test_the_panel_moves_between_asking_and_adding(tmp_path, monkeypatch):
+    viewer, p = _fresh(tmp_path, monkeypatch, n_cuts=3)
+    assert _answers_shown(p) == ["Yes", "Here", "None"]
+    fx.button(p, "Yes").click(); fx.button(p, "Yes").click()
+    assert _answers_shown(p) == ["Yes", "Here", "None"]
+    fx.button(p, "Yes").click()                       # the last one answered
+    assert _answers_shown(p) == ["Add"]
+    assert p.gw_plain.text() == "3 boundaries set. Add the next one?"
+    viewer.step[0] = 7000
+    fx.button(p, "Add").click()                       # a missing one
+    assert p.boundaries == [201, 2001, 3801, 7000]
+    assert p.gw_plain.text() == "4 boundaries set. Add the next one?"
+    fx.button(p, "< Back a boundary").click()         # back to the last boundary: asking again
+    assert _answers_shown(p) == ["Yes", "Here", "None"]
+    assert p.gw_plain.text() == "Boundary 4 of 4, frame 7000. Is the wall on the slit middle here?"
+    fx.button(p, "None").click()                      # removing it leaves nothing to ask
+    assert p.boundaries == [201, 2001, 3801] and _answers_shown(p) == ["Add"]
+    # Back to the algorithm's cuts starts the walk again.
+    p._reset()
+    assert _answers_shown(p) == ["Yes", "Here", "None"] and p._gw_idx == 0
+
+
+def test_removing_the_only_boundary_leaves_the_add_button(tmp_path, monkeypatch):
+    viewer, p = _fresh(tmp_path, monkeypatch, n_cuts=1)
+    fx.button(p, "None").click()
+    assert p.boundaries == [] and _answers_shown(p) == ["Add"]
+    assert p.gw_plain.text() == "No boundary yet. Is the wall on the slit middle here?"
+
+
+def test_with_no_video_loaded_here_and_add_refuse_and_place_nothing(tmp_path, monkeypatch):
+    viewer, p = _fresh(tmp_path, monkeypatch)
+    p._video_ok = False
+    viewer.step[0] = 2
+    fx.button(p, "Here").click()
+    assert p.boundaries == [201, 2001, 3801, 5601] and p._calls == {}
+    assert p.gw_status.text() == "No video loaded"
+    viewer2, q = _uncut(tmp_path / "u", monkeypatch)
+    q._video_ok = False
+    viewer2.step[0] = 2
+    fx.button(q, "Add").click()
+    assert q.boundaries == [] and q._calls == {}
+    assert q.gw_status.text() == "No video loaded" and q.status.text() == "No video loaded"
+    fx.button(q, "Add a cut at the current frame").click()      # the cut table says the same
+    assert q.boundaries == []
+    # Yes needs no video: it places nothing by the playhead.
+    fx.button(p, "Yes").click()
+    assert p._calls[201]["action"] == "accepted"
+
+
+def test_loading_a_video_that_has_no_file_clears_the_loaded_flag(tmp_path, monkeypatch):
+    viewer, p = _fresh(tmp_path, monkeypatch)
+    assert p._has_video()
+    p._load_video(tmp_path / "Review" / "deep_review" / fx.STEM, fx.STEM)    # no mp4 anywhere
+    assert not p._has_video()
+
+
+# ---------------------------------------- adding cuts saves what it always saved
+
+GOLDEN = Path(__file__).parent / "golden_fix_segmentation"
+
+
+def _lf(path):
+    return Path(path).read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def _saved_after(tmp_path, monkeypatch, build_kw, steps):
+    app, viewer, p = fx.build_panel(tmp_path, monkeypatch, **build_kw)
+    p._pose_frames = 40000
+    for kind, arg in steps:
+        if kind == "add":
+            viewer.step[0] = arg
+            fx.button(p, "Add").click()
+        else:
+            fx.button(p, "Yes").click()
+    fx.button(p, "Save these cuts").click()
+    saved = fx.tree_text(tmp_path)
+    base = "Review/deep_review/%s/%s" % (fx.STEM, fx.STEM)
+    return saved[base + "_segments.json"], saved[base + "_deep_review_cleared.json"]
+
+
+def test_cuts_added_to_a_video_with_none_save_the_files_the_cut_tables_add_always_did(tmp_path, monkeypatch):
+    # GOLDEN: written by the code before the change, with the same run driven
+    # through the add control it had ("Add a cut at the current frame").
+    seg, marker = _saved_after(tmp_path, monkeypatch,
+                               dict(uncut=True, reason="segmentation_failed: synthetic"),
+                               [("add", 500), ("add", 2300), ("add", 4100), ("add", 5900)])
+    assert seg == _lf(GOLDEN / "from_nothing_saved.json")
+    assert marker == _lf(GOLDEN / "from_nothing_cleared.json")
+
+
+def test_cuts_added_after_a_finished_walk_save_the_files_the_cut_tables_add_always_did(tmp_path, monkeypatch):
+    seg, marker = _saved_after(tmp_path, monkeypatch,
+                               dict(n_cuts=3, human=False, reason="segmentation: cuts wrong"),
+                               [("yes", 0), ("yes", 0), ("yes", 0), ("add", 7000), ("add", 9000)])
+    assert seg == _lf(GOLDEN / "after_walk_saved.json")
+    assert marker == _lf(GOLDEN / "after_walk_cleared.json")

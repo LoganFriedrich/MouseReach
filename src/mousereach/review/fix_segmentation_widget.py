@@ -115,6 +115,8 @@ BOUNDARY_QUESTION = ("Boundary {n} of {m}, frame {frame}. "
 ANSWER_YES = "Yes"
 ANSWER_HERE = "Here"
 ANSWER_NONE = "None"
+ANSWER_ADD = "Add"
+NO_VIDEO_LINE = "No video loaded"
 
 # Small, dim text for what must not compete with the answer buttons.
 DIM = "color: #999; font-size: 11px; border: none;"
@@ -130,6 +132,12 @@ def _block(name: str) -> "QFrame":
     lay.setContentsMargins(8, 6, 8, 6)
     return f
 
+
+# What the question says when there is no boundary to ask about: the video
+# has none yet, or every boundary it has is answered. One button, "Add", then
+# puts a boundary at the frame the video is on.
+NO_BOUNDARY_QUESTION = "No boundary yet. Is the wall on the slit middle here?"
+BOUNDARIES_SET_QUESTION = "{n} {boundaries} set. Add the next one?"
 
 # What the panel says when some of a video's cuts already have a person's
 # answer ("18 of 21 already set by a person"): one short phrase.
@@ -219,6 +227,8 @@ class FixSegmentationWidget(QWidget):
         self._why_full: str = ""
         self._queue_note: str = ""
         self._last_save: str = ""
+        self._video_ok: bool = False       # a video is loaded in the viewer
+        self._adding: bool = False         # the panel asks to add, not to answer
 
         from qtpy.QtCore import QTimer
         self.is_playing = False
@@ -261,6 +271,17 @@ Answer every boundary, then press "Save these cuts" (pinned at the bottom).
 The walk goes on to the next boundary nobody has answered; "Back a boundary"
 revisits the previous one.
 
+When there is no boundary to ask about -- the video has none yet (the
+segmenter could not cut it), or every one is answered -- the three buttons
+give way to one, "Add", and the question reads "No boundary yet. Is the wall on
+the slit middle here?" or "N boundaries set. Add the next one?". Put the video
+on the frame where the centre of the wall is on the slit middle and press
+"Add": a boundary is added there (the same as "Add a cut at the current frame"
+under "More") and counts as answered. Add as many as the video needs, then
+Save. From "Add", "Back a boundary" returns to the last boundary and the three
+buttons come back. "Here" and "Add" place a boundary by the frame the video is
+on, so with no video loaded they say "No video loaded" and place nothing.
+
 Hover the question to see which pellet is BEFORE and which is AFTER the
 boundary (check that the footage on both sides matches), what the segmenter
 said about this cut, and whether a person already answered it. The small line
@@ -302,8 +323,9 @@ answered keep their answer and the walk starts at boundary 1. Saving stamps
 the boundaries as human-made; the pipeline keeps them on the re-run.
 
 IF A BOUNDARY WAS MISSED (a segment looks double-length in the segment table,
-or you saw an extra crossing): add it with "Add a cut at the current frame" in
-"More".
+or you saw an extra crossing): answer the others, then press "Add" at the
+missing wall crossing (or use "Add a cut at the current frame" in "More" at any
+time).
 
 NAVIGATION (identical to the other review tools, plus segment jumps):
 Play/Rev/Stop with speed buttons; step buttons for 1/10/100 frames; the seg
@@ -323,9 +345,8 @@ the step the queue is waiting for.
 
 A VIDEO WITH NO CUTS AT ALL: when the segmenter failed with an error, the
 video arrives with no segments file. It is listed after the others, with the
-note "The segmenter could not run on this video". Add every cut by hand with
-"Add a cut at the current frame" at each wall crossing, then Save: that writes
-its first segments file. If neither its pose file nor its video can be read,
+note "The segmenter could not run on this video". Press "Add" at each wall
+crossing, then Save: that writes its first segments file. If neither its pose file nor its video can be read,
 its length is unknown and Save says so and writes nothing.
 
 GROUND TRUTH DOES NOT COUNT HERE: a ground-truth file with every boundary
@@ -431,7 +452,24 @@ after a save that releases).
                             "background: %s; border-radius: 6px;" % colour)
             b.clicked.connect(slot)
             qrow.addWidget(b)
+        self._answer_widgets = [qrow.itemAt(i).widget() for i in range(qrow.count())]
         qv.addLayout(qrow)
+        # When there is no boundary to ask about (none yet, or all answered):
+        # the three answers give way to one button that adds a boundary at the
+        # frame the video is on, by the same code as "Add a cut at the current
+        # frame" under More.
+        self.add_button = QPushButton(ANSWER_ADD)
+        self.add_button.setToolTip(
+            "Add: put a boundary at the frame the video is on now. Step the "
+            "video to the frame where the centre of the wall is on the slit "
+            "middle, then press this. It counts as your answer.")
+        self.add_button.setMinimumHeight(60)
+        self.add_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.add_button.setStyleSheet("font-size: 20px; font-weight: bold; color: white; "
+                                      "background: #2d5016; border-radius: 6px;")
+        self.add_button.clicked.connect(self._add_here)
+        self.add_button.setVisible(False)
+        qv.addWidget(self.add_button)
         # Where it matters, in a short phrase each (small, under the buttons):
         # the segmenter left this cut to you; and where the walk stands.
         self.gw_mark = QLabel("")
@@ -941,10 +979,9 @@ after a save that releases).
         boundary 1, the pre-roll) immediately."""
         b = sorted(self.boundaries)
         if not b:
-            self.gw_plain.setText("No boundaries. Add cuts under More.")
-            self.gw_plain.setToolTip("")
-            self.gw_mark.setVisible(False)
+            self._gw_show_adding()
             return
+        self._set_adding(False)
         self._gw_idx = max(0, min(self._gw_idx, len(b) - 1))
         i = self._gw_idx
         frame = int(b[i])
@@ -979,6 +1016,34 @@ after a save that releases).
         self.gw_status.setText("")
         self._gw_fill_candidate_row(self.gw_cands, frame)
         self._goto(frame)
+
+    def _set_adding(self, adding: bool) -> None:
+        """Show the three answers (a boundary to ask about) or the one "Add"
+        button (none to ask about)."""
+        self._adding = bool(adding)
+        for w in getattr(self, "_answer_widgets", []):
+            w.setVisible(not adding)
+        add = getattr(self, "add_button", None)
+        if add is not None:
+            add.setVisible(bool(adding))
+
+    def _gw_show_adding(self) -> None:
+        """No boundary to ask about: none exists yet (a video the segmenter
+        could not cut), or every one has its answer. The question says how many
+        are set, and "Add" puts the next at the frame the video is on. "Back a
+        boundary" goes back to the last one; the walk is the other state
+        (_gw_load shows it again as soon as a boundary is asked about)."""
+        self._set_adding(True)
+        n = len(self.boundaries)
+        self.gw_plain.setText(
+            NO_BOUNDARY_QUESTION if n == 0 else BOUNDARIES_SET_QUESTION.format(
+                n=n, boundaries="boundary" if n == 1 else "boundaries"))
+        self.gw_plain.setToolTip(
+            "Step the video to the frame where the centre of the wall is on "
+            "the slit middle and press Add. When every boundary is set, press "
+            "Save these cuts.")
+        self.gw_mark.setVisible(False)
+        self._gw_fill_candidate_row(self.gw_cands, int(self._playhead_frame() or 0))
 
     def _gw_candidates_near(self, frame: int, limit: int = 5) -> List[dict]:
         """The segmenter's candidate tray advances nearest ``frame``, closest
@@ -1024,6 +1089,12 @@ after a save that releases).
             btn.clicked.connect(lambda _=False, f=cut: self._goto(f))
             row.addWidget(btn, i // CHIP_COLUMNS, i % CHIP_COLUMNS)
 
+    def _has_video(self) -> bool:
+        """True when the video of the bundle on screen is loaded. Without it
+        the playhead is not a frame of this video (the viewer holds no frames,
+        or an earlier video's), so nothing is placed by it."""
+        return bool(getattr(self, "_video_ok", False))
+
     def _playhead_frame(self) -> Optional[int]:
         """The frame the video is on now, or None when it cannot be read."""
         try:
@@ -1067,8 +1138,10 @@ after a save that releases).
             if note:
                 self.gw_status.setText(note)
         else:
-            # One short phrase (the move's own note is not repeated: the
-            # cut table and the segment table under More show every cut).
+            # Nothing left to ask: the panel offers "Add" for any boundary
+            # still missing (the cut table and the segment table under More
+            # show every cut).
+            self._gw_show_adding()
             self.gw_status.setText("All %d boundaries answered." % total)
 
     def _gw_quick_yes(self):
@@ -1081,6 +1154,9 @@ after a save that releases).
         """Pinned 'Here': the boundary moves to the
         frame the video is on."""
         if not self.boundaries:
+            return
+        if not self._has_video():
+            self.gw_status.setText(NO_VIDEO_LINE)
             return
         f = self._playhead_frame()
         if f is None:
@@ -1102,12 +1178,21 @@ after a save that releases).
         self._refresh_candidates(); self._refresh_segments()
         self.gw_status.setText(
             "Boundary at frame %d removed; later segments renumber." % frame)
-        if self.boundaries:
+        if not self.boundaries or not self._uncalled():
+            self._gw_show_adding()
+            self.gw_status.setText(
+                "Boundary at frame %d removed; later segments renumber." % frame)
+        else:
             self._gw_idx = self._first_uncalled_idx(after=i - 1 if i > 0 else None)
             self._gw_load()
 
     def _gw_back(self):
-        if self._gw_idx > 0:
+        if self._adding:
+            # From "add the next one" back to the last boundary.
+            if self.boundaries:
+                self._gw_idx = len(self.boundaries) - 1
+                self._gw_load()
+        elif self._gw_idx > 0:
             self._gw_idx -= 1
             self._gw_load()
 
@@ -1132,6 +1217,8 @@ after a save that releases).
         renderer -- see the causal review tool, which learned this the hard way)."""
         import cv2
         from mousereach.review.causal_review_widget import _LazyVideo
+        # Until this video is in the viewer the playhead is not a frame of it.
+        self._video_ok = False
 
         # Bundles are staged NOT self-contained: the mp4 normally stays in the
         # finished-work tree and the bundle carries only the small JSONs plus a
@@ -1177,6 +1264,7 @@ after a save that releases).
                 _LazyVideo(mp4, n, h, w), name=stem, rgb=True)
             self.n_frames = self.n_frames or n
             self._goto_spin.setRange(0, max(0, self.n_frames - 1))
+            self._video_ok = True
         except Exception as e:
             _say(self, "Could not open the video.",
                  "Could not open the video (%s); the candidate list under More "
@@ -1501,9 +1589,15 @@ after a save that releases).
         self._refresh_candidates(); self._refresh_segments()
 
     def _add_here(self):
-        try:
-            f = int(self.viewer.dims.current_step[0])
-        except Exception:
+        if not self._has_video():
+            _say(self, NO_VIDEO_LINE)
+            if hasattr(self, "gw_status"):
+                self.gw_status.setText(NO_VIDEO_LINE)
+            return
+        f = self._playhead_frame()
+        if f is None:
+            self.gw_status.setText("Could not read the current frame -- "
+                                   "nothing was changed.")
             return
         if self._is_cut(f):
             _say(self, "There is already a cut at frame %d." % f)
@@ -1513,6 +1607,8 @@ after a save that releases).
         _say(self, "Added a cut at frame %d (not one the algorithm "
                             "proposed)." % f)
         self._refresh_candidates(); self._refresh_segments()
+        if getattr(self, "_adding", False):
+            self._gw_show_adding()          # the question counts the cuts set
 
     def _reset(self):
         self.boundaries = list(self.original_boundaries)
