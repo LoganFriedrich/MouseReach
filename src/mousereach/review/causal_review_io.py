@@ -1604,28 +1604,90 @@ RECUT_AFTER = "given after the re-cut"
 RECUT_UNCHANGED = "pellet frames unchanged by the re-cut"
 RECUT_MOVED = "pellet frames moved by the re-cut"
 RECUT_NO_RECORD = "no record of the cuts it was given on"
-RECUT_FRAMES = "its frames fall in one stretch of the new cuts"
+RECUT_FRAMES = "its frames fall in one stretch of the new cuts, which is the same presentation"
 RECUT_KEPT = frozenset({RECUT_NONE, RECUT_AFTER, RECUT_UNCHANGED, RECUT_FRAMES})
 
 
-def answer_in_one_stretch(rspan, spans) -> bool:
-    """Do the frames an answer is about fall in ONE of the stretches ``spans``:
-    the stretch they overlap most covers at least MIN_SPAN_OVERLAP of the
-    shorter of the two, and the next one is behind it by MIN_MARGIN -- the
-    same test index_review_by_segment applies when it re-attaches an answer, so
-    what is kept here is what is then applied. False for no frames or no
-    stretch."""
-    if rspan is None:
+def _inside(inner, outer) -> bool:
+    """The frames ``inner`` (first, last) all lie within ``outer``."""
+    return outer[0] <= inner[0] and inner[1] <= outer[1]
+
+
+def _named_frames(rec):
+    """Every frame window an answer names besides its segment span: the causal
+    reach (as picked, and as the person checked its first and last frame), an
+    interaction frame, and the frames of an ignore window. Each is
+    ``(first, last)``; what the record does not name is not listed."""
+    out = []
+    human = (rec or {}).get("human") or {}
+    answers = (rec or {}).get("answers") or {}
+
+    def add(first, last=None):
+        try:
+            a = int(first)
+            b = a if last is None else int(last)
+        except (TypeError, ValueError):
+            return
+        out.append((a, b) if b >= a else (b, a))
+
+    for hc in (human.get("causal_reach"), human.get(CAUSAL_BOUNDS_KEY)):
+        if isinstance(hc, dict) and hc.get("start") is not None:
+            add(hc.get("start"), hc.get("end", hc.get("start")))
+    for src in (human, answers):
+        for key in ("interaction_frame", "interaction_frames"):
+            val = src.get(key)
+            for f in (val if isinstance(val, (list, tuple)) else [val]):
+                if f is not None and not isinstance(f, (dict, list)):
+                    add(f)
+    for w in answers.get("abnormal_ranges") or []:
+        if isinstance(w, dict) and w.get("start_frame") is not None and w.get("end_frame") is not None:
+            add(w["start_frame"], w["end_frame"])
+    return out
+
+
+def _all_answered(review_doc):
+    """Every answered record the review file holds: its segments and the answers
+    it keeps aside (UNMATCHED_ANSWERS_KEY)."""
+    doc = review_doc or {}
+    return [r for r in list(doc.get("segments") or []) + list(doc.get(UNMATCHED_ANSWERS_KEY) or [])
+            if isinstance(r, dict) and is_answered(r)]
+
+
+def answer_is_same_presentation(rec, review_doc, recut: "Recut") -> bool:
+    """After a person-started re-cut: is the new stretch holding this answer's
+    frames essentially the SAME presentation the person answered?
+
+    Yes only when ALL hold:
+      * the answer records its frames (``segment_span``) and they lie wholly
+        inside ONE stretch of the new cuts (or are exactly one);
+      * every frame it names -- its causal reach as picked and as checked, an
+        interaction frame, an ignore window -- lies inside that stretch too;
+      * that stretch holds no other old presentation (a cut of the re-cut's
+        replaced cuts, when recorded) and no other answered record's frames: a
+        merge is two presentations in one stretch, and one answer cannot speak
+        for both.
+    Anything else -- a merge, a split, a cut that moved across the frames, a
+    reach that is now in another stretch -- is not the same presentation: the
+    answer is not applied, stays on record, and its pellet is asked again
+    (recut_voided_segments)."""
+    span = _span_of(rec or {})
+    if span is None:
         return False
-    scored = []
-    for sp in spans:
-        ov = _overlap(rspan, sp)
-        if ov:
-            scored.append(ov / max(1, min(rspan[1] - rspan[0] + 1, sp[1] - sp[0] + 1)))
-    scored.sort(reverse=True)
-    if not scored or scored[0] < MIN_SPAN_OVERLAP:
+    if span in recut.current:
+        return True
+    stretch = next((sp for sp in recut.current if _inside(span, sp)), None)
+    if stretch is None:
         return False
-    return len(scored) == 1 or (scored[0] - scored[1]) >= MIN_MARGIN
+    if any(not _inside(fr, stretch) for fr in _named_frames(rec)):
+        return False
+    for old in recut.replaced or ():
+        if old != span and _inside(old, stretch):
+            return False
+    for other in _all_answered(review_doc):
+        osp = _span_of(other)
+        if other is not rec and osp is not None and osp != span and _inside(osp, stretch):
+            return False
+    return True
 
 
 def recut_verdict(rec, review_doc, recut: Optional[Recut]) -> str:
@@ -1639,10 +1701,11 @@ def recut_verdict(rec, review_doc, recut: Optional[Recut]) -> str:
     span = _span_of(rec or {})
     if recut.by_frames:
         # A person-started re-run from the segmentation step: the answer
-        # follows its frames, whatever cuts it was given on.
+        # follows its frames, whatever cuts it was given on -- but only onto a
+        # stretch that is the same presentation (answer_is_same_presentation).
         if span is not None and span in recut.current:
             return RECUT_UNCHANGED
-        return RECUT_FRAMES if answer_in_one_stretch(span, recut.current) else RECUT_MOVED
+        return RECUT_FRAMES if answer_is_same_presentation(rec, review_doc, recut) else RECUT_MOVED
     if span is None or recut.replaced is None or span not in recut.replaced:
         return RECUT_NO_RECORD
     return RECUT_UNCHANGED if span in recut.current else RECUT_MOVED
@@ -1800,6 +1863,14 @@ def index_review_by_segment(review_doc, current_segments=None,
     mapping = {}
     claimed = {}
     conflicted = {}
+
+    def _set_aside(r):
+        # After a person-started re-run an answer that is not applied is never
+        # lost without a trace: it is counted with the voided ones, which stay
+        # on record and whose pellet is asked again (recut_voided_segments).
+        if voided is not None and recut is not None and recut.by_frames:
+            voided.append(r)
+
     for rec in records:
         rspan = _span_of(rec)
         old_num = rec.get("segment_num")
@@ -1860,6 +1931,7 @@ def index_review_by_segment(review_doc, current_segments=None,
                 "one of them"
                 % (old_num, rspan[0], rspan[1], scored[0][1], scored[1][1],
                    scored[0][0] * 100, scored[1][0] * 100))
+            _set_aside(rec)
             continue
 
         if best_num is None or best_frac < MIN_SPAN_OVERLAP:
@@ -1867,6 +1939,7 @@ def index_review_by_segment(review_doc, current_segments=None,
                 "segment %s review (frames %d-%d) matches no current segment; "
                 "dropped rather than applied to different footage"
                 % (old_num, rspan[0], rspan[1]))
+            _set_aside(rec)
             continue
 
         # Two records for the SAME frames: the review tool must not restore a
@@ -1894,6 +1967,7 @@ def index_review_by_segment(review_doc, current_segments=None,
                 "segment %s review (frames %d-%d) overlaps current segment %d "
                 "less than another review; dropped"
                 % (old_num, rspan[0], rspan[1], best_num))
+            _set_aside(rec)
             continue
 
         mapping[best_num] = rec
@@ -1905,6 +1979,9 @@ def index_review_by_segment(review_doc, current_segments=None,
                 % (old_num, best_num, rspan[0], rspan[1], best_frac * 100))
 
     for sn, (a, b, rspan) in sorted(conflicted.items()):
+        for r in records:
+            if _span_of(r) == rspan and is_answered(r):
+                _set_aside(r)
         mapping.pop(sn, None)
         notes.append(
             "segment %d: two answers for frames %d-%d disagree (saved as segments "
@@ -1996,6 +2073,26 @@ def recut_voided_segments(review_doc, current_segments=None,
         if best:
             out |= {sn for ov, sn in scored if ov == best}
     return out - answered
+
+
+def recut_answer_fates(review_doc, current_segments=None, human_segmentation: bool = False) -> Dict[str, list]:
+    """Where every earlier answer of a review ends on the current cuts: ``{"attached": [...],
+    "kept": [...]}``, each a list of the review's own answer records.
+
+    ``attached``: applied to a current pellet (index_review_by_segment).
+    ``kept``: applied nowhere -- it stays on record in the review file as a
+    previous answer, and its pellet is asked again (recut_voided_segments) unless
+    the pellet has been answered since.
+    An answered record is in exactly one of the two, so ``len(attached) +
+    len(kept)`` is the number of answers the review holds (its segments' and the
+    ones it keeps aside): nothing is dropped without being counted."""
+    mapping, _ = index_review_by_segment(review_doc, current_segments,
+                                         human_segmentation=human_segmentation)
+    taken = {id(r) for r in mapping.values()}
+    out: Dict[str, list] = {"attached": [], "kept": []}
+    for rec in _all_answered(review_doc):
+        out["attached" if id(rec) in taken else "kept"].append(rec)
+    return out
 
 
 # ---------------------------------------------------------------------------

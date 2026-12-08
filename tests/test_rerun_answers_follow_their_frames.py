@@ -39,23 +39,26 @@ def test_an_ordinary_recut_voids_the_answers_on_pellets_whose_cuts_moved():
     assert sorted(mapping) == [1]                          # the rule that has always held: any moved frame voids
 
 
-def test_a_rerun_from_segmentation_keeps_each_answer_with_the_pellet_its_frames_fall_in():
+def test_a_rerun_from_segmentation_keeps_each_answer_with_the_pellet_whose_stretch_holds_its_frames():
     doc, review = _recut(OLD, MOVED, by_frames=True)
     assert doc["segmenter_recut_by_frames"] is True
     current = io.segments_from_segmentation(doc)
     mapping, notes = io.index_review_by_segment(review, current)
-    assert sorted(mapping) == [1, 2, 3] and not io.recut_voided_segments(review, current)
-    assert [mapping[n]["segment_num"] for n in (1, 2, 3)] == [1, 2, 3]
+    # pellet 1 is unchanged and pellet 2 (100-189) lies inside the new 100-199; pellet 3 (190-299) runs ten frames into new pellet 2, so it is not the same
+    # presentation: it stays on record and its pellet is asked again
+    assert sorted(mapping) == [1, 2] and io.recut_voided_segments(review, current) == {3}
+    assert [mapping[n]["segment_num"] for n in (1, 2)] == [1, 2]
 
 
-def test_an_answer_that_is_renumbered_follows_its_frames_not_its_number():
-    # the old cuts had a stretch the new segmenter does not cut: the answer on old pellet 3 now belongs to new pellet 2
+def test_an_answer_whose_stretch_took_in_another_old_presentation_is_not_applied_to_it():
+    # the new cuts do not cut where old pellet 2 ended: the new pellet 2 (100-299) is two old presentations; the answer on old 3 (200-299) says nothing about 100-199
     old, new = [0, 100, 200, 300], [0, 100, 300]
     doc, review = _recut(old, new, by_frames=True)
-    review["segments"] = [_answer(3, old)]                 # frames 200-299
-    current = io.segments_from_segmentation(doc)           # pellet 2 = frames 100-299
+    review["segments"] = [_answer(3, old)]
+    current = io.segments_from_segmentation(doc)
     mapping, _ = io.index_review_by_segment(review, current)
-    assert list(mapping) == [2] and mapping[2]["segment_span"] == {"start": 200, "end": 299}
+    assert mapping == {} and io.recut_voided_segments(review, current) == {2}
+    assert review["segments"][0]["segment_span"] == {"start": 200, "end": 299}         # kept on record as it was
 
 
 def test_an_answer_whose_frames_no_longer_fall_in_one_stretch_is_kept_on_record_and_its_pellet_asked_again():
