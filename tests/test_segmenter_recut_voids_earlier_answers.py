@@ -168,9 +168,18 @@ def test_an_answer_given_after_the_recut_stands(tmp_path, segment):
     assert io.answered_segments(doc, io.segments_from_segmentation(seg)) == {1, 2}
 
 
-def test_unreadable_earlier_cuts_are_a_broken_step_and_nothing_is_cut_over_them(tmp_path, monkeypatch):
-    # what the file holds cannot be told (it may be a person's cuts): the step fails and is retried, the file stays as it is, and no answer is voided
+def test_unreadable_earlier_cuts_void_every_earlier_answer(tmp_path, segment):
+    # a NORMAL run (the current segmenter, no re-run marker) cuts the video again over a file it cannot read, as it always did
     work = _folder(tmp_path / "work", seg_text="{ not json")
+    seg = segment(NEW_CUTS, work)
+    assert io.answered_segments(_review(work), io.segments_from_segmentation(seg)) == set()
+
+
+def test_unreadable_earlier_cuts_of_a_rerun_video_are_a_broken_step_and_nothing_is_cut_over_them(tmp_path, monkeypatch):
+    # a video a person ordered re-run (the trial segmenter): what the file holds cannot be told (it may be a person's cuts): the step fails and is retried, the file stays
+    # as it is, and no answer is voided
+    work = _folder(tmp_path / "work", seg_text="{ not json")
+    (work / f"{VID}{segb.RERUN_MARKER_SUFFIX}").write_text("{}", encoding="utf-8")
     calls = []
     monkeypatch.setattr(segb.engine, "run_segmenter", lambda *a, **k: calls.append(a))
     result = segb.process_single(work / f"{VID}DLC_x.h5")

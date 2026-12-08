@@ -144,7 +144,9 @@ def test_cuts_a_person_confirmed_are_kept_by_the_segmentation_step_like_hand_cut
 
 
 def test_a_segments_file_that_cannot_be_read_is_a_broken_step_not_a_reason_to_cut_again(tmp_path, monkeypatch):
+    # for a video a person ordered re-run (the trial segmenter); a normal run cuts it again, as on master (test_normal_path_cuts_as_on_master.py)
     batch, pose, seg, calls = _step(tmp_path, monkeypatch, seg_text='{"boundaries": [10, 18')
+    (tmp_path / ("%s%s" % (seg.name.split("_segments")[0], batch.RERUN_MARKER_SUFFIX))).write_text("{}", encoding="utf-8")
     out = batch.process_single(pose)
     assert out["success"] is False and out["error_kind"] == batch.ERROR_INFRASTRUCTURE
     assert calls == [] and seg.read_text(encoding="utf-8") == '{"boundaries": [10, 18'

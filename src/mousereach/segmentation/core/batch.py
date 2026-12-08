@@ -202,6 +202,9 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
     video_id = dlc_path.stem.split("DLC")[0]
     output_path = output_dir / f"{video_id}_segments.json"
     marker = _rerun_marker(output_dir, video_id)
+    # Asked once, before anything can take the marker away: is the TRIAL the segmenter of this run?
+    algorithm = algorithm_for(output_dir, video_id)
+    trial_run = engine.uses_trial(algorithm)
 
     def _consume_marker():
         try:
@@ -230,27 +233,33 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
     # the very boundaries the human just fixed. Boundaries are frame indices, so
     # they stay valid across pose-model changes too -- preserve unconditionally.
     #
-    # A segments file that exists but cannot be read is NOT a reason to cut the
-    # video again: what it holds cannot be told, and it may be a person's cuts.
-    # That is a broken step (the share, a lock, a damaged file), not a fact about
-    # the video: the result says infrastructure, the step fails and is retried,
-    # and the file is left as it is.
+    # A segments file that exists but cannot be read. On a NORMAL run (the current
+    # segmenter, as it always did) the video is cut again over it. On a run of the
+    # TRIAL (a video a person ordered re-run, or a setting that selects it) it is
+    # NOT a reason to cut again: what the file holds cannot be told, and it may be
+    # a person's cuts. That is a broken step (the share, a lock, a damaged file),
+    # not a fact about the video: the result says infrastructure, the step fails
+    # and is retried, and the file is left as it is.
+    existing = None
     if output_path.exists():
         try:
             existing = json.loads(output_path.read_text(encoding="utf-8"))
             if not isinstance(existing, dict):
                 raise ValueError("the file does not hold a segmentation")
         except Exception as e:
-            return {
-                'video_name': video_id,
-                'status': 'failed',
-                'error': ("the segments file %s exists but cannot be read (%s); it is left as it is and the "
-                          "video is not cut again over it" % (output_path.name, e)),
-                'error_kind': ERROR_INFRASTRUCTURE,
-                'output_file': str(output_path),
-                'dlc_path': dlc_path,
-                'success': False,
-            }
+            existing = None
+            if trial_run:
+                return {
+                    'video_name': video_id,
+                    'status': 'failed',
+                    'error': ("the segments file %s exists but cannot be read (%s); it is left as it is and the "
+                              "video is not cut again over it" % (output_path.name, e)),
+                    'error_kind': ERROR_INFRASTRUCTURE,
+                    'output_file': str(output_path),
+                    'dlc_path': dlc_path,
+                    'success': False,
+                }
+    if existing is not None:
         from mousereach.review.causal_review_io import cuts_taken_as_made
         if cuts_taken_as_made(existing):
             _consume_marker()       # a person's cuts are final: nothing is re-cut
@@ -272,7 +281,7 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
             }
 
     try:
-        run = engine.run_segmenter(dlc_path, video_path, algorithm=algorithm_for(output_dir, video_id))
+        run = engine.run_segmenter(dlc_path, video_path, algorithm=algorithm)
         boundaries, diag = run.boundaries, run.diagnostics
         if len(boundaries) < 2 and run.source != 'multi':
             # Nothing placed that could be shown as a proposal: no segments file;
@@ -351,12 +360,13 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
         if applied:
             return dict(applied, dlc_path=dlc_path)
         # An exception here is a step that broke, not a decision about the
-        # video: engine.SegmenterUnavailable says so for the segmenter, and an
-        # error reading or writing a file is the same kind of fact. Either way
-        # the video stays where the pipeline picks it up again (the caller marks
-        # the step failed; the watcher retries it). An exception of the older
-        # segmenter (kept for comparison) says nothing of the kind, and the
-        # caller decides on the facts it always did (segmentation_could_not_run).
+        # video: engine.SegmenterUnavailable says so for the segmenter, and, on a
+        # run of the trial, an error reading or writing a file is the same kind
+        # of fact. Either way the video stays where the pipeline picks it up
+        # again (the caller marks the step failed; the watcher retries it). On a
+        # normal run an error of the current segmenter or of writing its cuts
+        # says nothing of the kind, as on master, and the caller decides on the
+        # facts it always did (segmentation_could_not_run).
         out = {
             'video_name': video_id,
             'status': 'failed',
@@ -364,7 +374,7 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
             'dlc_path': dlc_path,
             'success': False
         }
-        if isinstance(e, (engine.SegmenterUnavailable, OSError)):
+        if isinstance(e, engine.SegmenterUnavailable) or (trial_run and isinstance(e, OSError)):
             out['error_kind'] = ERROR_INFRASTRUCTURE
         return out
 
