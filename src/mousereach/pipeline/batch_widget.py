@@ -110,6 +110,15 @@ def _alive(widget) -> bool:
         return False
 
 
+def run_pipeline_allowed(panel_running, external_pid) -> bool:
+    """THE condition for pressing "Run the pipeline now": no pass of the tab's
+    own watcher is running and no watcher runs outside it on this PC. The Run
+    Pipeline tab enables its button by this (``_refresh``), and the dashboard's
+    "Run pipeline" button follows that button, so there is one rule and one
+    source for both."""
+    return not (panel_running or external_pid)
+
+
 def live_run_pipeline_widget():
     """The newest Run Pipeline widget still alive in this process, or None."""
     for ref in reversed(_LIVE_WIDGETS):
@@ -472,7 +481,7 @@ class UnifiedPipelineWidget(WatcherControlWidget):
             txt = "Status: a pass is running"
         self._status_label.setText(txt)
         self._status_label.setStyleSheet(f"font-weight:bold; color:{color};")
-        self.run_btn.setEnabled(not (panel_running or external_pid))
+        self.run_btn.setEnabled(run_pipeline_allowed(panel_running, external_pid))
         self._pause_reason_label.setText(f"Paused: {reason}" if reason else "")
         self._pass_label.setText(getattr(self, "_pass_line", None) or "")
         self._show_priority()
@@ -480,7 +489,7 @@ class UnifiedPipelineWidget(WatcherControlWidget):
 
 
 __all__ = ["UnifiedPipelineWidget", "run_the_pipeline_now", "run_pipeline_widget",
-           "live_run_pipeline_widget", "RUN_PIPELINE_INTRO", "RUN_PIPELINE_BUTTON_TEXT",
+           "run_pipeline_allowed", "live_run_pipeline_widget", "RUN_PIPELINE_INTRO", "RUN_PIPELINE_BUTTON_TEXT",
            "RUN_CHOSEN_BUTTON_TEXT", "SELECTION_NOTE", "PRIORITY_INTRO",
            "role_explanation", "chosen_summary_line"]
 

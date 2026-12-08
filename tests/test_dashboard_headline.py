@@ -152,3 +152,60 @@ def test_every_older_feature_is_still_there_after_one_click(dash):
     d.problems_section.toggle.setChecked(True)
     _pump(dash.app, 0.3)
     assert hasattr(d, "attention_label") and hasattr(d, "resolve_btn")
+
+
+def test_the_dashboards_run_button_is_enabled_exactly_when_the_tabs_is(dash, monkeypatch):
+    """One condition, one source: the Run Pipeline tab's button is enabled when
+    no pass of the tab is running and no watcher runs outside it; the
+    dashboard's button follows that button and never has a rule of its own."""
+    from mousereach.watcher import control_widget, health
+    import mousereach.config as cfg
+    bw = dash.bw
+    monkeypatch.setattr(health, "watcher_running", lambda: None)
+
+    class _NoConfig:
+        @staticmethod
+        def load():
+            raise RuntimeError("no watcher config in tests")
+    monkeypatch.setattr(cfg, "WatcherConfig", _NoConfig)
+    monkeypatch.setattr(bw, "_LIVE_WIDGETS", [])
+    monkeypatch.setattr(bw, "_STANDALONE", [])
+    # The tab's real _refresh (the one that sets its button), with what it
+    # would read from this machine stood in.
+    for name in ("_refresh_stats", "_show_priority"):
+        monkeypatch.setattr(bw.UnifiedPipelineWidget, name, lambda self: None)
+    monkeypatch.setattr(bw.UnifiedPipelineWidget, "_current_pause_reason",
+                        lambda self, c: None)
+    state = {"running": False, "external": None}
+    monkeypatch.setattr(bw.UnifiedPipelineWidget, "_is_running", lambda self: state["running"])
+    monkeypatch.setattr(bw.UnifiedPipelineWidget, "_external_watcher_pid",
+                        lambda self: state["external"])
+    tab = bw.UnifiedPipelineWidget(None)
+    d = _ready(dash)
+    try:
+        def agree(expected):
+            tab._refresh()
+            d._sync_run_button()
+            assert tab.run_btn.isEnabled() is expected
+            assert d.run_pipeline_btn.isEnabled() is expected
+
+        agree(True)
+        state["external"] = 4242                    # a watcher runs outside the tab
+        agree(False)
+        state["external"] = None
+        state["running"] = True                     # a pass of the tab itself runs
+        agree(False)
+        state["running"] = False
+        agree(True)
+        # With the timer alone (no direct call) it catches up within a moment.
+        state["external"] = 4242
+        tab._refresh()
+        assert _until(dash.app, lambda: not d.run_pipeline_btn.isEnabled(), timeout=5.0)
+        state["external"] = None
+        tab._refresh()
+        assert _until(dash.app, lambda: d.run_pipeline_btn.isEnabled(), timeout=5.0)
+    finally:
+        tab._poll.stop()
+        tab.close()
+        tab.deleteLater()
+        _pump(dash.app, 0.2)

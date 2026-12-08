@@ -2033,7 +2033,14 @@ in the second section.
 **Run pipeline** (beside the drop-downs) is the Run Pipeline tab's "Run the
 pipeline now": both call `pipeline/batch_widget.run_the_pipeline_now`, which runs
 that tab's own widget (`_run_once`, one pass of this machine's watcher). When the
-window has no Run Pipeline tab one is made and docked first.
+window has no Run Pipeline tab one is made and docked first. The dashboard's
+button is enabled exactly when the tab's button is: the tab sets its button by
+one condition (`batch_widget.run_pipeline_allowed`: no pass of its own running and
+no watcher running outside it) and the dashboard's button follows the tab's
+button (`_sync_run_button`, once a second and after a click), so there is no
+second rule. With no Run Pipeline tab in the window there is no button to
+follow: it stays enabled, and the tab's guards refuse a second pass with the
+reason.
 
 Tests: `tests/test_dashboard_summary.py`, `tests/test_dashboard_opens_light.py`,
 `tests/test_dashboard_headline.py`, `tests/test_dashboard_summary_matches_table.py`,

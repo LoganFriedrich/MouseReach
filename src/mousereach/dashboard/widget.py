@@ -987,12 +987,15 @@ class PipelineDashboard(QWidget):
 
         self.run_pipeline_btn = QPushButton("Run pipeline")
         self.run_pipeline_btn.setStyleSheet("font-weight: bold; padding: 6px;")
-        self.run_pipeline_btn.setToolTip(
-            "The same as 'Run the pipeline now' on the Run Pipeline tab: one pass of "
-            "this machine's watcher over everything waiting here (mousereach-watch "
-            "--once). It stops when nothing is left waiting.")
+        self.run_pipeline_btn.setToolTip(self._RUN_TIP)
         self.run_pipeline_btn.clicked.connect(self._run_pipeline_clicked)
         pick.addWidget(self.run_pipeline_btn)
+        # Enabled exactly when the Run Pipeline tab's own button is: it follows
+        # that button (_sync_run_button), so the two cannot disagree.
+        self._run_btn_timer = QTimer(self)
+        self._run_btn_timer.setInterval(1000)
+        self._run_btn_timer.timeout.connect(self._sync_run_button)
+        self._run_btn_timer.start()
         self.refresh_counts_btn = QPushButton("Refresh counts")
         self.refresh_counts_btn.setToolTip("Look in the pipeline folders again and recount.")
         self.refresh_counts_btn.clicked.connect(self._refresh_clicked)
@@ -1172,6 +1175,33 @@ class PipelineDashboard(QWidget):
                 " (%s%s)" % (project, "" if cohort is None else
                              ", cohort " + self.cohort_combo.currentText())))
 
+    def _sync_run_button(self):
+        """Make the "Run pipeline" button enabled exactly when the Run Pipeline
+        tab's button is. The tab sets its button from one condition
+        (batch_widget.run_pipeline_allowed: no pass of its own running and no
+        watcher outside it); this follows that button instead of repeating the
+        rule. With no Run Pipeline tab in this process (its module not even
+        loaded) there is no button to follow: this one stays enabled, and
+        pressing it makes the tab's widget, whose own guards refuse a second
+        pass with the reason. Reads attributes only; never raises."""
+        try:
+            import sys
+            bw = sys.modules.get("mousereach.pipeline.batch_widget")
+            tab = bw.live_run_pipeline_widget() if bw is not None else None
+            enabled = True if tab is None else bool(tab.run_btn.isEnabled())
+            if self.run_pipeline_btn.isEnabled() != enabled:
+                self.run_pipeline_btn.setEnabled(enabled)
+                self.run_pipeline_btn.setToolTip(self._RUN_TIP if enabled else self._RUN_TIP_BUSY)
+        except Exception:
+            pass
+
+    _RUN_TIP = ("The same as 'Run the pipeline now' on the Run Pipeline tab: one pass of "
+                "this machine's watcher over everything waiting here (mousereach-watch "
+                "--once). It stops when nothing is left waiting.")
+    _RUN_TIP_BUSY = ("Not available now, for the same reason as 'Run the pipeline now' on "
+                     "the Run Pipeline tab: a pass is already running here, or a watcher "
+                     "is running on this PC.")
+
     def _run_pipeline_clicked(self):
         """Run pipeline: the Run Pipeline tab's own button, pressed from here
         (pipeline.batch_widget.run_the_pipeline_now -- one implementation)."""
@@ -1181,6 +1211,7 @@ class PipelineDashboard(QWidget):
         except Exception as e:
             logger.exception("Run pipeline failed to start")
             show_error(f"Could not start the pipeline run: {e}")
+        self._sync_run_button()
 
     # ------------------------------------------------------- the closed sections
     def _build_problems_panel(self) -> QWidget:
