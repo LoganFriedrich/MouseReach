@@ -1220,6 +1220,10 @@ Nothing routes videos here on the strength of `needs_human` alone. That routing 
 
 ---
 
+### What the segmenter says about each cut
+
+A video the tray-chain segmenter left to a person arrives with the cuts it placed (the guided walk's proposals) and a record of each (`boundary_decisions`): the walk says for each cut whether the segmenter decided it (and how) or left it to the person, the segment table marks the segments whose first cut it left to the person, and the line at the top says how many cuts are marked, which pellets have no cut and that the tray stopped early (`review/resegmented.py: boundary_marks, boundary_note, segmenter_summary`). Every cut is still walked; the save refuses until each one is accepted, moved or removed.
+
 ## Ground Truth Tool
 
 `GroundTruthWidget(review_mode=False)` — `mousereach-gt` and `mousereach-unified-review`, both to `ground_truth_widget.py:3018`.

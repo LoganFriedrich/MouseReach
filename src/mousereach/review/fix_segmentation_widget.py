@@ -825,11 +825,22 @@ after a save that releases).
             note = ("The segmenter could not run on this video (%s): there are "
                     "no cuts yet. Mark every cut by hand from the video, then "
                     "save." % (sent_for or "no reason was recorded"))
-        elif not self.candidates:
+        elif not self.candidates and not self.seg.get("boundary_decisions"):
             note += ("   |   No candidate timepoints for this video: the "
                      "segmenter could not track the enclosure well enough to "
                      "propose any, so its cuts are an even grid that means "
                      "nothing. Mark the cuts by hand from the video.")
+        # What the tray-chain segmenter decided and left to a person
+        # (resegmented.segmenter_summary): its cuts are proposals below, the
+        # doubtful ones marked.
+        try:
+            from .resegmented import segmenter_summary
+            told = segmenter_summary(self.seg)
+        except Exception as err:
+            logger.warning("Could not read the segmenter's record of %s: %s", stem, err)
+            told = ""
+        if told:
+            note = (note + "   |   " + told) if note else told
         self.why.setText(note)
 
         self._load_video(bundle, stem)
@@ -931,6 +942,13 @@ after a save that releases).
             "Is this the boundary? (is frame %d the first frame after the "
             "scoring-area jump, within %d frames)"
             % (frame, GUIDED_TOLERANCE_FRAMES))
+        try:
+            from .resegmented import boundary_note
+            said = boundary_note(self.seg, frame)
+        except Exception:
+            said = ""
+        if said:
+            self.gw_header.setText(self.gw_header.text() + "\n" + said)
         done = self._calls.get(frame)
         if done:
             self.gw_q.setText(self.gw_q.text() + "\n(Already %s by %s -- confirming "
@@ -1371,6 +1389,15 @@ after a save that releases).
         self.count_label.setText("%d cuts  (the algorithm made %d)"
                                  % (len(self.boundaries), len(self.original_boundaries)))
 
+    @property
+    def _doubtful(self):
+        """frames of the cuts now in the window that the segmenter left to a person"""
+        try:
+            from .resegmented import doubtful_frames
+            return set(doubtful_frames(self.seg, self.boundaries))
+        except Exception:
+            return set()
+
     def _refresh_segments(self):
         segs = segments_from(self.boundaries, self.n_frames)
         fps = self._fps()
@@ -1380,8 +1407,11 @@ after a save that releases).
         for i, (num, s, e) in enumerate(segs):
             secs = (e - s + 1) / fps
             odd = median > 0 and (secs > median * 1.5 or secs < median * 0.5)
+            doubt = s in self._doubtful
             vals = [str(num), str(s), "%.1f" % secs,
-                    "unusual length -- check for a missing cut" if odd else ""]
+                    ("unusual length -- check for a missing cut" if odd else "")
+                    + (("; " if odd else "") + "the segmenter left the cut that starts this segment to you" if doubt else "")]
+            odd = odd or doubt
             for j, v in enumerate(vals):
                 item = QTableWidgetItem(v)
                 if odd:

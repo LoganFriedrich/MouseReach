@@ -229,3 +229,72 @@ def needs_recut(bundle: Path, stem: str) -> Tuple[bool, str]:
     if ok:
         return False, why
     return True, why
+
+
+# ---------------------------------------------------------------------------
+# What the tray-chain segmenter knew about each boundary it placed
+# ---------------------------------------------------------------------------
+# The segments file of a video the segmenter left to a person holds the cuts it
+# placed, and under ``boundary_decisions`` which of them it decided (the number
+# on the tray proved the pellet) and which it left to a person, with the reason
+# and the rule (segmentation/core/engine.py). The fix-segmentation tool shows
+# the placed cuts as proposals a person accepts or moves, as it always has for a
+# machine's cuts, and uses the functions below to MARK the doubtful ones. Qt-free,
+# so the words can be tested. A file written by an older segmenter has no such
+# key: nothing is marked and nothing is said.
+
+def boundary_marks(seg: Optional[dict]) -> dict:
+    """``{cut frame: {"decided": bool, "pellet": int or None, "rule": str, "reason": str}}``
+    for the cuts the segmenter recorded a decision for (empty for an older file)."""
+    out = {}
+    for d in (seg or {}).get("boundary_decisions") or []:
+        try:
+            out[int(d["frame"])] = {"decided": bool(d.get("decided")), "pellet": d.get("pellet"),
+                                    "rule": str(d.get("rule") or ""), "reason": str(d.get("reason") or "")}
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def doubtful_frames(seg: Optional[dict], boundaries=None) -> list:
+    """the cut frames the segmenter left to a person, in order. ``boundaries``
+    (the cuts as they stand in the window) limits the answer to cuts still there."""
+    marks = boundary_marks(seg)
+    keep = None if boundaries is None else {int(b) for b in boundaries}
+    return sorted(f for f, m in marks.items() if not m["decided"] and (keep is None or f in keep))
+
+
+def boundary_note(seg: Optional[dict], frame: int) -> str:
+    """Plain words about one cut for the walk: whether the segmenter decided it or
+    left it to the person, and why; '' when it recorded nothing about this cut."""
+    m = boundary_marks(seg).get(int(frame))
+    if m is None:
+        return ""
+    if m["decided"]:
+        return "The segmenter decided this cut: %s." % (m["reason"] or "it is proven by the tray number")
+    return ("THE SEGMENTER LEFT THIS CUT TO YOU: %s. It put it here only as a proposal."
+            % (m["reason"].replace("left to a person: ", "") or "it could not decide"))
+
+
+def segmenter_summary(seg: Optional[dict]) -> str:
+    """One or two sentences for the top of the window: how many cuts the
+    segmenter left to the person, which pellets it left unplaced, and that the
+    tray stopped early when it did; '' for a file without the segmenter's record."""
+    marks = boundary_marks(seg)
+    if not marks:
+        return ""
+    detail = (seg or {}).get("segmenter_detail") or {}
+    parts = []
+    n_doubt = sum(1 for m in marks.values() if not m["decided"])
+    if n_doubt:
+        parts.append("%d of %d cuts are marked: the segmenter left them to you" % (n_doubt, len(marks)))
+    else:
+        parts.append("the segmenter decided all %d cuts it placed" % len(marks))
+    if detail.get("fewer_presentations"):
+        parts.append("the tray shows only %s presentations, fewer than a full tray: confirm where the last "
+                     "stretch ends and that no later pellet was presented" % (detail.get("pellets_presented") or "?"))
+    un = detail.get("unplaced_pellets") or []
+    if un:
+        parts.append("no cut was placed for pellet(s) %s: add them where they belong"
+                     % ", ".join(str(u.get("pellet")) for u in un))
+    return "; ".join(parts) + "."

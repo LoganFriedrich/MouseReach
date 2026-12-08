@@ -282,6 +282,11 @@ def mark_as_hand_cuts(seg: dict, boundaries, algo_boundaries, corrected_by: str)
     seg["corrected_by"] = corrected_by
     seg["corrected_at"] = datetime.now().isoformat()
     seg["needs_human"] = []
+    # What the tray-chain segmenter recorded about each cut it placed
+    # (resegmented.boundary_marks) described ITS cuts; the person's now stand,
+    # so the record moves aside, as needs_human does.
+    if seg.get("boundary_decisions") is not None:
+        seg["boundary_decisions_resolved"] = seg.pop("boundary_decisions")
     return seg
 
 
