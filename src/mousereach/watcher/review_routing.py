@@ -214,13 +214,17 @@ def input_kind(video_id: str, name: str) -> Optional[str]:
 
 def is_machine_output(video_id: str, name: str) -> bool:
     """A file the pipeline makes again whenever the video is analysed again
-    (archive.supersede's list), or one of the queue's own records. Name only:
-    a hand-cut segments file passes here -- is_person_file reads it."""
+    (archive.supersede's list), one of the queue's own records, or a run marker
+    (pipeline.fsutil.RUN_MARKER_SUFFIXES: written by a person-started re-run,
+    never a person's work, so a stale one in Processing is replaced and never
+    blocks a return). Name only: a hand-cut segments file passes here --
+    is_person_file reads it."""
     from mousereach.archive.supersede import _ALGO_SUFFIXES
+    from mousereach.pipeline.fsutil import is_run_marker
     if not name.startswith(video_id):
         return False
     rest = name[len(video_id):]
-    return rest in _ALGO_SUFFIXES or rest in _QUEUE_RECORD_SUFFIXES
+    return rest in _ALGO_SUFFIXES or rest in _QUEUE_RECORD_SUFFIXES or is_run_marker(name, video_id)
 
 
 # Marks a review tool leaves in a file the pipeline also writes. A person who

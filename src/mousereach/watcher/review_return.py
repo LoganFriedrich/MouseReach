@@ -865,7 +865,7 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
     # moves left the video set to 'processing' with a bundle folder still in
     # the queue (bundle.rmdir() fails on the leftover) and nothing said. Now
     # nothing is moved, the refusal is logged, and the return is tried again.
-    from mousereach.pipeline.fsutil import is_leftover_temp, remove_temp_file
+    from mousereach.pipeline.fsutil import is_leftover_temp, remove_temp_file, is_run_marker
     try:
         leftovers = [f for f in bundle.iterdir()
                      if f.is_file() and is_leftover_temp(f.name)]
@@ -929,6 +929,15 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
         if not f.is_file():
             continue
         if _is_queue_metadata(f.name, stem):
+            metadata.append(f)
+            continue
+        if resume_from is None and is_run_marker(f.name, stem):
+            # A run marker belongs to a run in Processing and is never a bundle's
+            # file; one found in a bundle (an older one) is not carried back out
+            # of it by an ordinary return, where it would send the video's next
+            # ordinary run to the trial. Dropped with the queue's records.
+            # (The person-started re-run puts its own marker into the bundle on
+            # purpose: resume_from is set.)
             metadata.append(f)
             continue
         if is_leftover_temp(f.name):
