@@ -298,3 +298,38 @@ def segmenter_summary(seg: Optional[dict]) -> str:
         parts.append("no cut was placed for pellet(s) %s: add them where they belong"
                      % ", ".join(str(u.get("pellet")) for u in un))
     return "; ".join(parts) + "."
+
+
+# ---------------------------------------------------------------------------
+# Why a video is in the re-segmentation queue, in one short line
+# ---------------------------------------------------------------------------
+
+def why_here_short(bundle, stem: str, seg: Optional[dict] = None, uncut: bool = False) -> str:
+    """The one plain line the re-segmentation panel shows under the video's
+    name: ``Here because: ...``. Built from facts about the bundle (no segments
+    file, the routing reason, what the segmenter flagged), never by trimming
+    the long account: no times, no instructions. The full account (what it
+    waits for, when it was sent) is the line's tooltip and part of the help.
+
+    The first of these that applies: the segmenter could not run; the walk was
+    left unfinished (hand_cuts.RECUT_REMAINING_REASON); a quality-check hold;
+    the segmenter flagged its own cuts (``needs_human``); the routing reason
+    names segmentation; otherwise the one thing true of every video listed
+    (resegmented.needs_recut): a person has to set or confirm its cuts."""
+    from .hand_cuts import RECUT_REMAINING_REASON
+    from .release_cli import QC_HOLD_REASON, _names_segmentation, _routing_reason
+    if uncut:
+        why = "the segmenter could not cut this video"
+    else:
+        reason = _routing_reason(Path(bundle), stem)
+        if RECUT_REMAINING_REASON in reason:
+            why = "not every boundary was confirmed by a person"
+        elif reason == QC_HOLD_REASON:
+            why = "the quality check flagged it"
+        elif (seg or {}).get("needs_human"):
+            why = "the segmenter was not sure of its cuts"
+        elif _names_segmentation(reason):
+            why = "its cuts were sent for a person to check"
+        else:
+            why = "its cuts need a person to set or confirm them"
+    return "Here because: " + why
