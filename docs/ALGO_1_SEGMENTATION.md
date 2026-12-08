@@ -4,6 +4,8 @@ Describes: `src/mousereach/segmentation/` (all of it), plus the places outside i
 
 Code is named by function, class or constant; line numbers are not given because they move.
 
+**Not active:** `src/mousereach/segmentation/v3/` holds a second segmenter, the tray-chain segmenter (`segment_video(video_path, pose_path)`, which also reads the video and proves each pellet by the number the tray shows). It is installed but nothing in the tool calls it, so everything below describes the segmenter that is in use. `tools/check_segmenter_golden.py` compares its results with stored ones.
+
 ---
 
 ## 1. What this actually does
