@@ -224,6 +224,20 @@ def is_human_cuts(path) -> bool:
     return cuts_taken_as_made(doc)
 
 
+def segments_unreadable(path) -> Optional[str]:
+    """Why the segments file ``path`` cannot be read as a segmentation, or None when it can or is not there. What an unreadable file holds cannot be told (it may be a
+    person's cuts), so a step that would cut the video again over it refuses instead: a broken read is the machine's fault, never a reason to cut again."""
+    import json
+    p = Path(path)
+    if not p.is_file():
+        return None
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        return "%s cannot be read (%s)" % (p.name, e)
+    return None if isinstance(doc, dict) else "%s does not hold a segmentation" % p.name
+
+
 def _load_manifest(source_dir: Path, video_id: str) -> Optional[dict]:
     import json
     p = source_dir / f"{video_id}_processing_manifest.json"

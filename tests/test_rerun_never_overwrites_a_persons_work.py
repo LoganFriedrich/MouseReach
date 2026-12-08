@@ -148,3 +148,38 @@ def test_a_segments_file_that_cannot_be_read_is_a_broken_step_not_a_reason_to_cu
     out = batch.process_single(pose)
     assert out["success"] is False and out["error_kind"] == batch.ERROR_INFRASTRUCTURE
     assert calls == [] and seg.read_text(encoding="utf-8") == '{"boundaries": [10, 18'
+
+
+# ---------------------------------------------------------------- the other machine re-cuts: the stager and bring-current
+
+from test_stager_routes_through_the_watcher import stager, V as STAGER_V  # noqa: E402,F401  (fixture: the review stager with every algorithm a stand-in)
+
+
+def test_the_stager_never_cuts_over_a_segments_file_it_cannot_read(stager, monkeypatch):
+    from types import SimpleNamespace
+    from mousereach.segmentation.core import engine
+    s = stager
+    monkeypatch.setattr(engine, "run_segmenter", lambda *a, **k: pytest.fail("the segmenter ran over a file that may hold a person's cuts"))
+    scratch = s["triage"].parent / "scratch_unreadable"
+    (scratch / STAGER_V).mkdir(parents=True)
+    seg = scratch / STAGER_V / ("%s_segments.json" % STAGER_V)
+    seg.write_text('{"boundaries": [10, 18', encoding="utf-8")
+    with pytest.raises(Exception) as e:
+        s["staging"].stage_video(STAGER_V, connectome_root=s["root"], pending_dir=scratch, overwrite=True, verbose=False)
+    assert "cannot be read" in str(e.value) and seg.read_text(encoding="utf-8") == '{"boundaries": [10, 18'
+
+
+def test_bring_current_never_cuts_over_a_filed_segments_file_it_cannot_read(tmp_path, monkeypatch):
+    from segswitch_support import STEM, write_pose, write_video
+    from mousereach.pipeline import reprocess_to_current as rtc
+    import mousereach.segmentation.core.batch as segb
+    filed = tmp_path / "Analyzed" / "PRJ" / "C01"
+    filed.mkdir(parents=True)
+    mp4 = write_video(filed)
+    (filed / ("%s_segments.json" % STEM)).write_text("{ not json", encoding="utf-8")
+    (tmp_path / "pose").mkdir()
+    pose = write_pose(tmp_path / "pose")
+    monkeypatch.setattr(segb, "process_single", lambda *a, **k: pytest.fail("bring-current cut over a file it could not read"))
+    out = rtc.reprocess_video_to_current(STEM, pose, video_file=mp4, work_dir=tmp_path / "work", finalize=False, skip_if_current=False)
+    assert "cannot be read" in (out.get("error") or ""), out
+    assert (filed / ("%s_segments.json" % STEM)).read_text(encoding="utf-8") == "{ not json"

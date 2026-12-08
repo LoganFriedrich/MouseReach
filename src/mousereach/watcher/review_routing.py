@@ -234,9 +234,9 @@ def is_machine_output(video_id: str, name: str) -> bool:
 # tool is retired and writes nothing now; its mark is still read because
 # files it saved before it was retired may carry it. The
 # pipeline itself writes 'needs_review' or 'auto_approved' and never sets
-# these flags. Only the three files the review tools save into are read
+# these flags. Only the four files the review tools save into are read
 # (_REVIEWED_IN_PLACE); the other machine outputs (features, the processing
-# manifest, the triage record, reach assignments) are derived from them and
+# manifest, the triage record) are derived from them and
 # made again by the pipeline, so a copy of a person's mark in one of those is
 # not the person's work itself.
 _PERSON_FLAGS = ("human_verified", "human_corrected", "triage_cleared")

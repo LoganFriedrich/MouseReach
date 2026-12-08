@@ -436,7 +436,12 @@ def stage_video(
         # drop the "human" mark, and the watcher's segmenter would then re-cut it.
         _human_seg = None
         if boundaries_override is None:
-            from mousereach.archive.supersede import is_human_cuts
+            from mousereach.archive.supersede import is_human_cuts, segments_unreadable
+            for _existing in (seg_out, (Path(mp4_dir) / f"{stem}_segments.json") if mp4_dir is not None else None):
+                _why = segments_unreadable(_existing) if _existing is not None else None
+                if _why:
+                    # may be a person's cuts: never cut over it (a broken read is not a decision about the video)
+                    raise RuntimeError("%s: %s; nothing was staged and the file was left as it is" % (stem, _why))
             if seg_out.exists() and is_human_cuts(seg_out):
                 _human_seg = seg_out
             elif not seg_out.exists() and mp4_dir is not None:

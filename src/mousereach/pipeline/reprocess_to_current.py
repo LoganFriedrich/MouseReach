@@ -461,7 +461,12 @@ def _reprocess_video_to_current(video_id, dlc_h5, video_file, work_dir, *,
     # boundaries, the gate ask again for a clear a person had given, and
     # finalize then archive the person's cuts and file the algorithm's.
     if video_dir is not None:
-        from mousereach.archive.supersede import is_human_cuts
+        from mousereach.archive.supersede import is_human_cuts, segments_unreadable
+        _why = segments_unreadable(Path(video_dir) / f"{video_id}_segments.json")
+        if _why:
+            # may be a person's cuts: bring-current never cuts over a file it cannot read
+            summary["error"] = f"{_why}; nothing was re-run and the file was left as it is"
+            return summary
         for name in (f"{video_id}_segments.json", f"{video_id}_deep_review_cleared.json"):
             src = Path(video_dir) / name
             if not src.is_file() or (work_dir / name).exists():
