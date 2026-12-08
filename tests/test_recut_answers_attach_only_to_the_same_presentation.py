@@ -99,6 +99,27 @@ def test_a_named_reach_outside_the_new_stretch_is_not_applied_even_when_the_span
     assert _applied(review, cur) == {} and io.recut_voided_segments(review, cur) == {2}
 
 
+def test_an_ignore_window_the_person_marked_that_the_new_stretch_does_not_hold_keeps_the_answer_from_being_applied():
+    old, new = [0, 100, 200, 300], [0, 100, 250, 300]                   # the new stretch is 100-249 and holds the answer's span 100-199
+    rec = _answer(2, old, "untouched")
+    rec["answers"] = {"abnormal_ranges": [{"start_frame": 150, "end_frame": 260}]}      # the window the review tool saves; it runs past the new stretch
+    review, cur = _recut(old, new, [rec])
+    assert _applied(review, cur) == {} and io.recut_voided_segments(review, cur) == {2}
+    rec["answers"] = {"abnormal_ranges": [{"start_frame": 150, "end_frame": 180}]}      # inside: the answer follows
+    review, cur = _recut(old, new, [rec])
+    assert _applied(review, cur) == {2: (2, "untouched")}
+
+
+def test_a_typed_reach_in_the_shape_the_review_tool_saves_is_judged_by_its_frames():
+    old, new = [0, 100, 200, 300], [0, 100, 190, 300]
+    typed = {"start": 250, "end": 258, "reach_id": None, "typed": [250, 258]}       # a reach the detector missed, typed by the person; new stretch 3 is 190-299
+    review, cur = _recut(old, new, [_answer(3, old, "retrieved", typed)])
+    assert _applied(review, cur) == {3: (3, "retrieved")}
+    moved = [0, 100, 255, 300]                                                      # a cut now falls through the typed reach: its frames are in two stretches
+    review, cur = _recut(old, moved, [_answer(3, old, "retrieved", typed)])
+    assert _applied(review, cur) == {} and io.recut_voided_segments(review, cur) == {2}      # the pellet its frames mostly fall in now
+
+
 def test_an_answer_whose_frames_lie_inside_a_grown_stretch_follows_it_with_its_reach():
     old, new = [0, 100, 200, 300], [0, 100, 210, 300]
     reach = {"start": 150, "end": 160, "reach_id": 3}

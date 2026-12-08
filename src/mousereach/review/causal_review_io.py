@@ -1614,10 +1614,12 @@ def _inside(inner, outer) -> bool:
 
 
 def _named_frames(rec):
-    """Every frame window an answer names besides its segment span: the causal
-    reach (as picked, and as the person checked its first and last frame), an
-    interaction frame, and the frames of an ignore window. Each is
-    ``(first, last)``; what the record does not name is not listed."""
+    """Every frame window an answer names besides its segment span, in the shapes
+    the review window saves: the causal reach (as picked or typed, and as the person
+    checked its first and last frame) and each ignore window
+    (``answers.abnormal_ranges``, ``start_frame`` / ``end_frame``). Each is
+    ``(first, last)``. The interaction frame a record carries (``algo.interaction_frame``)
+    is the algorithm's, not the person's, and is not listed."""
     out = []
     human = (rec or {}).get("human") or {}
     answers = (rec or {}).get("answers") or {}
@@ -1633,12 +1635,6 @@ def _named_frames(rec):
     for hc in (human.get("causal_reach"), human.get(CAUSAL_BOUNDS_KEY)):
         if isinstance(hc, dict) and hc.get("start") is not None:
             add(hc.get("start"), hc.get("end", hc.get("start")))
-    for src in (human, answers):
-        for key in ("interaction_frame", "interaction_frames"):
-            val = src.get(key)
-            for f in (val if isinstance(val, (list, tuple)) else [val]):
-                if f is not None and not isinstance(f, (dict, list)):
-                    add(f)
     for w in answers.get("abnormal_ranges") or []:
         if isinstance(w, dict) and w.get("start_frame") is not None and w.get("end_frame") is not None:
             add(w["start_frame"], w["end_frame"])
