@@ -247,7 +247,8 @@ Keyboard shortcuts:
     print("  Left/Right - Move 1 frame")
     print("  Shift+Left/Right - Move 10 frames")
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Boundary Review")
 
 
 if __name__ == "__main__":

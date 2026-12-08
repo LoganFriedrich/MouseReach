@@ -2544,7 +2544,8 @@ def main() -> None:  # pragma: no cover - manual entry-point
     viewer.window.add_dock_widget(widget, name="FP/FN Reach Review", area="right")
     # After docking, like the launcher does -- Space/S/E are dead code otherwise.
     widget._setup_keybindings()
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("FP/FN Reach Review")
 
 
 if __name__ == "__main__":  # pragma: no cover

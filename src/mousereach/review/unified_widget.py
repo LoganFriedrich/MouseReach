@@ -1143,7 +1143,8 @@ def main():
     if args.video:
         widget._load_video_from_path(args.video)
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Unified Review")
 
 
 if __name__ == "__main__":

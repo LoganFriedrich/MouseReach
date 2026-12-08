@@ -2955,7 +2955,8 @@ def main():
         elif args.frame is not None:
             widget._jump_to_frame(args.frame)
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Ground Truth Tool")
 
 
 MAIN_REVIEW_RETIRED = (

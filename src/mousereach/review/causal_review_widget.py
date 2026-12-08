@@ -4302,7 +4302,8 @@ def main(argv=None):
     # so the video gets most of it (review/small_screen.py).
     fit_review_window(viewer, widget, dock)
     widget.load_pending_queue(pending_dir)
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app(tool_name)
     return 0
 
 

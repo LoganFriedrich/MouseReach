@@ -3001,7 +3001,8 @@ def main():
     viewer = napari.Viewer(title="MouseReach Pipeline Dashboard")
     dashboard = PipelineDashboard(viewer)
     viewer.window.add_dock_widget(dashboard, name="Dashboard", area="right")
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Pipeline Dashboard")
 
 
 if __name__ == "__main__":
