@@ -41,8 +41,12 @@ def code_stamped_versions() -> dict:
     simply absent (never raises)."""
     out = {}
     try:
-        from mousereach.segmentation.core.segmenter_multi import SEGMENTER_VERSION
-        out["segmenter"] = SEGMENTER_VERSION
+        # The segmenter that RUNS (segmentation.core.engine: the tray-chain
+        # segmenter unless the setting selects the older one for comparison),
+        # not a module constant of one of them: the declaration drift check
+        # and the resume rules compare what is declared with what is stamped.
+        from mousereach.segmentation.core.engine import segmenter_version
+        out["segmenter"] = segmenter_version()
     except Exception:
         pass
     try:
@@ -177,14 +181,38 @@ def get_current_versions(nas_root: Path = None, strict: bool = False) -> dict:
     return data
 
 
+def compatible_versions_of(declared: dict, component: str) -> set:
+    """The versions of ``component`` whose outputs count as current beside the
+    declared one: the declaration's ``compatible_versions`` list, plus what the
+    running code itself guarantees (the segmenter: the versions of the segmenter
+    it replaced, segmentation.core.engine.COMPATIBLE_SEGMENTER_VERSIONS).
+
+    WHY the code adds its own: a video already segmented -- held in a queue,
+    waiting for hand scores, or filed -- must not be re-cut or re-run because
+    the segmenter's version moved, and that must not depend on someone editing
+    the declaration before the new code runs (the other order re-cuts every
+    returning video and voids the answers on it). Never raises."""
+    out = {str(v) for v in (((declared or {}).get('compatible_versions') or {}).get(component) or [])}
+    if component == 'segmenter':
+        try:
+            from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS
+            out |= {str(v) for v in COMPATIBLE_SEGMENTER_VERSIONS}
+        except Exception:
+            pass
+    return out
+
+
 def update_current_versions(updates: dict, nas_root: Path = None,
-                            notes: str = None) -> dict:
+                            notes: str = None, compatible: dict = None) -> dict:
     """Update specific version fields in pipeline_versions.json.
 
     Args:
         updates: Dict of version fields to update (e.g. {'segmenter': '1.1.0'})
         nas_root: NAS root path (auto-detected if None)
         notes: Optional notes about this version bump
+        compatible: Optional {component: [versions]} added to the declaration's
+            ``compatible_versions`` (never removing what is there): the older
+            versions whose outputs stay valid beside the new one
 
     Returns:
         Updated versions dict
@@ -205,6 +233,10 @@ def update_current_versions(updates: dict, nas_root: Path = None,
     if 'versions' not in data:
         data['versions'] = {}
     data['versions'].update(updates)
+    if compatible:
+        held = data.setdefault('compatible_versions', {})
+        for component, versions in compatible.items():
+            held[component] = sorted({str(v) for v in (held.get(component) or [])} | {str(v) for v in versions})
 
     # Update metadata
     data['updated_at'] = datetime.now().isoformat()
@@ -334,8 +366,6 @@ def compare_manifest_to_current(manifest: dict, current: dict) -> dict:
     # 'outdated' was a one-way door, so no corrective declaration could undo
     # it. Declare compatibility in pipeline_versions.json beside 'versions':
     #   "compatible_versions": {"segmenter": ["2.2.3"]}
-    compat = current.get('compatible_versions', {}) or {}
-
     for stage in TRACKED_STAGES:
         current_v = current_versions.get(stage, '')
         if not current_v:
@@ -345,7 +375,7 @@ def compare_manifest_to_current(manifest: dict, current: dict) -> dict:
             result['is_current'] = False
             result['unrecorded_components'].append(stage)
         elif manifest_v != current_v:
-            if str(manifest_v) in {str(v) for v in (compat.get(stage) or [])}:
+            if str(manifest_v) in compatible_versions_of(current, stage):
                 result['compat_used'].append(stage)
                 continue
             result['is_current'] = False

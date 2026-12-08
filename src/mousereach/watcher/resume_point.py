@@ -81,6 +81,8 @@ import logging
 from pathlib import Path
 from typing import Optional, Tuple
 
+from mousereach.pipeline.versions import compatible_versions_of
+
 logger = logging.getLogger(__name__)
 
 # The steps a run can start at, in order. 'checks' starts after every algorithm
@@ -147,8 +149,6 @@ def current_start(processing_dir, video_id: str, wanted: str, declared: dict,
     versions = (declared or {}).get("versions") or {}
     if not versions:
         return "segmentation", "the declared versions could not be read"
-    compat = (declared or {}).get("compatible_versions") or {}
-
     # The pose. Outputs made from another pose than the one this run uses, or
     # than the model declared now, are all out of date.
     manifest = _read_json(folder / f"{video_id}_processing_manifest.json")
@@ -198,7 +198,7 @@ def current_start(processing_dir, video_id: str, wanted: str, declared: dict,
         if not want_v:
             continue                         # nothing declared: nothing to enforce
         have_v = str(doc.get(key) or (doc.get("diagnostics") or {}).get(key) or "")
-        if have_v != str(want_v) and have_v not in {str(v) for v in (compat.get(component) or [])}:
+        if have_v != str(want_v) and have_v not in compatible_versions_of(declared, component):
             return step, f"{component} output is version {have_v or 'unrecorded'}, declared {want_v}"
     return wanted, ""
 
@@ -222,7 +222,6 @@ def restored_hold_start(processing_dir, video_id: str, declared: dict, pose_scor
     if start == "segmentation":
         return start, why
     folder = Path(processing_dir)
-    compat = (declared or {}).get("compatible_versions") or {}
     from .review_gate import ASSIGNMENT_FAILED_KEY
     seg_doc = _read_json(folder / f"{video_id}_segments.json") or {}
     human_cuts = seg_doc.get("boundary_source") == "human"
@@ -244,7 +243,7 @@ def restored_hold_start(processing_dir, video_id: str, declared: dict, pose_scor
         # current_start. WHY: declaring the old version compatible is how a
         # deploy says its outputs stay valid; re-running them anyway would
         # throw away work the lab chose to keep.
-        if have_v != want_v and have_v not in {str(v) for v in (compat.get(component) or [])}:
+        if have_v != want_v and have_v not in compatible_versions_of(declared, component):
             return step, (f"{component} output is version {have_v or 'unrecorded'}, "
                           f"the running code makes {want_v}")
     return start, why
