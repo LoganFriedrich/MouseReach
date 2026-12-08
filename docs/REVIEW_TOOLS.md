@@ -2000,22 +2000,27 @@ scan, the real window).
 
 **Against the tracking sheets.** The rows always count every video found, by
 place, each video in exactly one row. When the lab's settings name a hand-scores
-file (`hand_scores.path`, written by the database tool from the sheets), a second
-column, "On the sheets", counts the *sessions on the sheets* in the same places,
-and four lines of their own follow: the sessions on the sheets, how many of them
-have no video yet, how many videos have no sheet row, and how many videos are not
-expected on the sheets. "No sheet row" counts only
+file (`hand_scores.path`, written by the database tool from the sheets), ONE
+short line under the table says what they list: "Tracking sheets list N
+sessions; K have no video yet." (K: sessions on the sheets with no video on the
+server and none inside a recording waiting to be cut). The line's tooltip holds
+the rest: how many videos have no sheet row and how many videos are not expected
+on the sheets. The table itself shows one number per place, videos; the count of
+sessions on the sheets per place is still computed (`summary.Summary.sheet_count`)
+but is not drawn. "No sheet row" counts only
 videos the file could cover: pillar trays (Easy and Flat are never hand-scored),
 in a required project (when the settings name any), in a cohort that has a sheet
 (when the file says which), and not a suspended session. With no hand-scores
-file, or one that cannot be read, the rows are video counts and one line says
-so. (The census package itself has no sheet denominator.)
+file there is no line; one that cannot be read gives the line "The tracking
+sheets could not be read.", with the reason in its tooltip. (The census package
+itself has no sheet denominator.)
 
 **Closed sections.** Below the summary, two sections stay closed and empty
 until a person opens them: "Needs your attention: problems and videos waiting
 for a person" (the red panel from the watchers' attention lists, the Resolve
 button) and "Every video: Re-run video, Stopped: needs a person, statistics,
-publication lock" (the per-video table with Re-run video, File Details,
+publication lock" (shown as the button "Every video" with the rest of the
+title in a wrapped line under it; the per-video table with Re-run video, File Details,
 Refresh, Rebuild Index, Check versions, Reprocess outdated, Import archive,
 Change folders, Retire collages and Restart processor; Statistics; the Stopped:
 needs a person tab; the Publication Lock tab). Nothing in them is built or
@@ -2026,8 +2031,8 @@ version index, the table, Statistics or the lock list. The folder scan runs once
 and the summary is made from it.
 
 **The number in the "Needs your attention" title.** When something needs a
-person the closed section's title reads `Needs your attention (3): problems and
-videos waiting for a person` and is red; with nothing, there is no number and no
+person the closed section's button reads `Needs your attention (3)` (with
+"problems and videos waiting for a person" on the line under it) and is red; with nothing, there is no number and no
 red. The number counts the red items from the watchers' attention lists
 (`<NAS root>/attention/*.json`) and the nodes' status files (recordings a
 recording PC holds, videos failed on any machine), read by the folder scan's own

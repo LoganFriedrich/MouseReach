@@ -225,16 +225,16 @@ def test_settings_projects_come_from_the_filing_rules(monkeypatch):
 
 # --- the tracking sheets --------------------------------------------------------
 
-def test_with_no_sheet_the_rows_are_video_counts_and_one_line_says_so():
+def test_with_no_sheet_the_rows_are_video_counts_and_there_is_no_sheet_line():
     s = sm.summarise(_files(analyzed=2), sheet=sm.SheetInfo(status="none"))
-    assert s.note == sm.NO_SHEETS_NOTE
+    assert s.note == "" and s.note_tooltip == ""
     assert s.column == "Videos" and not s.against_sheets and not s.sheet_lines
 
 
 def test_an_unreadable_sheet_says_why_and_still_shows_video_counts():
     s = sm.summarise(_files(analyzed=2),
                      sheet=sm.SheetInfo(status="unreadable", detail="file is locked"))
-    assert "file is locked" in s.note and "video counts" in s.note
+    assert s.note == sm.UNREADABLE_SHEETS_NOTE and "file is locked" in s.note_tooltip
     assert s.total == 2 and not s.against_sheets
 
 
@@ -267,7 +267,12 @@ def test_against_the_sheets_every_video_is_still_in_a_row_and_a_second_column_co
     assert s.sheet_count("no_video") == 1                # the session with nothing anywhere
     assert s.sheet_count("sheet_sessions") == s.sheet_total == len(keys)
     assert (sum(r.sheet_count for r in s.rows) + s.sheet_count("no_video")) == len(keys)
-    assert "6 sessions" in s.note
+    # What is shown: one short line, and the rest in its tooltip.
+    assert s.note == "Tracking sheets list 6 sessions; 1 has no video yet."
+    assert "Videos with no sheet row: 1" in s.note_tooltip
+    assert "not expected on the sheets: 0" in s.note_tooltip
+    # The table draws one number per place: extra places with no video are left out.
+    assert all(r.key not in sm.EXTRA_PLACES or r.count for r in s.shown_rows())
 
 
 def test_a_project_with_no_sheet_rows_still_shows_its_videos_by_place():
@@ -338,3 +343,9 @@ def test_reading_the_sheet_never_raises(monkeypatch):
     monkeypatch.setattr(hand_scores, "load", boom)
     info = sm.read_sheet_info()
     assert info.status == "unreadable" and not info.usable
+
+
+def test_the_sheet_line_reads_plainly_for_one_and_for_many():
+    assert sm.sheets_line(1, 1) == "Tracking sheets list 1 session; 1 has no video yet."
+    assert sm.sheets_line(1200, 3) == "Tracking sheets list 1,200 sessions; 3 have no video yet."
+    assert sm.sheets_line(5, 0) == "Tracking sheets list 5 sessions; 0 have no video yet."

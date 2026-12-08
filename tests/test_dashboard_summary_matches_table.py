@@ -159,7 +159,8 @@ def test_summary_table_and_statistics_totals_agree_under_the_stated_rule(window)
     assert m and int(m.group(1)) == summary_total
 
     # The line under the summary says what the table leaves out.
-    line = d.summary_scope.text()
+    assert "every tray type" in d.summary_scope.text().lower()
+    line = d.summary_scope.toolTip()          # the full sentence is the tooltip
     assert "every tray type" in line and "2 of them" in line and "table" in line
     assert "1 recording already cut" in line
 
