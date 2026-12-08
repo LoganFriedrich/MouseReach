@@ -31,6 +31,7 @@ def _recut(old_cuts, new_cuts, by_frames):
 
 OLD = [0, 100, 190, 300]
 MOVED = [0, 100, 200, 300]             # the new segmenter put one cut ten frames later
+FAR = [0, 100, 230, 300]               # ... or forty frames later: that cut now runs through another presentation
 
 
 def test_an_ordinary_recut_voids_the_answers_on_pellets_whose_cuts_moved():
@@ -39,15 +40,21 @@ def test_an_ordinary_recut_voids_the_answers_on_pellets_whose_cuts_moved():
     assert sorted(mapping) == [1]                          # the rule that has always held: any moved frame voids
 
 
-def test_a_rerun_from_segmentation_keeps_each_answer_with_the_pellet_whose_stretch_holds_its_frames():
+def test_a_rerun_from_segmentation_keeps_each_answer_with_the_pellet_that_is_the_same_presentation():
     doc, review = _recut(OLD, MOVED, by_frames=True)
     assert doc["segmenter_recut_by_frames"] is True
     current = io.segments_from_segmentation(doc)
     mapping, notes = io.index_review_by_segment(review, current)
-    # pellet 1 is unchanged and pellet 2 (100-189) lies inside the new 100-199; pellet 3 (190-299) runs ten frames into new pellet 2, so it is not the same
-    # presentation: it stays on record and its pellet is asked again
-    assert sorted(mapping) == [1, 2] and io.recut_voided_segments(review, current) == {3}
-    assert [mapping[n]["segment_num"] for n in (1, 2)] == [1, 2]
+    # pellet 3 (190-299) is new pellet 3 (200-299) with a small edge ten frames long: the same presentation, so every answer follows its frames
+    assert sorted(mapping) == [1, 2, 3] and io.recut_voided_segments(review, current) == set()
+    assert [mapping[n]["segment_num"] for n in (1, 2, 3)] == [1, 2, 3]
+
+
+def test_a_cut_that_moved_far_enough_to_run_through_another_presentation_asks_those_pellets_again():
+    doc, review = _recut(OLD, FAR, by_frames=True)
+    current = io.segments_from_segmentation(doc)
+    mapping, _ = io.index_review_by_segment(review, current)
+    assert sorted(mapping) == [1] and io.recut_voided_segments(review, current) == {2, 3}
 
 
 def test_an_answer_whose_stretch_took_in_another_old_presentation_is_not_applied_to_it():

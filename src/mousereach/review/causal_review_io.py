@@ -1617,9 +1617,10 @@ def _named_frames(rec):
     """Every frame window an answer names besides its segment span, in the shapes
     the review window saves: the causal reach (as picked or typed, and as the person
     checked its first and last frame) and each ignore window
-    (``answers.abnormal_ranges``, ``start_frame`` / ``end_frame``). Each is
-    ``(first, last)``. The interaction frame a record carries (``algo.interaction_frame``)
-    is the algorithm's, not the person's, and is not listed."""
+    (``answers.abnormal_ranges``, ``start_frame`` / ``end_frame``) and the
+    interaction frame the record carries (the person's, when the record has one, and
+    the one the algorithm showed the person, ``algo.interaction_frame``). Each is
+    ``(first, last)``."""
     out = []
     human = (rec or {}).get("human") or {}
     answers = (rec or {}).get("answers") or {}
@@ -1638,6 +1639,9 @@ def _named_frames(rec):
     for w in answers.get("abnormal_ranges") or []:
         if isinstance(w, dict) and w.get("start_frame") is not None and w.get("end_frame") is not None:
             add(w["start_frame"], w["end_frame"])
+    for frame in (human.get("interaction_frame"), ((rec or {}).get("algo") or {}).get("interaction_frame")):
+        if frame is not None:
+            add(frame)
     return out
 
 
@@ -1649,41 +1653,59 @@ def _all_answered(review_doc):
             if isinstance(r, dict) and is_answered(r)]
 
 
-def answer_is_same_presentation(rec, review_doc, recut: "Recut") -> bool:
-    """After a person-started re-cut: is the new stretch holding this answer's
-    frames essentially the SAME presentation the person answered?
+# How much of a stretch another stretch may take before the old and the new one are no longer "the same presentation": a cut that moved a little. A share of the stretch
+# that is taken from (the new one for another old presentation, the old one for another new stretch), so it scales with the length of a presentation.
+SAME_PRESENTATION_EDGE = 0.10
 
-    Yes only when ALL hold:
-      * the answer records its frames (``segment_span``) and they lie wholly
-        inside ONE stretch of the new cuts (or are exactly one);
-      * every frame it names -- its causal reach as picked and as checked, an
-        interaction frame, an ignore window -- lies inside that stretch too;
-      * that stretch holds no other old presentation (a cut of the re-cut's
-        replaced cuts, when recorded) and no other answered record's frames: a
-        merge is two presentations in one stretch, and one answer cannot speak
-        for both.
-    Anything else -- a merge, a split, a cut that moved across the frames, a
-    reach that is now in another stretch -- is not the same presentation: the
-    answer is not applied, stays on record, and its pellet is asked again
-    (recut_voided_segments)."""
+
+def _same_presentation_stretch(rec, review_doc, recut: "Recut"):
+    """The new stretch ``(first, last)`` that is essentially the same presentation the answer ``rec`` was given on, or None.
+
+    The old stretch O is the answer's own ``segment_span``; S is the new stretch that shares most frames with it. S is O's counterpart when ALL hold:
+      * O and S correspond one to one: each contains more than half of the other;
+      * no other old stretch overlaps S by more than the small edge (SAME_PRESENTATION_EDGE of S) and no other new stretch overlaps O by more than the same share of
+        O: no merge and no split. The other old stretches are the cuts the re-cut replaced (when O is one of them) and the frames of the other answers on record that
+        do not overlap O;
+      * every frame the answer names (its causal reach as picked and as checked, an interaction frame, an ignore window) lies inside S. An answer that names no
+        frames ("untouched") needs the first two alone."""
     span = _span_of(rec or {})
     if span is None:
-        return False
+        return None
     if span in recut.current:
-        return True
-    stretch = next((sp for sp in recut.current if _inside(span, sp)), None)
-    if stretch is None:
-        return False
-    if any(not _inside(fr, stretch) for fr in _named_frames(rec)):
-        return False
-    for old in recut.replaced or ():
-        if old != span and _inside(old, stretch):
-            return False
+        return span
+    best, best_ov = None, 0
+    for sp in recut.current:
+        ov = _overlap(span, sp)
+        if ov > best_ov:
+            best, best_ov = sp, ov
+    if best is None:
+        return None
+    len_old, len_new = span[1] - span[0] + 1, best[1] - best[0] + 1
+    if not (best_ov * 2 > len_old and best_ov * 2 > len_new):
+        return None
+    edge_old, edge_new = SAME_PRESENTATION_EDGE * len_old, SAME_PRESENTATION_EDGE * len_new
+    if any(not _inside(fr, best) for fr in _named_frames(rec)):
+        return None
+    for sp in recut.current:
+        if sp != best and _overlap(span, sp) > edge_old:
+            return None                                              # a split: another new stretch holds a real part of the old one
+    olds = set(recut.replaced or ()) if recut.replaced and span in recut.replaced else set()
     for other in _all_answered(review_doc):
         osp = _span_of(other)
-        if other is not rec and osp is not None and osp != span and _inside(osp, stretch):
-            return False
-    return True
+        if osp is not None and not _overlap(osp, span):
+            olds.add(osp)
+    for old in olds:
+        if old != span and _overlap(old, best) > edge_new:
+            return None                                              # a merge: another old presentation is in the new stretch
+    return best
+
+
+def answer_is_same_presentation(rec, review_doc, recut: "Recut") -> bool:
+    """After a person-started re-cut: is the new stretch holding this answer's frames essentially the SAME presentation the person answered? A cut that moved a few
+    frames is still the same presentation; a merge, a split, a cut that moved across the answer's frames, or a reach that is now in another stretch is not. The rule
+    is _same_presentation_stretch's. When it is not the same presentation the answer is not applied, stays on record, and its pellet is asked again
+    (recut_voided_segments)."""
+    return _same_presentation_stretch(rec, review_doc, recut) is not None
 
 
 def recut_verdict(rec, review_doc, recut: Optional[Recut]) -> str:
@@ -1829,6 +1851,7 @@ def index_review_by_segment(review_doc, current_segments=None,
     """
     notes = []
     records = [r for r in (review_doc or {}).get("segments", []) if isinstance(r, dict)]
+    segment_records = list(records)
 
     by_num = {}
     for rec in records:
@@ -1855,6 +1878,15 @@ def index_review_by_segment(review_doc, current_segments=None,
         return by_num, notes
 
     recut = recut_of(current_segments)
+    aside_ids = set()
+    if recut is not None and recut.by_frames:
+        # After a person-started re-run an answer a save set aside earlier (UNMATCHED_ANSWERS_KEY) is considered again, by the same rule, against the cuts as they
+        # are now: an answer set aside after one re-cut attaches again when a later one brings its stretch back (A -> B -> A). One a pellet's own newer answer
+        # competes with is settled below as for any two answers for the same frames.
+        aside_records = [r for r in (review_doc or {}).get(UNMATCHED_ANSWERS_KEY) or []
+                         if isinstance(r, dict) and is_answered(r) and not any(r is k for k in segment_records)]
+        aside_ids = {id(r) for r in aside_records}
+        records = records + aside_records
 
     mapping = {}
     claimed = {}
@@ -1935,6 +1967,14 @@ def index_review_by_segment(review_doc, current_segments=None,
                 "segment %s review (frames %d-%d) matches no current segment; "
                 "dropped rather than applied to different footage"
                 % (old_num, rspan[0], rspan[1]))
+            _set_aside(rec)
+            continue
+
+        # An answer a save kept aside never competes with one the review holds in its segments: the newer work stands, the aside one stays on record.
+        if id(rec) in aside_ids and best_num in mapping and id(mapping[best_num]) not in aside_ids:
+            notes.append(
+                "segment %s answer set aside earlier (frames %d-%d) stays aside: segment %d has an answer of its own"
+                % (old_num, rspan[0], rspan[1], best_num))
             _set_aside(rec)
             continue
 
@@ -2041,8 +2081,9 @@ def recut_voided_segments(review_doc, current_segments=None,
         if recut is not None:
             asked = ({RECUT_UNCHANGED, RECUT_FRAMES, RECUT_MOVED} if recut.by_frames
                      else {RECUT_UNCHANGED})
+            taken = {id(r) for r in mapping.values()}
             voided.extend(r for r in aside
-                          if recut_verdict(r, aside_doc, recut) in asked)
+                          if id(r) not in taken and recut_verdict(r, aside_doc, recut) in asked)
     if not voided:
         return set()
     answered = {int(sn) for sn, rec in mapping.items() if is_answered(rec)}
@@ -2397,7 +2438,7 @@ def restore_review_for_segments(review_doc, current_segments,
                for k in taken):
             continue
         unmatched.append(r)
-    unmatched.extend((review_doc or {}).get(UNMATCHED_ANSWERS_KEY) or [])
+    unmatched.extend(r for r in (review_doc or {}).get(UNMATCHED_ANSWERS_KEY) or [] if id(r) not in used)
     return restored, unmatched, notes
 
 
