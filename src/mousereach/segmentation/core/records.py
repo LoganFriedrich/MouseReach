@@ -5,10 +5,17 @@ which rule; every pellet with its stretch) and what it was computed from (the vi
 the chain). The same record is how the worker process hands its result to the process that started it, and how a bulk job leaves results for later.
 
 A PRECOMPUTED RESULT IS USED ONLY WHEN IT IS PROVEN TO BE THE ONE THE STEP WOULD COMPUTE. ``lookup`` answers (result, "") for a record whose code version is the version of
-the code that is running and whose video file and pose file have the size and modification time recorded in it; every other record -- a different code version, a changed
-file, an unreadable record, a record of another video -- is ignored with the reason, and the caller computes. The folder that holds the records is a setting of the lab
+the code that is running, whose code is the code that is running (below), and whose video file and pose file have the size and modification time recorded in it; every other
+record -- a different code version, other code, a changed file, an unreadable record, a record of another video -- is ignored with the reason, and the caller computes.
+
+WHICH CODE: the segmenter's code is the package segmentation/v3, and a version string alone does not say that it is unchanged. The package has a content hash
+(``package_hash``: its files' paths and bytes, line endings of text files made alike). A record made by this tool's worker carries that hash (``code_sha256``) and counts
+only when it is the hash of the running package. A record of the bulk job carries the commit it ran from (``code_commit``) and no hash; it counts only when that commit is
+``CODE_COMMIT`` AND the running package's hash is ``PACKAGE_SHA256``, the hash of the package at that commit (the package has not changed since: checked with git by the
+tests). A record that names neither is not used. The folder that holds the records is a setting of the lab
 (``segmentation.precomputed_results_dir``); unset, nothing is looked up.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +25,36 @@ MTIME_SLACK_S = 2.0
 
 RECORD_FORMAT = 1
 
+# The code the bulk job's records were made by: the commit of feature/segmenter-v3-package it ran from, the chain's version string, and the content hash of the package
+# at that commit (package_hash of segmentation/v3 as committed there). The package must hash to PACKAGE_SHA256 for a record that names only the commit to count; a change to
+# the segmenter's code changes the hash and so stops every such record, whatever its version string says.
+CODE_COMMIT = "4e7a94ad70d0a92873d6b61c8ea40c2c385976d4"
+PACKAGE_SHA256 = "5fc222d0eca905e2c6b7c19e458d1478a231f46a0748a98497644c59c37a26eb"
+_TEXT_SUFFIXES = (".py", ".json", ".txt", ".md")
+_package_hash_cache = {}
+
+
+def hash_files(items) -> str:
+    """SHA-256 over ``(relative path with / separators, bytes)`` pairs, in path order; the line endings of text files are made alike first, so a checkout with CRLF and the
+    repository's own text hash the same"""
+    h = hashlib.sha256()
+    for rel, data in sorted(items, key=lambda it: it[0]):
+        if rel.endswith(_TEXT_SUFFIXES):
+            data = data.replace(b"\r\n", b"\n")
+        h.update(rel.encode("utf-8") + b"\0" + str(len(data)).encode("ascii") + b"\0" + data)
+    return h.hexdigest()
+
+
+def package_hash(package_dir=None) -> str:
+    """The content hash of the segmenter's package (segmentation/v3; byte caches excluded), once per process"""
+    root = Path(package_dir) if package_dir else Path(__file__).resolve().parent.parent / "v3"
+    key = str(root)
+    if key not in _package_hash_cache:
+        items = [(p.relative_to(root).as_posix(), p.read_bytes()) for p in sorted(root.rglob("*"))
+                 if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"]
+        _package_hash_cache[key] = hash_files(items)
+    return _package_hash_cache[key]
+
 
 def file_stat(path):
     """{path, size, mtime} of a file"""
@@ -26,13 +63,14 @@ def file_stat(path):
 
 
 def result_to_record(res, video_path, pose_path, seconds=None, code_commit=""):
-    """The record of one SegmentResult (a SegmentResult of mousereach.segmentation.v3)"""
+    """The record of one SegmentResult (a SegmentResult of mousereach.segmentation.v3), stamped with the content hash of the code that is running"""
     closing = res.closing_boundary
     return {
         "format": RECORD_FORMAT,
         "video": res.video_id,
         "version": res.version,
         "code_commit": code_commit,
+        "code_sha256": package_hash(),
         "n_frames": int(res.n_frames),
         "seconds": None if seconds is None else round(float(seconds), 1),
         "n_boundaries": len(res.boundaries),
@@ -96,11 +134,31 @@ def _same_file(recorded, path):
     return None
 
 
+def _code_problem(rec):
+    """None when the record was made by the code that is running (module docstring, "WHICH CODE"); else why not"""
+    try:
+        running = package_hash()
+    except OSError as e:
+        return "the segmenter's code cannot be read to check it against the record (%s)" % e
+    sha = rec.get("code_sha256")
+    if sha:
+        return None if str(sha) == running else "it was computed by other code (package hash %s, the running package is %s)" % (str(sha)[:12], running[:12])
+    commit = str(rec.get("code_commit") or "").strip().lower()
+    if not commit:
+        return "it does not say which code computed it"
+    if len(commit) < 7 or not CODE_COMMIT.startswith(commit):
+        return "it was computed by commit %s, not by the code this tool declares (%s)" % (commit[:12], CODE_COMMIT[:8])
+    if running != PACKAGE_SHA256:
+        return "it was computed by commit %s, and the segmenter's code has changed since" % CODE_COMMIT[:8]
+    return None
+
+
 def lookup(results_dir, video_id, video_path, pose_path, code_version):
     """``(result, why)``: the precomputed result for this video, or ``(None, why it is not used)``.
 
-    Used only when the record is ``<results_dir>/<video_id>.json``, names this video, was computed by ``code_version`` (the version of the chain that is running), and its
-    video file and pose file have the size and modification time that were recorded. ``results_dir`` unset (None or empty) means the feature is off."""
+    Used only when the record is ``<results_dir>/<video_id>.json``, names this video, was computed by ``code_version`` (the version of the chain that is running) with the
+    code that is running (``_code_problem``), and its video file and pose file have the size and modification time that were recorded. ``results_dir`` unset (None or
+    empty) means the feature is off."""
     if not results_dir:
         return None, "no folder of precomputed results is set"
     path = Path(results_dir) / ("%s.json" % video_id)
@@ -116,6 +174,9 @@ def lookup(results_dir, video_id, video_path, pose_path, code_version):
         return None, "the precomputed record is of another video (%s)" % rec.get("video")
     if str(rec.get("version")) != str(code_version):
         return None, "computed by code version %s, this is %s" % (rec.get("version"), code_version)
+    why = _code_problem(rec)
+    if why:
+        return None, why
     for key, p, what in (("video_file", video_path, "video"), ("pose_file", pose_path, "pose file")):
         why = _same_file(rec.get(key), p)
         if why:

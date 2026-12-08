@@ -63,7 +63,7 @@ def test_the_record_of_the_bulk_job_is_read_as_it_is_written(tmp_path):
     """the keys the bulk job writes (no 'format', no per-pellet rules) are enough"""
     pose, mp4 = write_pose(tmp_path), write_video(tmp_path)
     res = make_result()
-    rec = {"video": STEM, "version": VERSION, "code_commit": "abc", "n_frames": res.n_frames, "seconds": 154.0, "work_mb": 14.0, "n_boundaries": 21, "n_decided": 20,
+    rec = {"video": STEM, "version": VERSION, "code_commit": records.CODE_COMMIT, "n_frames": res.n_frames, "seconds": 154.0, "work_mb": 14.0, "n_boundaries": 21, "n_decided": 20,
            "fewer_presentations": False,
            "closing": {"index": 20, "frame": res.boundaries[-1].frame, "rule": "x", "reason": "y"},
            "boundaries": [dict(index=b.index, frame=b.frame, pellet=b.pellet, decided=b.decided, reason=b.reason, rule=b.rule) for b in res.boundaries],
