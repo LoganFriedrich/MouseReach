@@ -122,6 +122,10 @@ class UnifiedReviewWidget(QWidget):
         self._build_ui()
         self._setup_common_keybindings()
         self._populate_video_dropdown()
+        # The saved index may be stale: bring it up to date in the background
+        # and list again if folders had changed (index/refresh.py).
+        from mousereach.ui.index_refresh import refresh_index_then
+        refresh_index_then(self, self._populate_video_dropdown)
 
         # Start background initialization of tab widgets after UI renders
         QTimer.singleShot(0, self._init_tabs_background)

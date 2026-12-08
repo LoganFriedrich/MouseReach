@@ -163,6 +163,10 @@ class GroundTruthWidget(QWidget):
         self._build_ui()
         self._setup_keybindings()
         self._populate_video_dropdown()
+        # The saved index may be stale: bring it up to date in the background
+        # and list again if folders had changed (index/refresh.py).
+        from mousereach.ui.index_refresh import refresh_index_then
+        refresh_index_then(self, self._populate_video_dropdown)
 
     def _show_help(self):
         """Show help dialog."""
