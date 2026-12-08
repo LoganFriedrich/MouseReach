@@ -18,6 +18,7 @@ from mousereach.segmentation.core import batch, engine
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch):
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")      # the hand-over is the trial's: it is selected here
     monkeypatch.setattr(engine, "settings", lambda: {})
     import mousereach.index as index
     monkeypatch.setattr(index.PipelineIndex, "load", lambda self: None, raising=False)

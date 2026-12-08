@@ -2621,36 +2621,21 @@ def main_version_check():
         mousereach-version-check              Show report only
         mousereach-version-check --mark       Also mark outdated videos for reprocessing
         mousereach-version-check --init       Initialize pipeline_versions.json
-        mousereach-version-check --declare-segmenter   Declare the segmenter version the code stamps (the deploy step)
     """
     # WHY a --help gate: without one, "--help" ran a full version scan of the
     # archive (minutes), so asking how to use the command started it.
     _maybe_print_help("""
-usage: mousereach-version-check [--mark] [--init] [--declare-segmenter]
+usage: mousereach-version-check [--mark] [--init]
 
 Compare each archived video's processing manifest with the declared current
 versions (pipeline_versions.json) and report which videos are out of date.
 
   --mark   Also mark outdated videos for reprocessing.
   --init   Create pipeline_versions.json from the installed code's versions.
-  --declare-segmenter   The deploy step for a new segmenter: declare in
-           pipeline_versions.json the segmenter version the installed code
-           stamps, and the older versions it keeps valid. Nothing else changes.
 """)
     args = sys.argv[1:]
     mark = '--mark' in args
     init = '--init' in args
-    if '--declare-segmenter' in args:
-        from mousereach.pipeline.versions import declare_segmenter_version
-        try:
-            data = declare_segmenter_version()
-        except Exception as e:
-            print(f"ERROR: the declaration could not be written: {e}", file=sys.stderr)
-            sys.exit(1)
-        print("Declared segmenter %s (compatible: %s) in pipeline_versions.json"
-              % (data['versions']['segmenter'],
-                 ", ".join((data.get('compatible_versions') or {}).get('segmenter') or []) or "none"))
-        return
 
     from mousereach.config import require_processing_root, Paths
     from mousereach.watcher.db import WatcherDB

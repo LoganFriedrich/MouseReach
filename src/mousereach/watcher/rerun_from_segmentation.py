@@ -3,7 +3,7 @@
 WHAT IT DOES
 ------------
 A person names videos that sit in the TRIAGE queue (a list file, or a project). Each one is taken back from the queue and run again from the
-segmentation step: the segmenter in use cuts it again (a precomputed result is used when it is valid, segmentation/core/records.py), and it continues through reach
+segmentation step: the TRIAL segmenter (tray-chain, 3.0.0) cuts it again (a precomputed result is used when it is valid, segmentation/core/records.py), and it continues through reach
 detection, outcomes, reach assignment, the quality check, the hand-score check and the review gate, and ends filed or in a queue again. For every video the command
 says what it did.
 
@@ -312,7 +312,7 @@ def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(
         prog="mousereach-rerun-from-segmentation",
-        description=("Take videos that wait in the TRIAGE queue back and run them again from the segmentation step: the segmenter in use cuts them again, then reach "
+        description=("Take videos that wait in the TRIAGE queue back and run them again from the segmentation step: the trial segmenter (3.0.0) cuts them again, then reach "
                      "detection, outcomes, reach assignment, the quality check, the hand-score check and the review gate run, and each video ends filed or in a queue "
                      "again. Answers a person already gave stay with the pellets their frames fall in; an answer whose frames no longer fall in one stretch is kept on "
                      "record and its pellet is asked again. With a watcher running on this machine the videos are queued for it; without one they are run now, by hand. "

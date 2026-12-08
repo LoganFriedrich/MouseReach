@@ -48,7 +48,7 @@ def test_a_video_without_a_segments_file_is_not_cut_inside_the_window(tmp_path, 
 
 def test_a_video_with_a_segments_file_loads_it_as_before(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "run_segmenter", lambda *a, **k: pytest.fail("the segmenter ran on the window's thread"))
-    (tmp_path / ("%s_segments.json" % STEM)).write_text(json.dumps({"boundaries": [10, 1800, 3600], "segmenter_version": "3.0.0", "overall_confidence": 0.9}), encoding="utf-8")
+    (tmp_path / ("%s_segments.json" % STEM)).write_text(json.dumps({"boundaries": [10, 1800, 3600], "segmenter_version": "2.2.4", "overall_confidence": 0.9}), encoding="utf-8")
     w = _window(tmp_path)
     rw.BoundaryReviewWidget._load_algorithm_boundaries(w)
-    assert w.boundaries == [10, 1800, 3600] and "v3.0.0" in w.status_label.text and w._cuts_missing is False
+    assert w.boundaries == [10, 1800, 3600] and "v2.2.4" in w.status_label.text and w._cuts_missing is False

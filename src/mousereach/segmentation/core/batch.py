@@ -27,9 +27,12 @@ ERROR_INFRASTRUCTURE = "infrastructure"
 ERROR_TO_A_PERSON = "to_a_person"
 
 # A person-started re-run from the segmentation step leaves this file beside the
-# video's other files (watcher/rerun_from_segmentation.py). While it is there, the
-# earlier answers of a person follow their frames onto the new cuts. The step that
-# cuts the video reads it and takes it away.
+# video's other files (watcher/rerun_from_segmentation.py). While it is there the
+# video is cut by the TRIAL segmenter (the only way a video reaches it besides the
+# setting and the environment variable, engine.selected_algorithm) and the earlier
+# answers of a person follow their frames onto the new cuts. The step that cuts the
+# video reads it and takes it away once its cuts are written (or a person's cuts
+# are found there); a step that broke leaves it, so the retry is the trial again.
 RERUN_MARKER_SUFFIX = "_rerun_from_segmentation.json"
 
 
@@ -89,7 +92,7 @@ def write_whole_video_span(dlc_path: Path, video_id: str, output_path: Path) -> 
                 'error': f"could not read the pose file: {e}",
                 'dlc_path': dlc_path, 'success': False}
     data = {
-        'segmenter_version': engine.segmenter_version(),
+        'segmenter_version': engine.segmenter_version(engine.ALGORITHM_MULTI),
         'segmenter_algorithm': WHOLE_VIDEO_ALGORITHM,
         'boundary_source': 'outcome_free_tray',
         'segmented_at': datetime.now().isoformat(),
@@ -149,16 +152,25 @@ def _rerun_marker(output_dir: Path, video_id: str) -> Path:
     return Path(output_dir) / f"{video_id}{RERUN_MARKER_SUFFIX}"
 
 
+def algorithm_for(output_dir: Path, video_id: str) -> Optional[str]:
+    """The segmenter this video is cut with when the step asks for it: the trial for a video a person ordered re-run from segmentation (its marker file is beside the
+    video), else None, which is the selected one (the current segmenter unless a setting or the environment variable says otherwise: engine.selected_algorithm)."""
+    return engine.ALGORITHM_TRAY_CHAIN if _rerun_marker(output_dir, video_id).is_file() else None
+
+
 def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
                    previous_cuts: Optional[Path] = None,
                    video_path: Optional[Path] = None) -> Dict:
     """
     Process a single DLC file.
 
-    THE SEGMENTER is the one segmentation.core.engine.run_segmenter runs (the
-    tray-chain segmenter unless a setting selects the older one for comparison);
-    ``video_path`` is the video it reads (default: the mp4 beside the pose).
-    Three outcomes, told apart by what happened, not by error text:
+    THE SEGMENTER is the one segmentation.core.engine.run_segmenter runs: the
+    current one (multi, 2.2.4) unless the video carries the marker of a
+    person-ordered re-run from segmentation (``algorithm_for``), or a setting or
+    the environment variable selects the trial (tray-chain, 3.0.0).
+    ``video_path`` is the video the trial reads (default: the mp4 beside the pose).
+    The trial has three outcomes, told apart by what happened, not by error text
+    (the current segmenter has the first and, as it always had, a failure):
 
       * it decided every cut of a full tray: the segments file is written and
         the result says success;
@@ -260,9 +272,9 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
             }
 
     try:
-        run = engine.run_segmenter(dlc_path, video_path)
+        run = engine.run_segmenter(dlc_path, video_path, algorithm=algorithm_for(output_dir, video_id))
         boundaries, diag = run.boundaries, run.diagnostics
-        if len(boundaries) < 2:
+        if len(boundaries) < 2 and run.source != 'multi':
             # Nothing placed that could be shown as a proposal: no segments file;
             # the video is cut by hand from the start (the fixer lists a bundle
             # with no segments file), with the reasons in the routing record.

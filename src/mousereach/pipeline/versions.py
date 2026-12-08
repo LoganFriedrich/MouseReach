@@ -41,12 +41,11 @@ def code_stamped_versions() -> dict:
     simply absent (never raises)."""
     out = {}
     try:
-        # The segmenter that RUNS (segmentation.core.engine: the tray-chain
-        # segmenter unless the setting selects the older one for comparison),
-        # not a module constant of one of them: the declaration drift check
-        # and the resume rules compare what is declared with what is stamped.
-        from mousereach.segmentation.core.engine import segmenter_version
-        out["segmenter"] = segmenter_version()
+        # The tool's own segmenter: the current one. The trial segmenter
+        # (segmentation.core.engine) is never the tool's declared version, even
+        # where a setting or the environment variable selects it.
+        from mousereach.segmentation.core.segmenter_multi import SEGMENTER_VERSION
+        out["segmenter"] = SEGMENTER_VERSION
     except Exception:
         pass
     try:
@@ -181,18 +180,18 @@ def get_current_versions(nas_root: Path = None, strict: bool = False) -> dict:
     return data
 
 
+# The segmenter versions the code itself keeps valid (the current segmenter's, and the one before it).
+SEGMENTER_VERSIONS_KEPT = ("2.2.3", "2.2.4")
+
+
 def compatible_versions_of(declared: dict, component: str) -> set:
     """The versions of ``component`` a declaration (or the code) names EXPLICITLY as acceptable beside the current one: the declaration's ``compatible_versions`` list,
-    plus the versions of the segmenter it replaced that the running code guarantees (segmentation.core.engine.COMPATIBLE_SEGMENTER_VERSIONS). Never raises.
+    plus the segmenter versions the code guarantees (SEGMENTER_VERSIONS_KEPT). Never raises.
 
     Whether an existing output is acceptable is NOT decided from this list alone: see version_acceptable (a floor, not an exact match)."""
     out = {str(v) for v in (((declared or {}).get('compatible_versions') or {}).get(component) or [])}
     if component == 'segmenter':
-        try:
-            from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS
-            out |= {str(v) for v in COMPATIBLE_SEGMENTER_VERSIONS}
-        except Exception:
-            pass
+        out |= set(SEGMENTER_VERSIONS_KEPT)
     return out
 
 
@@ -250,11 +249,7 @@ def floor_of(declared: dict, component: str):
     candidates = [((declared.get('versions') or {}).get(component))]
     candidates += list(((declared.get('compatible_versions') or {}).get(component)) or [])
     if component == 'segmenter':
-        try:
-            from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS
-            candidates += list(COMPATIBLE_SEGMENTER_VERSIONS)
-        except Exception:
-            pass
+        candidates += list(SEGMENTER_VERSIONS_KEPT)
     readable = [str(c) for c in candidates if c is not None and parse_version(c) is not None]
     if not readable:
         return None
@@ -282,16 +277,13 @@ def version_acceptable(declared: dict, component: str, have) -> bool:
 
 
 def update_current_versions(updates: dict, nas_root: Path = None,
-                            notes: str = None, compatible: dict = None) -> dict:
+                            notes: str = None) -> dict:
     """Update specific version fields in pipeline_versions.json.
 
     Args:
         updates: Dict of version fields to update (e.g. {'segmenter': '1.1.0'})
         nas_root: NAS root path (auto-detected if None)
         notes: Optional notes about this version bump
-        compatible: Optional {component: [versions]} added to the declaration's
-            ``compatible_versions`` (never removing what is there): the older
-            versions whose outputs stay valid beside the new one
 
     Returns:
         Updated versions dict
@@ -312,10 +304,6 @@ def update_current_versions(updates: dict, nas_root: Path = None,
     if 'versions' not in data:
         data['versions'] = {}
     data['versions'].update(updates)
-    if compatible:
-        held = data.setdefault('compatible_versions', {})
-        for component, versions in compatible.items():
-            held[component] = sorted({str(v) for v in (held.get(component) or [])} | {str(v) for v in versions})
 
     # Update metadata
     data['updated_at'] = datetime.now().isoformat()
@@ -337,24 +325,6 @@ def update_current_versions(updates: dict, nas_root: Path = None,
 
     logger.info(f"Updated pipeline_versions.json: {updates}")
     return data
-
-
-def declare_segmenter_version(nas_root: Path = None, notes: str = None) -> dict:
-    """The deploy step for a new segmenter: declare, in pipeline_versions.json, the
-    segmenter version the running code stamps and the older versions the code
-    guarantees compatible (segmentation.core.engine), and nothing else.
-
-    One explicit command (``mousereach-version-check --declare-segmenter``) over
-    update_current_versions. The code does not depend on it (compatible_versions_of
-    counts its own version current), but the declaration is what the drift check,
-    the version scan and every other node read, so it is declared at the deploy.
-    Returns the declaration written; raises when it cannot be written."""
-    from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS, segmenter_version
-    version = str(segmenter_version())
-    return update_current_versions(
-        {'segmenter': version}, nas_root=nas_root,
-        notes=notes or ("segmenter %s declared at deploy" % version),
-        compatible={'segmenter': [v for v in COMPATIBLE_SEGMENTER_VERSIONS if str(v) != version]})
 
 
 def initialize_versions(nas_root: Path = None) -> dict:

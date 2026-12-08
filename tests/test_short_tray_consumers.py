@@ -40,9 +40,11 @@ def test_a_machines_short_cuts_are_still_a_critical_flag_so_they_never_pass_unse
     assert len(flags) == 1 and flags[0].severity == "critical"
 
 
-def test_the_old_review_window_does_not_pad_or_cut_a_short_file(tmp_path):
+def test_the_old_review_window_does_not_pad_or_cut_a_short_file(tmp_path, monkeypatch):
     # segmentation/review_widget.py:_load_algorithm_boundaries (it padded to 21 and cut to 21)
     from mousereach.segmentation.review_widget import BoundaryReviewWidget
+    import mousereach.pipeline.versions as versions
+    monkeypatch.setattr(versions, "get_current_versions", lambda *a, **k: {})        # a file older than the running segmenter makes the window read the declaration: not the real one
     (tmp_path / ("%s_segments.json" % STEM)).write_text(json.dumps({"segmenter_version": "3.0.0", "boundaries": SHORT, "anomalies": [], "overall_confidence": 1.0}), encoding="utf-8")
 
     class _L:

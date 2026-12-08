@@ -1,6 +1,7 @@
-"""Version 3.0.0: the version scan leaves filed and queued videos alone, and a review return does not re-cut a video that was already segmented.
+"""The version scan leaves filed and queued videos alone, and a review return does not re-cut a video that was already segmented, whether the cuts were made by the
+current segmenter (2.2.4) or by the trial (3.0.0).
 
-Item 5 of the switch. Built under tmp_path with invented ids; the shared version index and the saved reviews are replaced as in test_version_scan_start_stage.py.
+Built under tmp_path with invented ids; the shared version index and the saved reviews are replaced as in test_version_scan_start_stage.py.
 """
 import json
 from types import SimpleNamespace
@@ -16,39 +17,26 @@ from mousereach.watcher.resume_point import current_start, restored_hold_start
 SCORER = "DLC_resnet50_TestModelshuffle1_100"
 STEM = "20990101_ABC0101_P1"
 OTHER = "20990101_ABC0102_P1"
-# the declaration AFTER the switch: the segmenter is 3.0.0 and the file lists no compatible version (the code itself guarantees 2.2.3 / 2.2.4)
-DECLARED = {"segmenter": "3.0.0", "reach_detector": "8.1.0", "outcome_detector": "6.1.0", "assignment": "2.1.0", "kinematic_extractor": "2.6.0", "dlc_scorer": SCORER}
+# the declaration: the tool's segmenter version stays 2.2.4 (the trial is never declared)
+DECLARED = {"segmenter": "2.2.4", "reach_detector": "8.1.0", "outcome_detector": "6.1.0", "assignment": "2.1.0", "kinematic_extractor": "2.6.0", "dlc_scorer": SCORER}
 OLD = {"segmenter": "2.2.4", "reach_detector": "8.1.0", "outcome_detector": "6.1.0", "assignment": "2.1.0", "kinematic_extractor": "2.6.0"}
 
 
-def test_the_running_code_stamps_3_0_0_and_the_declaration_check_sees_it():
-    assert versions.code_stamped_versions()["segmenter"] == "3.0.0"
+def test_the_running_code_stamps_the_current_segmenters_version_and_the_declaration_check_sees_no_drift(monkeypatch):
+    assert versions.code_stamped_versions()["segmenter"] == "2.2.4"
     assert [d for d in versions.declaration_drift({"versions": dict(DECLARED)}) if d[0] == "segmenter"] == []
-    drift = [d for d in versions.declaration_drift({"versions": dict(DECLARED, segmenter="2.2.4")}) if d[0] == "segmenter"]
-    assert drift == [("segmenter", "2.2.4", "3.0.0")]          # a declaration left behind is told, not hidden
-
-
-def test_the_version_the_old_segmenter_stamps_is_still_what_it_says(monkeypatch):
-    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "multi")
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")                  # the trial is never what the tool declares
     assert versions.code_stamped_versions()["segmenter"] == "2.2.4"
 
 
-def test_the_declaration_can_add_compatible_versions_without_losing_any(tmp_path):
-    (tmp_path / "pipeline_versions.json").write_text(json.dumps({"versions": {"segmenter": "2.2.4"}, "compatible_versions": {"segmenter": ["2.2.3"], "reach_detector": ["8.0.0"]}}))
-    out = versions.update_current_versions({"segmenter": "3.0.0"}, nas_root=tmp_path, notes="the tray-chain segmenter", compatible={"segmenter": ["2.2.3", "2.2.4"]})
-    assert out["versions"]["segmenter"] == "3.0.0"
-    assert out["compatible_versions"] == {"segmenter": ["2.2.3", "2.2.4"], "reach_detector": ["8.0.0"]}
-
-
-def test_the_code_guarantees_the_old_versions_even_before_the_declaration_says_so():
+def test_the_code_keeps_the_older_segmenter_versions_even_before_the_declaration_says_so():
     assert versions.compatible_versions_of({"versions": DECLARED}, "segmenter") >= {"2.2.3", "2.2.4"}
     assert versions.compatible_versions_of({"versions": DECLARED}, "reach_detector") == set()
     assert versions.compatible_versions_of({"compatible_versions": {"reach_detector": ["8.0.0"]}}, "reach_detector") == {"8.0.0"}
-    assert set(engine.COMPATIBLE_SEGMENTER_VERSIONS) == {"2.2.3", "2.2.4"}
 
 
-def test_an_older_segmenters_manifest_still_counts_as_current(tmp_path):
-    man = {"pipeline_versions": OLD, "dlc_model": {"dlc_scorer": SCORER}}
+def test_a_trial_cut_and_an_older_cut_both_count_as_current(tmp_path):
+    man = {"pipeline_versions": dict(OLD, segmenter="3.0.0"), "dlc_model": {"dlc_scorer": SCORER}}
     r = versions.compare_manifest_to_current(man, {"versions": DECLARED})
     assert r["is_current"] and r["compat_used"] == ["segmenter"] and r["stale_components"] == []
     older = versions.compare_manifest_to_current({"pipeline_versions": dict(OLD, segmenter="2.1.3"), "dlc_model": {"dlc_scorer": SCORER}}, {"versions": DECLARED})
@@ -83,7 +71,7 @@ def test_a_triage_return_with_the_old_cuts_resumes_at_the_checks_and_keeps_them(
     assert current_start(d1, STEM, "checks", declared, SCORER)[0] == "segmentation"
 
 
-def test_a_new_cut_of_the_tray_chain_is_current_too(tmp_path):
+def test_a_new_cut_of_the_trial_is_current_too(tmp_path):
     d = _folder(tmp_path, "3.0.0")
     assert current_start(d, STEM, "checks", {"versions": DECLARED}, SCORER)[0] == "checks"
 

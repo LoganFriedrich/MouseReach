@@ -9186,6 +9186,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
         After all steps complete, generates a processing manifest with provenance.
         """
         from mousereach.segmentation.core.batch import process_single as seg_single, add_validation_status
+        from mousereach.segmentation.core import batch as _seg_batch, engine as _seg_engine
         from mousereach.reach.core.batch import process_single as reach_single
         from mousereach.outcomes.core.batch import process_single as outcome_single
         from mousereach.assignment.run import assign_reaches_for_video
@@ -9354,13 +9355,17 @@ class ProcessingOrchestrator(BaseOrchestrator):
             _recomputed.append(stage)
 
         # --- Step 1: Segmentation ---
-        # The tray-chain segmenter reads the video as well as the pose
-        # (segmentation/core/engine.py), so a Pillar tray's video is beside the
-        # pose before the step starts, fetched as the outcome step fetches it;
-        # a video this node has not got is 'unresolvable' (a file that is not
-        # here), never a step that failed or a question for a person.
-        if _run_seg and not is_outcome_free_tray(video_id):
-            why = self._video_beside_pose(video_id, video_data.get('current_path'))
+        # The trial segmenter reads the video as well as the pose
+        # (segmentation/core/engine.py), and runs only for a video a person
+        # ordered re-run from segmentation (or where a setting selects it): then a
+        # Pillar tray's video is beside the pose before the step starts, fetched
+        # as the outcome step fetches it; a video this node has not got is
+        # 'unresolvable' (a file that is not here), never a step that failed or a
+        # question for a person. The current segmenter reads the pose only, so a
+        # normal run needs nothing fetched here.
+        if _run_seg and not is_outcome_free_tray(video_id) and _seg_engine.uses_trial(
+                _seg_batch.algorithm_for(self.processing_dir, video_id)):
+            why = self._video_beside_pose(video_id, video_data.get('current_path'), step='segmentation')
             if why:
                 self._park_for_missing_video(video_id, why, 'segmentation')
                 return
@@ -9592,7 +9597,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
             logger.warning(f"{video_id}: could not let go of the posed claim ({e})")
         logger.warning(f"{video_id}: {why}")
 
-    def _video_beside_pose(self, video_id: str, raw=None) -> Optional[str]:
+    def _video_beside_pose(self, video_id: str, raw=None, step: str = 'outcome') -> Optional[str]:
         """Put ``<video>.mp4`` in the processing folder beside the pose.
         None when it is there; else why it could not be (words for a person).
 
@@ -9609,11 +9614,11 @@ class ProcessingOrchestrator(BaseOrchestrator):
             found = None
             logger.warning(f"{video_id}: looking for the video failed ({e})")
         if found is None:
-            return (f"no {video_id}.mp4 on this node: the segmentation and outcome steps "
-                    f"need the video and do not run without it")
+            return (f"no {video_id}.mp4 on this node: the {step} step needs the "
+                    f"video for its checks and does not run without it")
         if not safe_copy(Path(found), local, verify=True):
             return f"{found} could not be copied beside the pose"
-        logger.info(f"{video_id}: video fetched from {found} for the outcome step")
+        logger.info(f"{video_id}: video fetched from {found} for the {step} step")
         return None
 
     def _resume_point(self, video_id: str, wanted: str, dlc_path) -> str:

@@ -19,7 +19,7 @@ VERSION = "v57a"        # mousereach.segmentation.v3.result.ALGORITHM_VERSION
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch):
-    monkeypatch.delenv("MOUSEREACH_SEGMENTER", raising=False)
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")      # the trial is the segmenter under test
     import mousereach.index as index
     monkeypatch.setattr(index.PipelineIndex, "load", lambda self: None, raising=False)
     monkeypatch.setattr(index.PipelineIndex, "save", lambda self: None, raising=False)

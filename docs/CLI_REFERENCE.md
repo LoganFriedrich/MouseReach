@@ -1953,7 +1953,7 @@ usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
                                           [videos ...]
 
 Take videos that wait in the TRIAGE queue back and run them again from the
-segmentation step: the segmenter in use cuts them again, then reach detection,
+segmentation step: the trial segmenter (3.0.0) cuts them again, then reach detection,
 outcomes, reach assignment, the quality check, the hand-score check and the
 review gate run, and each video ends filed or in a queue again. Answers a
 person already gave stay with the pellets their frames fall in; an answer
@@ -2433,23 +2433,14 @@ See docs/RECORDING_ISSUES.md.
 ### `mousereach-version-check`
 
 ```
-usage: mousereach-version-check [--mark] [--init] [--declare-segmenter]
+usage: mousereach-version-check [--mark] [--init]
 
 Compare each archived video's processing manifest with the declared current
 versions (pipeline_versions.json) and report which videos are out of date.
 
   --mark   Also mark outdated videos for reprocessing.
   --init   Create pipeline_versions.json from the installed code's versions.
-  --declare-segmenter   The deploy step for a new segmenter: declare in
-           pipeline_versions.json the segmenter version the installed code
-           stamps, and the older versions it keeps valid. Nothing else changes.
 ```
-
-`--declare-segmenter` (`pipeline/versions.py: declare_segmenter_version`, which calls
-`update_current_versions(..., compatible=...)`) writes the segmenter version the code
-stamps into the declaration. It is housekeeping, not a safety step: a forgotten declaration
-re-runs nothing (the rule for existing output is in `docs/PIPELINE_AS_BUILT.md`, "an
-existing output is kept when its version is at least the step's floor").
 
 ### `mousereach-reconcile`
 
