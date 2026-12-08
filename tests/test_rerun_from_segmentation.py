@@ -6,7 +6,6 @@ they follow their frames onto the new cuts; one whose frames no longer fall in o
 
 Built under tmp_path with invented ids, on the scratch pipeline of test_run_all_steps_runs_the_watcher.py (the algorithm steps are stand-ins).
 """
-import inspect
 import json
 
 import pytest
@@ -193,19 +192,46 @@ def test_the_command_says_for_each_video_what_it_did(queues, capsys):
     assert rr.main([]) == 1                                   # no video named: said, not guessed
 
 
-def test_the_command_and_the_button_are_one_function():
+def test_the_command_and_the_button_are_one_function(monkeypatch):
+    """the button's handler is called on a stand-in for the window: it hands the chosen names to rerun_from_segmentation and shows each result as summary_line says it"""
     import pathlib
+    from types import SimpleNamespace
     import mousereach.pipeline.batch_widget as bw
-    src = inspect.getsource(bw.UnifiedPipelineWidget.rerun)
-    assert "rerun_from_segmentation(" in src and "summary_line" in src
+    recs = [{"video": V, "did": "taken back and run by hand", "said": "taken back and run"}, {"video": "20990101_ABC9999_P1", "did": "refused", "said": "not in the triage queue"}]
+    asked = []
+    monkeypatch.setattr(rr, "rerun_from_segmentation", lambda ids, progress=None, preview=False: asked.append(list(ids)) or recs)
+    shown = []
+
+    class _Button:
+        enabled = None
+
+        def setEnabled(self, flag):
+            self.enabled = flag
+    fake = SimpleNamespace(_chosen_thread=None, _chosen_log=SimpleNamespace(append=shown.append), chosen_btn=_Button(), rerun_btn=_Button(),
+                           _chosen_relay=SimpleNamespace(line=SimpleNamespace(emit=shown.append), done=SimpleNamespace(emit=lambda: shown.append("DONE"))))
+    bw.UnifiedPipelineWidget.rerun(fake, [V, "20990101_ABC9999_P1"])
+    fake._chosen_thread.join(60)
+    assert asked == [[V, "20990101_ABC9999_P1"]]
+    assert [rr.summary_line(r) for r in recs] == [line for line in shown if line.startswith("[")]       # the same words the command prints
+    assert fake.rerun_btn.enabled is False and shown[-1] == "DONE"
     assert bw.RERUN_BUTTON_TEXT == "Re-run triage videos from segmentation..."
     toml = (pathlib.Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
     assert 'mousereach-rerun-from-segmentation = "mousereach.watcher.rerun_from_segmentation:main"' in toml
 
 
-def test_it_reuses_the_returns_take_back_and_the_chosen_runs_run():
-    src = inspect.getsource(rr)
-    assert "review_return._return_to_processing(" in src and "run_one.run_one_video(" in src and "resume_from=RESUME_AT" in src
+def test_it_reuses_the_returns_take_back_and_the_chosen_runs_run(queues, monkeypatch):
+    from mousereach.watcher import review_return, run_one
+    env = queues
+    _seen(env, monkeypatch)
+    triage_bundle(env)
+    _row(env, V, "triage")
+    took, ran = [], []
+    real_take, real_run = review_return._return_to_processing, run_one.run_one_video
+    monkeypatch.setattr(review_return, "_return_to_processing", lambda *a, **k: took.append((a[1], k.get("resume_from"))) or real_take(*a, **k))
+    monkeypatch.setattr(run_one, "run_one_video", lambda vid, progress=None: ran.append(vid) or real_run(vid, progress=progress))
+    out = rr.rerun_from_segmentation([V])
+    assert out[0]["did"] == "taken back and run by hand"
+    assert took == [(V, "segmentation")] and ran == [V]           # the return scan's own take-back, resumed at the segmentation step, then the chosen run's own run
     assert rr.RESUME_AT == "segmentation"
     from mousereach.segmentation.core import batch
     assert rr.MARKER_SUFFIX == batch.RERUN_MARKER_SUFFIX

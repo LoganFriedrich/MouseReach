@@ -53,7 +53,7 @@ def world(tmp_path, monkeypatch):
     import mousereach.watcher.review_gate as rg
     import mousereach.kinematics.core.feature_extractor as fe
     monkeypatch.setattr(sb, "process_single",
-                        lambda h5, output_dir=None: out(output_dir, "segments", {"boundaries": [1]}))
+                        lambda h5, output_dir=None, **kw: out(output_dir, "segments", {"boundaries": [1]}))
     monkeypatch.setattr(rb, "process_single",
                         lambda h5, seg, output_dir=None: out(output_dir, "reaches", {"segments": []}))
     monkeypatch.setattr(ob, "process_single",

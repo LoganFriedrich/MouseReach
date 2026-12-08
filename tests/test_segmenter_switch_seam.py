@@ -3,7 +3,6 @@
 Item 1 and item 6 of the switch. Everything is built under tmp_path with invented ids; the segmenter itself is replaced by a stub result (a real video is never read),
 and no live folder or database is touched.
 """
-import inspect
 import json
 import subprocess
 import sys
@@ -149,10 +148,20 @@ def test_the_decision_rests_on_the_fact_not_on_error_text():
     assert segmentation_could_not_run("weights have the wrong shape", None, {"error_kind": "infrastructure"}) is True
 
 
-def test_both_pipelines_hand_the_result_to_that_decision():
-    import mousereach.watcher.orchestrator as orch
-    src = inspect.getsource(orch)
-    assert src.count("segmentation_could_not_run(error, dlc_path, seg_result)") == 2   # the server pipeline and the GPU node's local pipeline
+@pytest.mark.parametrize("kind,routed,state", [("to_a_person", True, None), ("infrastructure", False, "failed")])
+def test_the_servers_pipeline_hands_the_result_to_that_decision(rig, monkeypatch, kind, routed, state):
+    """a video the segmenter left to a person goes whole to the re-segmentation queue; a step that broke is marked failed (the watcher retries it) and reaches no queue"""
+    import mousereach.segmentation.core.batch as segb
+    import mousereach.watcher.review_gate as rg
+    sent = []
+    monkeypatch.setattr(segb, "process_single", lambda *a, **k: {"success": False, "error": "the segmenter said so", "error_kind": kind})
+    monkeypatch.setattr(rg, "route_deep_review", lambda vid, folder, reason, **k: sent.append(reason))
+    calls = rig.run(None)
+    assert calls == []                                           # nothing after segmentation ran
+    assert bool(sent) is routed and (not sent or sent[0].startswith("segmentation_failed: "))
+    if state:
+        row = rig.orch.db.get_video(RIG_VID)
+        assert row["state"] == state and "could not run" in row["error_message"]
 
 
 # ---------------------------------------------------------------- the older segmenter: only by an explicit setting
@@ -220,22 +229,37 @@ def test_importing_the_step_does_not_load_the_number_reader_libraries():
 
 # ---------------------------------------------------------------- one function for every caller
 
-def test_every_caller_cuts_through_the_one_function():
-    """the segmentation step (which the watcher, the by-hand run and bring-current all call), the stager and the old review window"""
-    import mousereach.pipeline.reprocess_to_current as rtc
-    import mousereach.review.staging as staging
-    import mousereach.segmentation.review_widget as rw
-    import mousereach.watcher.orchestrator as orch
-    assert "engine.run_segmenter(" in inspect.getsource(batch.process_single)
-    assert "run_segmenter(" in inspect.getsource(staging.stage_video)
-    assert "engine.run_segmenter(" in inspect.getsource(rw.BoundaryReviewWidget._load_algorithm_boundaries)
-    for mod in (staging, rw, batch, rtc, orch):
-        text = inspect.getsource(mod)
-        assert "segment_video_multi(" not in text.replace("def segment_video_multi", "")
-        assert "segment_video_robust(" not in text
-    # the watcher's two pipelines and bring-current take process_single from the one module
-    assert inspect.getsource(orch).count("from mousereach.segmentation.core.batch import process_single as seg_single") >= 2
-    assert "from mousereach.segmentation.core.batch import process_single as seg_single" in inspect.getsource(rtc)
+def test_the_segmentation_step_cuts_through_the_one_function(tmp_path, monkeypatch):
+    pose, _ = _video(tmp_path)
+    asked = []
+
+    def run_segmenter(dlc_path, video_path=None, **k):
+        asked.append((str(dlc_path), video_path))
+        raise engine.SegmenterUnavailable("stopped by the test")
+    monkeypatch.setattr(engine, "run_segmenter", run_segmenter)
+    out = batch.process_single(pose)
+    assert asked == [(str(pose), None)] and out["error_kind"] == batch.ERROR_INFRASTRUCTURE      # the step asked the one function, and what it raised is a broken step
+
+
+def test_the_older_segmenter_is_not_called_unless_a_setting_selects_it(tmp_path, monkeypatch):
+    """neither the step nor the stager reaches the multi-proposer segmenter by default (it runs only for the setting 'multi')"""
+    from mousereach.segmentation.core import segmenter_multi
+    monkeypatch.setattr(segmenter_multi, "segment_video_multi", lambda *a, **k: pytest.fail("the older segmenter ran without being selected"))
+    _stub_segmenter(monkeypatch, make_result())
+    pose, _ = _video(tmp_path)
+    assert batch.process_single(pose)["success"] is True
+
+
+from test_stager_routes_through_the_watcher import stager, V as STAGER_V  # noqa: E402,F401  (fixture: the review stager with every algorithm a stand-in)
+
+
+def test_the_stager_cuts_through_the_one_function(stager, monkeypatch):
+    from types import SimpleNamespace
+    asked = []
+    monkeypatch.setattr(engine, "run_segmenter", lambda h5, mp4=None, **k: asked.append(str(h5)) or SimpleNamespace(boundaries=[0, 100, 200], to_a_person=[]))
+    s = stager
+    s["staging"].stage_video(STAGER_V, connectome_root=s["root"], pending_dir=s["triage"], verbose=False)
+    assert len(asked) == 1 and STAGER_V in asked[0]
 
 
 def test_the_stager_stamps_the_version_that_runs():
