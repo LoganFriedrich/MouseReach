@@ -226,10 +226,33 @@ RERUN_NOTE = (
     "again, then reaches, outcomes, causal reach, the quality check, the hand-score check "
     "and the review gate run, and each ends filed or in a queue again. Answers already "
     "given stay with the pellets their frames fall in; one whose frames no longer fall in "
-    "one stretch is kept on record and its pellet is asked again. Choose a project, or a "
-    "list file of video names. With the automatic watcher running the videos are queued "
+    "one stretch is kept on record and its pellet is asked again. Choose a project (every "
+    "video of it in the triage queue is taken back, after a question that says how many and "
+    "that offers Cancel first), or a list file of video names. With the automatic watcher running the videos are queued "
     "for it; otherwise they are run now. Same as: mousereach-rerun-from-segmentation."
 )
+
+def rerun_confirmation(n: int, what: str, by_project: bool) -> str:
+    """The question the re-run button asks before it takes anything back (see confirm_rerun).
+
+    ``what`` names the choice ("project X", "the list F"); ``by_project`` is True when a project was chosen, which takes back EVERY video of it that waits in the triage
+    queue (not a list of named videos), and the text says so."""
+    count = "%d video%s" % (n, "" if n == 1 else "s")
+    if by_project:
+        return ("Every video of %s that waits in the triage queue will be taken back from it and re-cut with the trial segmenter, then run again from segmentation: "
+                "%s in all. Answers already given stay with the pellets their frames fall in. Continue?" % (what, count))
+    return ("%s from %s will be taken back from the triage queue, re-cut with the trial segmenter and run again from segmentation. "
+            "Answers already given stay with the pellets their frames fall in. Continue?" % (count, what))
+
+
+def confirm_rerun(parent, n: int, what: str, by_project: bool, box=None) -> bool:
+    """Ask whether to go on (rerun_confirmation says what). Yes and Cancel are offered and Cancel is the default, so Enter changes nothing. True only on Yes.
+    ``box`` is the message box class (a test passes its own)."""
+    if box is None:
+        from qtpy.QtWidgets import QMessageBox as box
+    answer = box.question(parent, RERUN_BUTTON_TEXT, rerun_confirmation(n, what, by_project), box.Yes | box.Cancel, box.Cancel)
+    return answer == box.Yes
+
 
 # Shown under the two buttons (module docstring).
 SELECTION_NOTE = (
@@ -439,15 +462,16 @@ class UnifiedPipelineWidget(WatcherControlWidget):
 
     def _pick_and_rerun(self):
         """Ask which triage videos (a project, or a list file), say how many, then re-run them."""
-        from qtpy.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+        from qtpy.QtWidgets import QFileDialog, QInputDialog
         from mousereach.watcher import rerun_from_segmentation as rr
         project, ok = QInputDialog.getText(
             self, RERUN_BUTTON_TEXT,
             "Project (every triage video of that project). Leave empty to choose a list file of video names instead:")
         if not ok:
             return
+        by_project = bool(project.strip())
         try:
-            if project.strip():
+            if by_project:
                 ids = rr.triage_videos(project.strip())
                 what = "project %s" % project.strip()
             else:
@@ -462,10 +486,7 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         if not ids:
             self._chosen_log.append("[NOT DONE] no triage video found for %s." % what)
             return
-        if QMessageBox.question(
-                self, RERUN_BUTTON_TEXT,
-                "%d video(s) from %s will be taken back from the triage queue and run again from "
-                "segmentation. Continue?" % (len(ids), what)) != QMessageBox.Yes:
+        if not confirm_rerun(self, len(ids), what, by_project):
             return
         self.rerun(ids)
 
@@ -573,7 +594,7 @@ class UnifiedPipelineWidget(WatcherControlWidget):
 __all__ = ["UnifiedPipelineWidget", "run_the_pipeline_now", "run_pipeline_widget",
            "run_pipeline_allowed", "live_run_pipeline_widget", "RUN_PIPELINE_INTRO", "RUN_PIPELINE_BUTTON_TEXT",
            "RUN_CHOSEN_BUTTON_TEXT", "RERUN_BUTTON_TEXT", "RERUN_NOTE", "SELECTION_NOTE", "PRIORITY_INTRO",
-           "role_explanation", "chosen_summary_line"]
+           "role_explanation", "chosen_summary_line", "rerun_confirmation", "confirm_rerun"]
 
 
 def main():
