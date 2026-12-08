@@ -134,9 +134,21 @@ def live_run_pipeline_widget():
 
 def run_pipeline_widget(viewer=None):
     """The widget whose button runs the pipeline: the window's own Run
-    Pipeline tab when there is one; otherwise one is made (and docked into
-    ``viewer``'s window when a viewer is given)."""
+    Pipeline tab when there is one (built now, and brought to the front, if it
+    was not built yet); otherwise one is made (and docked into ``viewer``'s
+    window when a viewer is given)."""
     w = live_run_pipeline_widget()
+    if w is not None:
+        return w
+    # The window's own tab, not yet built (tabs build when first shown): the
+    # launcher builds THE one and brings it to the front. A second widget here
+    # would be a stray dock, and the tab opened later a third.
+    try:
+        from mousereach import launcher
+        w = launcher.open_tab("2")
+    except Exception:
+        logger.exception("could not open the Run Pipeline tab")
+        w = None
     if w is not None:
         return w
     w = UnifiedPipelineWidget(viewer)

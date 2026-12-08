@@ -58,6 +58,11 @@ KEY DESIGN DECISIONS
    dashboard counts the pipeline folders only when it is shown, so nothing
    scans the pipeline at launch.
 
+   The saved pipeline index (the list of videos per stage) is not refreshed at
+   launch. The screens that list videos from it (the ground-truth tool, the
+   legacy unified review widget) refresh it in the background when they open
+   (index/refresh.py).
+
 6. PANEL WIDTH: every tab is meant to be readable at the side panel's default
    width (a third of the window) with no horizontal scroll bar: text wraps, a
    long caption is shortened (the whole sentence is in its tooltip or a "?"
@@ -72,7 +77,7 @@ This file provides these CLI commands (defined in pyproject.toml):
 USAGE
 -----
     mousereach                              # Launch the four everyday tabs
-    mousereach path/to/video.mp4            # Launch with video pre-loaded
+    mousereach path/to/video.mp4            # Launch with the video shown in the viewer
     mousereach --reviews                    # Retired: prints a note, then opens the tabs
                                             # always present (review: Review Queues tab)
 
@@ -271,12 +276,13 @@ def _tab_builder(name, module_path, class_name, viewer, ctor_kwargs):
     return build
 
 
-def add_tabs(viewer, state, steps):
+def add_tabs(viewer, state, steps, front=None):
     """Add the four everyday tabs to the viewer's right dock, tabbed together,
     and the Advanced switch that adds three more.
 
-    Nothing is built here except the first tab (the one showing when the window
-    opens): the others are LazyTabs that build when first shown. The Advanced
+    Nothing is built here except the tab in front when the window opens (the
+    first one, or the tab ``front`` names: ``--step dashboard`` puts the
+    dashboard there): the others are LazyTabs that build when first shown. The Advanced
     tabs do not even have a dock until the switch is first turned on. Returns
     the TabSet (a list of Tab records, in tab order)."""
     from qtpy.QtCore import Qt
@@ -340,9 +346,14 @@ def add_tabs(viewer, state, steps):
     def set_advanced(on):
         advanced = [t for t in tabs if t.advanced]
         if on and not advanced and docks:
+            # Adding docks must not change which tab is in front: a tab is built
+            # when it is shown, and the new ones are not wanted yet.
+            in_front = next((t for t in tabs if t.dock.isVisible()), None)
             for entry in ADVANCED_TABS:
                 tab = add(entry, advanced=True)
                 main_window.tabifyDockWidget(docks[0], tab.dock)
+            if in_front is not None:
+                in_front.dock.raise_()
             advanced = [t for t in tabs if t.advanced]
         elif on:
             for t in advanced:
@@ -368,9 +379,40 @@ def add_tabs(viewer, state, steps):
     # The tab showing when the window opens is built now: a person is looking
     # at it.
     if docks:
-        tabs[0].lazy.build_now()
-        docks[0].raise_()
+        first = next((t for t in tabs if t.step_id == front), tabs[0])
+        first.lazy.build_now()
+        first.dock.raise_()
+        if first is not tabs[0]:
+            # The tab bar does not exist until the window has laid the docks
+            # out, so a raise made now can find nothing to select: raise again
+            # on the next turn of the event loop.
+            from qtpy.QtCore import QTimer
+            QTimer.singleShot(0, first.dock.raise_)
     return tabs
+
+
+def open_tab(step_id):
+    """The widget of this window's tab ``step_id``, built now if it is not
+    built yet, with its tab brought to the front; None when this process has
+    no such tab (no launcher window, or ``--step`` left it out).
+
+    WHY: something outside the tab (the dashboard's Run pipeline button) that
+    needs the tab's widget must use THE tab's widget. Making another one would
+    leave a second widget (and its timers) beside the tab, and a third when
+    the tab is opened later."""
+    ll = last_launch
+    if not ll:
+        return None
+    for tab in ll["tabs"]:
+        if tab.step_id == step_id:
+            try:
+                tab.dock.show()
+                tab.lazy.build_now()
+                tab.dock.raise_()
+            except RuntimeError:        # the window is closing
+                return None
+            return tab.lazy.widget
+    return None
 
 
 def _on_visibility(tab, visible):
@@ -480,9 +522,9 @@ def launch(video_path=None, steps=None):
         os.environ.setdefault('XDG_CACHE_HOME', os.path.join(local_cache, 'cache'))
         os.environ.setdefault('NAPARI_SETTINGS', os.path.join(local_cache, 'settings.yaml'))
 
-    # (The pipeline index is not refreshed here any more: only the GT Tool tab
-    # reads it, so the refresh runs when that tab is first shown --
-    # _refresh_pipeline_index.)
+    # (The pipeline index is not refreshed here: the few screens that list
+    # videos from it refresh it in the background when they open --
+    # index/refresh.py, ui/index_refresh.py.)
 
     # Progress feedback for slow imports
     tprint("Loading napari...", end=" ")
@@ -505,6 +547,8 @@ def launch(video_path=None, steps=None):
             print(f"Note: {tool} is not a tab any more. Open it with: {command}")
     if steps is not None:
         steps = [x for x in steps if x not in REMOVED_STEPS] or None
+    # The step tab asked for first is the one in front (--step dashboard).
+    front = next((x for x in (steps or []) if x in STEP_TABS), None)
     if steps is None:
         steps = ALL_STEPS
 
@@ -519,7 +563,7 @@ def launch(video_path=None, steps=None):
         print(REVIEW_STEPS_RETIRED)
 
     tprint("Adding tabs (a tab builds when it is first shown):")
-    tabs = add_tabs(viewer, state, steps)
+    tabs = add_tabs(viewer, state, steps, front=front)
 
     if not tabs:
         print("\nNo tools could be loaded!")

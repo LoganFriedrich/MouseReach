@@ -44,6 +44,16 @@ def launched_with_removed_steps(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
+def launched_dashboard_step(tmp_path_factory):
+    return run_probe(tmp_path_factory.mktemp("launch_dashboard"), steps=["dashboard"])
+
+
+@pytest.fixture(scope="module")
+def launched_with_a_video(tmp_path_factory):
+    return run_probe(tmp_path_factory.mktemp("launch_video"), mode="video")
+
+
+@pytest.fixture(scope="module")
 def launched_unconfigured(tmp_path_factory):
     return run_probe(tmp_path_factory.mktemp("launch_unconfigured"), mode="unconfigured")
 
@@ -100,6 +110,23 @@ def test_with_nothing_configured_the_setup_screen_opens_alone(launched_unconfigu
     assert "not configured yet" in report["stdout"]
 
 
+def test_step_dashboard_opens_with_the_dashboard_in_front(launched_dashboard_step):
+    report = launched_dashboard_step
+    assert "dashboard" in report["after_launch"]["built"]
+    assert report["in_front_at_launch"] == ["Pipeline Dashboard"]
+    assert report["tabs_at_launch"] == ["Review Queues", "Pipeline Dashboard", "Export results"]
+
+
+def test_without_a_step_review_queues_is_in_front(launched):
+    assert launched["in_front_at_launch"] == ["Review Queues"]
+
+
+def test_a_video_given_on_the_command_line_is_shown_in_the_viewer(launched_with_a_video):
+    report = launched_with_a_video
+    assert "20990101_ABC0101_P1" in report["layers"]
+    assert report["active_video"] == report["video"]
+
+
 # ------------------------------------------------------------ when built
 
 def test_only_the_first_tab_is_built_when_the_window_opens(launched):
@@ -131,6 +158,24 @@ def test_showing_a_tab_builds_it_and_imports_its_module(launched):
 def test_review_queues_counts_the_queues_after_it_is_drawn(launched):
     assert "review-queue-counts" in launched["after_launch"]["threads"]   # off the screen's thread
     assert launched["queues_counted"]
+
+
+def test_ticking_the_advanced_switch_builds_none_of_its_tabs(launched):
+    # each builds when it is actually shown (below), not when it is added
+    assert launched["built_after_advanced_on"] == ["queues"]
+
+
+def test_the_dashboards_run_button_uses_the_one_run_pipeline_tab(launched):
+    """Pressed before the Run Pipeline tab was ever shown, the button must make
+    the launcher build THE tab and use it: no second widget, no stray dock, and
+    showing the tab later builds nothing more."""
+    result = launched["run_pipeline"]
+    assert launched["run_tab_built_before"] is False
+    assert result["tab_built"] and result["is_the_tab_widget"]
+    assert result["same_widget_each_time"]
+    assert result["widgets_made"] == 1
+    assert result["stray_docks"] == []
+    assert result["run_pipeline_docks"] == ["Run Pipeline"]
 
 
 def test_every_tab_builds_when_asked(launched):

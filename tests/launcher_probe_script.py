@@ -14,6 +14,8 @@ mode "launch"  : run launcher.launch() offscreen, then look at what it built,
                  tab to measure it.
 mode "unconfigured" : run launcher.launch() with nothing configured and report
                  which windows opened.
+mode "video"   : run launcher.launch(video_path=...) on a tiny video file and
+                 report what the viewer holds.
 steps          : comma separated step ids for launch() (default: all).
 
 Prints one line, PROBE_JSON: {...}.
@@ -156,14 +158,22 @@ def checks():
         "threads": [n for n in started if n in WORKERS],
         "stdout": tee.text,
     }
-    first = tabs[0].lazy.widget
-    result["queues_counted"] = pump_until(lambda: "(counting...)" not in first._triage_count.text())
+    queues = next(t for t in tabs if t.step_id == "queues")
+    result["queues_counted"] = (
+        pump_until(lambda: "(counting...)" not in queues.lazy.widget._triage_count.text())
+        if queues.lazy.built else None)
+    from qtpy.QtWidgets import QTabBar
+    bars = [b for b in launcher.last_launch["viewer"].window._qt_window.findChildren(QTabBar)
+            if b.count() > 1]
+    result["in_front_at_launch"] = [b.tabText(b.currentIndex()) for b in bars]
 
     # The Advanced switch: off at launch, three tabs after the four when on.
     result["switch_checked_at_launch"] = tabs.switch.isChecked()
     tabs.switch.setChecked(True)
-    pump(0.3)
+    pump(0.5)
     result["advanced_on"] = names(tabs)
+    # ticking the switch builds none of the three tabs
+    result["built_after_advanced_on"] = [t.step_id for t in tabs if t.lazy.built]
     tabs.switch.setChecked(False)
     pump(0.3)
     result["advanced_off_again"] = names(tabs)
@@ -187,6 +197,26 @@ def checks():
             "built": pump_until(lambda: dash.lazy.built),
             "scans_started": pump_until(
                 lambda: len([n for n in started if n == "folder-scan"]) > threads_before),
+        }
+
+    # The dashboard's Run pipeline button before the Run Pipeline tab was shown:
+    # it must find THE tab's widget (building it), never make another.
+    run_tab = next((t for t in tabs if t.step_id == "2"), None)
+    if run_tab is not None:
+        from mousereach.pipeline import batch_widget
+        docks_before = viewer_dock_names()
+        result["run_tab_built_before"] = run_tab.lazy.built
+        w1 = batch_widget.run_pipeline_widget(ll["viewer"])
+        w2 = batch_widget.run_pipeline_widget(ll["viewer"])
+        run_tab.dock.visibilityChanged.emit(True)          # the tab shown later
+        pump(0.5)
+        result["run_pipeline"] = {
+            "same_widget_each_time": w1 is w2,
+            "is_the_tab_widget": w1 is run_tab.lazy.widget,
+            "tab_built": run_tab.lazy.built,
+            "widgets_made": len([r for r in batch_widget._LIVE_WIDGETS if r() is not None]),
+            "stray_docks": [n for n in viewer_dock_names() if n not in docks_before],
+            "run_pipeline_docks": [n for n in viewer_dock_names() if n == "Run Pipeline"],
         }
 
     # Every tab built, measured.
@@ -225,6 +255,17 @@ def checks():
     result["panel_default"] = launcher_default_width()
 
 
+def viewer_dock_names():
+    return list(launcher.last_launch["viewer"].window._dock_widgets)
+
+
+def video_checks():
+    viewer = launcher.last_launch["viewer"]
+    pump(4.0)
+    result["layers"] = [l.name for l in viewer.layers]
+    result["active_video"] = str(launcher.last_launch["state"].active_video_path)
+
+
 def unconfigured_checks():
     viewer = napari.current_viewer()
     result["setup_docks"] = list(viewer.window._dock_widgets)
@@ -240,6 +281,8 @@ def fake_run(*a, **k):
     try:
         if mode == "unconfigured":
             unconfigured_checks()
+        elif mode == "video":
+            video_checks()
         else:
             checks()
     except Exception as e:     # reported, not swallowed
@@ -248,6 +291,16 @@ def fake_run(*a, **k):
 
 
 napari.run = fake_run
-launcher.launch(steps=steps)
+video = None
+if mode == "video":
+    import cv2
+    import numpy as np
+    video = J("20990101_ABC0101_P1.mp4")
+    out = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"mp4v"), 30, (64, 48))
+    for i in range(12):
+        out.write(np.full((48, 64, 3), i * 10, np.uint8))
+    out.release()
+    result["video"] = video
+launcher.launch(video_path=video, steps=steps)
 sys.stdout = tee.real
 print("PROBE_JSON:" + json.dumps(result))

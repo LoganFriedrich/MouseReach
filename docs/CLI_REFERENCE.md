@@ -146,6 +146,11 @@ KEY DESIGN DECISIONS
    dashboard counts the pipeline folders only when it is shown, so nothing
    scans the pipeline at launch.
 
+   The saved pipeline index (the list of videos per stage) is not refreshed at
+   launch. The screens that list videos from it (the ground-truth tool, the
+   legacy unified review widget) refresh it in the background when they open
+   (index/refresh.py).
+
 6. PANEL WIDTH: every tab is meant to be readable at the side panel's default
    width (a third of the window) with no horizontal scroll bar: text wraps, a
    long caption is shortened (the whole sentence is in its tooltip or a "?"
@@ -160,7 +165,7 @@ This file provides these CLI commands (defined in pyproject.toml):
 USAGE
 -----
     mousereach                              # Launch the four everyday tabs
-    mousereach path/to/video.mp4            # Launch with video pre-loaded
+    mousereach path/to/video.mp4            # Launch with the video shown in the viewer
     mousereach --reviews                    # Retired: prints a note, then opens the tabs
                                             # always present (review: Review Queues tab)
 
