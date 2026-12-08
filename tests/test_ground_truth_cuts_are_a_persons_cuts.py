@@ -69,11 +69,12 @@ def test_segmentation_writes_ground_truth_cuts_over_the_segmenters(tmp_path, mon
     _write(tmp_path / f"{V}_unified_ground_truth.json", _gt(GT))
 
     # The segmenter runs as usual, writing the algorithm's cuts ...
-    monkeypatch.setattr(batch, "segment_video_multi",
-                        lambda p: (ALGO, type("D", (), {"interval_cv": 0.0, "anomalies": []})()))
-    monkeypatch.setattr(batch, "save_segmentation",
-                        lambda b, d, out, previous_from=None: _write(
-                            out, {"boundaries": list(b), "segmenter_version": "9.9.9",
+    from types import SimpleNamespace
+    monkeypatch.setattr(batch.engine, "run_segmenter", lambda p, mp4=None, **k: SimpleNamespace(
+        boundaries=ALGO, to_a_person=[], diagnostics=type("D", (), {"interval_cv": 0.0, "anomalies": []})()))
+    monkeypatch.setattr(batch.engine, "save_run",
+                        lambda run, out, previous_from=None, answers_by_frames=False: _write(
+                            out, {"boundaries": list(run.boundaries), "segmenter_version": "9.9.9",
                                   "video_name": V}))
     dlc = tmp_path / f"{V}DLC_model.h5"
     dlc.write_bytes(b"")

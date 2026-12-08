@@ -90,7 +90,8 @@ def segment(monkeypatch, tmp_path):
                         raising=False)
 
     def run(cuts, folder, **kw):
-        monkeypatch.setattr(segb, "segment_video_multi", lambda p: (list(cuts), _diag(cuts)))
+        monkeypatch.setattr(segb.engine, "run_segmenter", lambda p, mp4=None, **k: segb.engine.SegmenterRun(
+            boundaries=list(cuts), diagnostics=_diag(cuts), version="9.9.9", algorithm="test"))
         result = segb.process_single(folder / f"{VID}DLC_x.h5", **kw)
         assert result["success"], result
         return json.loads((folder / f"{VID}_segments.json").read_text(encoding="utf-8"))

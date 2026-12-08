@@ -834,10 +834,12 @@ class BoundaryReviewWidget(QWidget):
         # version, so every current file was flagged OUTDATED against a "current
         # version" older than itself.
         try:
-            from mousereach.segmentation.core.segmenter_multi import SEGMENTER_VERSION
-            current_version = SEGMENTER_VERSION
+            from mousereach.segmentation.core.engine import (
+                segmenter_version, COMPATIBLE_SEGMENTER_VERSIONS)
+            current_version = segmenter_version()
         except ImportError:
             current_version = None
+            COMPATIBLE_SEGMENTER_VERSIONS = ()
         
         # Extract video_id from video path (handle both mp4 and h5 loading)
         video_id = self.video_path.stem
@@ -889,7 +891,8 @@ class BoundaryReviewWidget(QWidget):
                 file_version = data.get('segmenter_version', '1.0.0')
 
                 # Check if outdated
-                if current_version and file_version != current_version:
+                if (current_version and file_version != current_version
+                        and file_version not in COMPATIBLE_SEGMENTER_VERSIONS):
                     from napari.utils.notifications import show_warning
                     show_warning(f"Segments file is outdated (v{file_version} vs v{current_version}). Re-run with: mousereach-segment -i <dir>")
                     self.status_label.setText(f"⚠ OUTDATED v{file_version} - {seg_file.name}")
@@ -918,17 +921,25 @@ class BoundaryReviewWidget(QWidget):
             self._update_anomaly_list()
             return
         
-        # No pre-computed file - try running robust segmenter
+        # No pre-computed file - run the segmenter the tool uses everywhere
+        # (segmentation.core.engine: the same one the segmentation step runs). It
+        # reads the video as well as the pose and takes minutes, so the window says
+        # so; a video it leaves to a person still shows the cuts it placed.
         try:
-            from mousereach.segmentation.core.segmenter_robust import segment_video_robust, print_diagnostics
-            
-            print(f"\nNo pre-computed segments found, running robust segmenter...")
-            boundaries, diag = segment_video_robust(self.dlc_path)
-            self.boundaries = boundaries
+            from mousereach.segmentation.core import engine
 
-            print_diagnostics(diag)
+            print("No pre-computed segments found, running the segmenter (this takes a few minutes)...")
+            self.status_label.setText("Segmenting the video (a few minutes)...")
+            run = engine.run_segmenter(
+                self.dlc_path,
+                self.video_path if str(self.video_path).lower().endswith(".mp4") else None)
+            boundaries, diag = run.boundaries, run.diagnostics
+            self.boundaries = list(boundaries)
+            if run.to_a_person:
+                from napari.utils.notifications import show_warning
+                show_warning("The segmenter left this to you: " + "; ".join(run.to_a_person)[:300])
 
-            confidence = np.mean(diag.boundary_confidences)
+            confidence = np.mean(diag.boundary_confidences) if diag.boundary_confidences else 0.0
             n_anomalies = len(diag.anomalies)
 
             status = f"Computed: {diag.n_primary_candidates} detections, conf={confidence:.2f}"
@@ -972,9 +983,8 @@ class BoundaryReviewWidget(QWidget):
             self.boundaries = [int((i + 1) * interval) for i in range(21)]
             self.status_label.setText("Using evenly spaced defaults")
         
-        while len(self.boundaries) < 21:
-            self.boundaries.append(self.n_frames - 100)
-        self.boundaries = self.boundaries[:21]
+        # No padding and no truncating to 21: a tray that stopped early has
+        # fewer cuts, and cuts the window invented would pass for the segmenter's.
         
         # Store original for change tracking
         self._original_boundaries = self.boundaries.copy()
@@ -1080,7 +1090,7 @@ class BoundaryReviewWidget(QWidget):
     
     def _next_boundary(self):
         """Go to next boundary."""
-        if self.current_boundary_idx < 20:
+        if self.current_boundary_idx < len(self.boundaries) - 1:
             self.current_boundary_idx += 1
             self._update_current_boundary_display()
             self._jump_to_current_boundary()
@@ -1171,12 +1181,12 @@ class BoundaryReviewWidget(QWidget):
         
         if idx == 0:
             desc = "End of garbage_pre / Start of SA1"
-        elif idx == 20:
-            desc = "End of SA20 / Start of garbage_post"
+        elif idx == len(self.boundaries) - 1:
+            desc = f"End of SA{idx} / Start of garbage_post"
         else:
             desc = f"SA{idx} → SA{idx + 1}"
         
-        self.current_bound_label.setText(f"Boundary {idx + 1}/21: {desc}")
+        self.current_bound_label.setText(f"Boundary {idx + 1}/{len(self.boundaries)}: {desc}")
         
         # Highlight in list
         self.bounds_list.setCurrentRow(idx)
@@ -1216,8 +1226,8 @@ class BoundaryReviewWidget(QWidget):
 
             if i == 0:
                 label = f"B1 (→SA1)"
-            elif i == 20:
-                label = f"B21 (SA20→)"
+            elif i == len(self.boundaries) - 1:
+                label = f"B{i+1} (SA{i}→)"
             else:
                 label = f"B{i+1} (SA{i}→{i+1})"
 

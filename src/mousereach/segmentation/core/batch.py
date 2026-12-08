@@ -18,9 +18,19 @@ from datetime import datetime
 import json
 import shutil
 
-from .segmenter_robust import save_segmentation
-from .segmenter_multi import segment_video_multi, SEGMENTER_VERSION
+from . import engine
 from mousereach.config import is_outcome_free_tray
+
+# Said by process_single in its result ('error_kind') so the step that called it can
+# tell a step that broke from a video that is left to a person (see below).
+ERROR_INFRASTRUCTURE = "infrastructure"
+ERROR_TO_A_PERSON = "to_a_person"
+
+# A person-started re-run from the segmentation step leaves this file beside the
+# video's other files (watcher/rerun_from_segmentation.py). While it is there, the
+# earlier answers of a person follow their frames onto the new cuts. The step that
+# cuts the video reads it and takes it away.
+RERUN_MARKER_SUFFIX = "_rerun_from_segmentation.json"
 
 
 def find_dlc_files(input_dir: Path) -> List[Path]:
@@ -79,7 +89,7 @@ def write_whole_video_span(dlc_path: Path, video_id: str, output_path: Path) -> 
                 'error': f"could not read the pose file: {e}",
                 'dlc_path': dlc_path, 'success': False}
     data = {
-        'segmenter_version': SEGMENTER_VERSION,
+        'segmenter_version': engine.segmenter_version(),
         'segmenter_algorithm': WHOLE_VIDEO_ALGORITHM,
         'boundary_source': 'outcome_free_tray',
         'segmented_at': datetime.now().isoformat(),
@@ -135,10 +145,35 @@ def _ground_truth_cuts(output_path: Path, video_id: str) -> Optional[Dict]:
             'applied_ground_truth_cuts': True}
 
 
+def _rerun_marker(output_dir: Path, video_id: str) -> Path:
+    return Path(output_dir) / f"{video_id}{RERUN_MARKER_SUFFIX}"
+
+
 def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
-                   previous_cuts: Optional[Path] = None) -> Dict:
+                   previous_cuts: Optional[Path] = None,
+                   video_path: Optional[Path] = None) -> Dict:
     """
     Process a single DLC file.
+
+    THE SEGMENTER is the one segmentation.core.engine.run_segmenter runs (the
+    tray-chain segmenter unless a setting selects the older one for comparison);
+    ``video_path`` is the video it reads (default: the mp4 beside the pose).
+    Three outcomes, told apart by what happened, not by error text:
+
+      * it decided every cut of a full tray: the segments file is written and
+        the result says success;
+      * it left a boundary to a person, or found fewer presentations than a full
+        tray: the segments file is still written -- the boundaries it placed,
+        each marked decided or not (``boundary_decisions``) -- and the result
+        says ``success: False, error_kind: "to_a_person"``. The caller sends the
+        WHOLE video to the re-segmentation queue with that file in its bundle; the
+        fix-segmentation tool shows the placed boundaries as proposals and the
+        doubtful ones marked (review/resegmented.boundary_marks);
+      * it could not run (video or pose unreadable, a fitted file or library
+        missing, the worker killed or out of time): nothing is written and the
+        result says ``success: False, error_kind: "infrastructure"``. That is a
+        fact about the machine, not about the video: the caller marks the step
+        failed and the watcher's retry runs it again; it never reaches a queue.
 
     previous_cuts: the video's earlier segments file when it is not the
     one at the output path (bring-current segments into an empty work folder
@@ -154,6 +189,13 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
     # Extract video ID
     video_id = dlc_path.stem.split("DLC")[0]
     output_path = output_dir / f"{video_id}_segments.json"
+    marker = _rerun_marker(output_dir, video_id)
+
+    def _consume_marker():
+        try:
+            marker.unlink()
+        except OSError:
+            pass
 
     # Easy and Flat trays are not segmented (pellets are presented on them,
     # but which pellet a reach went to does not matter). The whole video is
@@ -165,6 +207,7 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
     # held the session for a person. Checked before the human-boundary rule
     # below: a hand-set cut on one of these is no more used than a machine one.
     if is_outcome_free_tray(video_id):
+        _consume_marker()
         return write_whole_video_span(dlc_path, video_id, output_path)
 
     # A human-corrected segmentation is a fact about the video, not a stale
@@ -178,6 +221,7 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
             with open(output_path, 'r') as f:
                 existing = json.load(f)
             if existing.get('boundary_source') == 'human':
+                _consume_marker()       # a person's cuts are final: nothing is re-cut
                 # A person's cuts are kept -- unless the video's ground truth
                 # holds newer cuts a person determined (_ground_truth_cuts).
                 applied = _ground_truth_cuts(output_path, video_id)
@@ -198,11 +242,26 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
             pass  # unreadable file -> fall through and re-segment
 
     try:
-        boundaries, diag = segment_video_multi(dlc_path)
-        save_segmentation(boundaries, diag, output_path,
-                          previous_from=(previous_cuts if previous_cuts and not output_path.exists()
-                                         else None))
-        
+        run = engine.run_segmenter(dlc_path, video_path)
+        boundaries, diag = run.boundaries, run.diagnostics
+        if len(boundaries) < 2:
+            # Nothing placed that could be shown as a proposal: no segments file;
+            # the video is cut by hand from the start (the fixer lists a bundle
+            # with no segments file), with the reasons in the routing record.
+            applied = _ground_truth_cuts(output_path, video_id)
+            if applied:
+                return dict(applied, dlc_path=dlc_path)
+            return {
+                'video_name': video_id, 'status': 'failed',
+                'error': engine.describe_to_a_person(run) if run.to_a_person else "the segmenter placed no cut",
+                'error_kind': ERROR_TO_A_PERSON, 'to_a_person': list(run.to_a_person),
+                'dlc_path': dlc_path, 'success': False,
+            }
+        engine.save_run(run, output_path,
+                        previous_from=(previous_cuts if previous_cuts and not output_path.exists() else None),
+                        answers_by_frames=marker.is_file())
+        _consume_marker()           # consumed: the cuts it asked for are written
+
         # A person's cuts from the ground-truth tool replace the segmenter's
         # (_ground_truth_cuts says why). Done after the segmenter has written
         # its file, so the file keeps the segmenter's diagnostics and the
@@ -211,10 +270,28 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
         if applied:
             return dict(applied, dlc_path=dlc_path)
 
+        if run.to_a_person:
+            # The segmenter did not decide this video (engine.SegmenterRun.
+            # to_a_person): a question about the video, so it goes to a person,
+            # whole, with the boundaries it placed in its bundle.
+            return {
+                'video_name': video_id,
+                'status': 'failed',
+                'error': engine.describe_to_a_person(run),
+                'error_kind': ERROR_TO_A_PERSON,
+                'to_a_person': list(run.to_a_person),
+                'n_boundaries': len(boundaries),
+                'interval_cv': diag.interval_cv,
+                'anomalies': diag.anomalies,
+                'output_file': str(output_path),
+                'dlc_path': dlc_path,
+                'success': False,
+            }
+
         # Categorize based on what actually matters:
-        # - Did we find exactly 21 boundaries?
+        # - Did we find a full tray (21 boundaries)?
         # - Are the intervals reasonably consistent?
-        has_21 = len(boundaries) == 21
+        has_21 = len(boundaries) == engine.N_PELLETS + 1
         reasonable_cv = diag.interval_cv < 0.3  # ~500 frame variance OK
         
         if has_21 and reasonable_cv:
@@ -243,13 +320,23 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
         applied = _ground_truth_cuts(output_path, video_id)
         if applied:
             return dict(applied, dlc_path=dlc_path)
-        return {
+        # An exception here is a step that broke, not a decision about the
+        # video: engine.SegmenterUnavailable says so for the segmenter, and an
+        # error reading or writing a file is the same kind of fact. Either way
+        # the video stays where the pipeline picks it up again (the caller marks
+        # the step failed; the watcher retries it). An exception of the older
+        # segmenter (kept for comparison) says nothing of the kind, and the
+        # caller decides on the facts it always did (segmentation_could_not_run).
+        out = {
             'video_name': video_id,
             'status': 'failed',
             'error': str(e),
             'dlc_path': dlc_path,
             'success': False
         }
+        if isinstance(e, (engine.SegmenterUnavailable, OSError)):
+            out['error_kind'] = ERROR_INFRASTRUCTURE
+        return out
 
 
 def process_batch(
@@ -296,7 +383,7 @@ def process_batch(
         return {'total': 0, 'good': 0, 'warning': 0, 'failed': 0, 'videos': []}
 
     if verbose:
-        print(f"Segmenter version: {SEGMENTER_VERSION}")
+        print(f"Segmenter version: {engine.segmenter_version()}")
         print(f"Output: {output_dir}")
         print("-" * 60)
 

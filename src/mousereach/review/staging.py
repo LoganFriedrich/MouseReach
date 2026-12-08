@@ -331,8 +331,7 @@ def stage_video(
     _neutralize_pipeline_side_effects()  # no local index / DB writes; parallel-safe
 
     # Imports are local so the module loads even if a dependency is unavailable.
-    from mousereach.segmentation.core.segmenter_multi import segment_video_multi
-    from mousereach.segmentation.core.segmenter_robust import save_segmentation
+    from mousereach.segmentation.core import engine as seg_engine
     from mousereach.reach.core.span_to_reaches import detect_video_reaches
     from mousereach.reach.core.reach_detector import ReachDetector
     from mousereach.outcomes.v6_cascade import detect_outcomes_v6_cascade
@@ -491,8 +490,15 @@ def stage_video(
             }, indent=2), encoding="utf-8")
         elif _human_seg is None:
             log("segment...")
-            boundaries, diagnostics = segment_video_multi(h5)
-            save_segmentation(boundaries, diagnostics, seg_out)
+            # The same segmenter, version stamp and hand-over as the segmentation
+            # step (segmentation.core.engine). A bundle is built for a person to
+            # look at, so a video the segmenter left to a person is staged all the
+            # same, with its cuts marked; a segmenter that could not run raises
+            # (SegmenterUnavailable) and nothing is staged.
+            seg_run = seg_engine.run_segmenter(h5, mp4)
+            seg_engine.save_run(seg_run, seg_out)
+            if seg_run.to_a_person:
+                log("the segmenter left it to a person: " + "; ".join(seg_run.to_a_person))
 
         # 2. REACH DETECTION (v8.1.0 w=0.7 model4.0) -- reads pose + segments, no gate
         log("detect reaches...")
@@ -623,7 +629,8 @@ def _build_manifest(*, stem: str, mp4: Path, h5: Path,
     transparently under ``segmenter_version_json_field``.
     """
     try:
-        from mousereach.segmentation.core.segmenter_multi import SEGMENTER_VERSION as _seg_v
+        from mousereach.segmentation.core.engine import segmenter_version as _segmenter_version
+        _seg_v = _segmenter_version()
     except Exception:
         _seg_v = seg_doc.get("segmenter_version")
     try:

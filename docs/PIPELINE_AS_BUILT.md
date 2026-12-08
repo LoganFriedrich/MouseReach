@@ -455,6 +455,10 @@ A periodic job copies the configured folders (backup.sync_dirs, or the built-in 
 
 ---
 
+## the tray-chain segmenter is the segmenter; a video it leaves to a person goes to re-segmentation whole
+
+The segmentation step (`segmentation/core/batch.py: process_single`) asks `segmentation/core/engine.py: run_segmenter` and no longer calls the multi-proposer segmenter (kept for comparison; selected only by the setting `segmentation.algorithm: "multi"`). Version `3.0.0`, declared compatible with `2.2.3` and `2.2.4` (`pipeline/versions.py: compatible_versions_of`), so a video already segmented -- in a queue, held for hand scores, or filed -- is not re-cut by a review return, a restored hold or the version scan. The result tells the caller which of two things happened as a fact, not as error text: `error_kind: "infrastructure"` (the step broke: the watcher marks it failed and its retry runs it again, never a queue entry) or `error_kind: "to_a_person"` (the segmenter ran and left a boundary to a person, or the tray had fewer presentations than a full tray: the WHOLE video goes to deep review with the cuts it placed in its bundle, `orchestrator.segmentation_could_not_run`). Both of the watcher's pipelines (`_run_pipeline` on the processing machine, `_run_local_pipeline` on a GPU node set to analyse) and the by-hand run take this one path.
+
 ## Segmentation now says when it forced the answer
 
 The segmenter emits exactly 21 boundaries every time. That count is hard-coded

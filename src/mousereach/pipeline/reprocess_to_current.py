@@ -495,9 +495,12 @@ def _reprocess_video_to_current(video_id, dlc_h5, video_file, work_dir, *,
         _filed_cuts = (Path(video_dir) / f"{video_id}_segments.json") if video_dir is not None else None
         if _filed_cuts is not None and not _filed_cuts.is_file():
             _filed_cuts = None
+        # The tray-chain segmenter reads the video as well as the pose (the work
+        # folder holds only the pose): it is given the video the run found.
+        _seg_kw = {"video_path": video_file} if video_file else {}
         _step("segmentation", lambda: (
-            seg_single(work_h5, output_dir=work_dir, previous_cuts=_filed_cuts)
-            if _filed_cuts is not None else seg_single(work_h5, output_dir=work_dir)))
+            seg_single(work_h5, output_dir=work_dir, previous_cuts=_filed_cuts, **_seg_kw)
+            if _filed_cuts is not None else seg_single(work_h5, output_dir=work_dir, **_seg_kw)))
         _step("reach", lambda: reach_single(work_h5, seg_path, output_dir=work_dir))
         _step("outcome", lambda: outcome_single(work_h5, seg_path, reach_path,
                                                 output_dir=work_dir, video_dir=video_dir))

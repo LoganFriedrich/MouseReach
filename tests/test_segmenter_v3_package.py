@@ -120,7 +120,12 @@ def test_the_thread_caps_of_the_tool_are_set_before_the_package_loads_numpy():
     assert "CAP 2" in out
 
 
-def test_nothing_in_the_tool_calls_the_package_yet():
+# The tool reaches the package through its seam only (segmentation/core/engine.py runs it in the worker, segmentation/worker.py is that worker, core/records.py reads the
+# types of its results); no other module imports it.
+THE_SEAM = {"mousereach/segmentation/core/engine.py", "mousereach/segmentation/core/records.py", "mousereach/segmentation/worker.py"}
+
+
+def test_only_the_seam_of_the_tool_calls_the_package():
     hits = []
     for p in SRC.rglob("*.py"):
         if PACKAGE in p.parents or "__pycache__" in p.parts:
@@ -128,7 +133,7 @@ def test_nothing_in_the_tool_calls_the_package_yet():
         text = p.read_text(encoding="utf-8", errors="replace")
         if re.search(r"segmentation\.v3\b|segmentation import v3\b", text):
             hits.append(p.relative_to(SRC).as_posix())
-    assert not hits, "the package is not active: " + ", ".join(hits)
+    assert set(hits) == THE_SEAM, "the package is reached through its seam only: " + ", ".join(sorted(hits))
 
 
 def test_the_fitted_files_load():

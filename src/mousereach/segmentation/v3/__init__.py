@@ -3,8 +3,9 @@
     from mousereach.segmentation.v3 import segment_video
     result = segment_video(video_path, pose_path)
 
-This package is NOT active: nothing in the tool calls it yet. The tool's segmentation still runs through segmentation.core (segmenter_multi). The package stands on its own so that the
-switch (the three callers, the version stamps, the hand-over of videos the chain leaves to a person) can be made as a change of its own.
+This package is the segmenter the tool uses (version 3.0.0). The tool does not call segment_video directly: every caller asks mousereach.segmentation.core.engine.run_segmenter,
+which runs it in a worker process under a time limit (mousereach.segmentation.worker), uses a precomputed result when one is proven to be the same code on the same files
+(mousereach.segmentation.core.records), turns the result into cuts for the segments file and says whether the video is the segmenter's to decide or a person's.
 
 What is here
     api.py          segment_video(video_path, pose_path, work_dir=None, config=None) -> SegmentResult
@@ -22,7 +23,7 @@ Remaining work (stages are modules called by the runner, not yet functions of th
     - the stages are started one after the other with their module state dropped in between (runner.purge): some of them patch other stage modules when imported, and each
       reads its label from sys.argv at import; both go with the arguments above.
     - the number literals of the tray (20 pellets, 21 number classes of the reader) outside apparatus.py, result.py and the classification in stages/seg_report_steps.py.
-    - one call at a time per process; the tool runs it in a worker process of its own with a time limit (not part of this package yet).
+    - one call at a time per process; the tool runs it in a worker process of its own with a time limit (mousereach.segmentation.core.engine).
 """
 from .api import segment_video
 from .config import Config

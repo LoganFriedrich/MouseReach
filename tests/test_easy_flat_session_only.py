@@ -80,7 +80,7 @@ def test_easy_or_flat_is_one_whole_video_span(tmp_path, human):
     assert doc["boundaries"] == [0]
     assert doc["total_frames"] == 300
     assert doc["segmenter_algorithm"] == seg_batch.WHOLE_VIDEO_ALGORITHM
-    assert doc["segmenter_version"] == seg_batch.SEGMENTER_VERSION
+    assert doc["segmenter_version"] == seg_batch.engine.segmenter_version()
 
 
 def test_the_quality_check_does_not_count_easy_or_flat_segments(tmp_path):

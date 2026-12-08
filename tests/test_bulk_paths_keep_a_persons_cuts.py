@@ -128,11 +128,11 @@ def test_restaging_a_bundle_keeps_the_fixers_cuts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(staging, "_neutralize_pipeline_side_effects", lambda: None)
     monkeypatch.setattr(staging, "_restore_review_into_bundle", lambda *a, **k: None)
-    import mousereach.segmentation.core.segmenter_multi as sm
-    import mousereach.segmentation.core.segmenter_robust as sr
-    monkeypatch.setattr(sm, "segment_video_multi", lambda h5: (ALGO["boundaries"], None))
-    monkeypatch.setattr(sr, "save_segmentation",
-                        lambda b, d, path: _write(path, ALGO))
+    from types import SimpleNamespace
+    from mousereach.segmentation.core import engine
+    monkeypatch.setattr(engine, "run_segmenter",
+                        lambda h5, mp4=None, **k: SimpleNamespace(boundaries=ALGO["boundaries"], to_a_person=[]))
+    monkeypatch.setattr(engine, "save_run", lambda run, path, **k: _write(path, ALGO))
     import mousereach.reach.core.span_to_reaches as s2r
 
     def stop(*a, **k):

@@ -57,14 +57,22 @@ QC_RESTARTED = "restarted_from_recrop"
 from mousereach.watcher.work_priority import load_lab_policy, LAB_PRIORITY_HINT
 from mousereach.config import (
     Paths, WatcherConfig, require_processing_root, parse_tray_type,
-    get_video_id, AnimalID
+    get_video_id, AnimalID, is_outcome_free_tray
 )
 
 logger = logging.getLogger(__name__)
 
 
-def segmentation_could_not_run(error, dlc_path) -> bool:
+def segmentation_could_not_run(error, dlc_path, seg_result=None) -> bool:
     """True when segmentation never executed, as opposed to executing and failing.
+
+    ``seg_result`` is what batch.process_single returned. It says which of the two
+    happened as a FACT (``error_kind``): 'infrastructure' (the step broke: video or
+    pose unreadable, a fitted file or library missing, the worker killed or out of
+    time) is True; 'to_a_person' (the segmenter ran and left boundaries to a
+    person, or found fewer presentations than a full tray) is False -- that is the
+    question the deep-review queue exists for. Only a result that does not say
+    (an older caller, a custom segmenter) falls through to the checks below.
 
     These are different things and must not share a destination. The deep-review
     queue means "an algorithm's judgment about this animal's behaviour needs a
@@ -79,6 +87,11 @@ def segmentation_could_not_run(error, dlc_path) -> bool:
     Decided on a fact first -- can the input actually be read? -- and only then
     on the error text, so this does not rest on matching library messages.
     """
+    kind = (seg_result or {}).get('error_kind')
+    if kind == 'infrastructure':
+        return True
+    if kind == 'to_a_person':
+        return False
     try:
         if dlc_path is None or not Path(dlc_path).is_file():
             return True
@@ -6426,7 +6439,7 @@ class DLCOrchestrator(BaseOrchestrator):
                 # Segmentation that COULD NOT RUN is an infrastructure failure, not
                 # something to put in front of a reviewer -- see
                 # segmentation_could_not_run().
-                if segmentation_could_not_run(error, dlc_path):
+                if segmentation_could_not_run(error, dlc_path, seg_result):
                     logger.error(
                         f"Segmentation could not run for {video_id} ({error}). "
                         f"Marking failed -- not routing to human review."
@@ -9341,6 +9354,16 @@ class ProcessingOrchestrator(BaseOrchestrator):
             _recomputed.append(stage)
 
         # --- Step 1: Segmentation ---
+        # The tray-chain segmenter reads the video as well as the pose
+        # (segmentation/core/engine.py), so a Pillar tray's video is beside the
+        # pose before the step starts, fetched as the outcome step fetches it;
+        # a video this node has not got is 'unresolvable' (a file that is not
+        # here), never a step that failed or a question for a person.
+        if _run_seg and not is_outcome_free_tray(video_id):
+            why = self._video_beside_pose(video_id, video_data.get('current_path'))
+            if why:
+                self._park_for_missing_video(video_id, why, 'segmentation')
+                return
         self.db.log_step(video_id, 'segmentation', 'started')
         step_start = time.time()
 
@@ -9366,7 +9389,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 # Segmentation that COULD NOT RUN is an infrastructure failure, not
                 # something to put in front of a reviewer -- see
                 # segmentation_could_not_run().
-                if segmentation_could_not_run(error, dlc_path):
+                if segmentation_could_not_run(error, dlc_path, seg_result):
                     logger.error(
                         f"Segmentation could not run for {video_id} ({error}). "
                         f"Marking failed -- not routing to human review."
@@ -9443,19 +9466,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
             # failure of the video (_video_beside_pose).
             why = self._video_beside_pose(video_id, video_data.get('current_path'))
             if why:
-                # The reason starts with db.INTAKE_MISS_REASON so the
-                # posed-folder scan brings the row back ('dlc_complete', a
-                # fresh intake) by itself once the video and its pose are
-                # both in the posed folder; the posed claim is let go so any
-                # node can take it then.
-                reason = f"{INTAKE_MISS_REASON} ({why})"
-                self.db.log_step(video_id, 'outcome_detection', 'skipped', message=why)
-                self.db.mark_unresolvable(video_id, reason)
-                try:
-                    self._release_claim(video_id)
-                except Exception as e:
-                    logger.warning(f"{video_id}: could not let go of the posed claim ({e})")
-                logger.warning(f"{video_id}: {why}")
+                self._park_for_missing_video(video_id, why, 'outcome_detection')
                 return
 
         if not skip_outcomes:
@@ -9566,6 +9577,21 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                           pipeline_duration,
                                           keep_filed_decisions=_reuses_analysis)
 
+    def _park_for_missing_video(self, video_id: str, why: str, step: str) -> None:
+        """A step needs the video and this node has none: the row is
+        'unresolvable', not failed. The reason starts with db.INTAKE_MISS_REASON
+        so the posed-folder scan brings the row back ('dlc_complete', a fresh
+        intake) by itself once the video and its pose are both in the posed
+        folder; the posed claim is let go so any node can take it then."""
+        reason = f"{INTAKE_MISS_REASON} ({why})"
+        self.db.log_step(video_id, step, 'skipped', message=why)
+        self.db.mark_unresolvable(video_id, reason)
+        try:
+            self._release_claim(video_id)
+        except Exception as e:
+            logger.warning(f"{video_id}: could not let go of the posed claim ({e})")
+        logger.warning(f"{video_id}: {why}")
+
     def _video_beside_pose(self, video_id: str, raw=None) -> Optional[str]:
         """Put ``<video>.mp4`` in the processing folder beside the pose.
         None when it is there; else why it could not be (words for a person).
@@ -9583,8 +9609,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
             found = None
             logger.warning(f"{video_id}: looking for the video failed ({e})")
         if found is None:
-            return (f"no {video_id}.mp4 on this node: the outcome step needs the "
-                    f"video for its checks and does not run without it")
+            return (f"no {video_id}.mp4 on this node: the segmentation and outcome steps "
+                    f"need the video and do not run without it")
         if not safe_copy(Path(found), local, verify=True):
             return f"{found} could not be copied beside the pose"
         logger.info(f"{video_id}: video fetched from {found} for the outcome step")

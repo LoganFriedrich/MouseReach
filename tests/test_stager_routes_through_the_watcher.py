@@ -45,17 +45,18 @@ def stager(tmp_path, monkeypatch):
     # The algorithm steps, stood in: each writes its output.
     monkeypatch.setattr(staging, "_neutralize_pipeline_side_effects", lambda: None)
     monkeypatch.setattr(staging, "_restore_review_into_bundle", lambda *a, **k: None)
-    import mousereach.segmentation.core.segmenter_multi as sm
-    import mousereach.segmentation.core.segmenter_robust as sr
+    from mousereach.segmentation.core import engine as seg_engine
     import mousereach.reach.core.span_to_reaches as s2r
     import mousereach.reach.core.reach_detector as rd
     import mousereach.outcomes.v6_cascade as v6
     import mousereach.reach.v8.features as feats
     import mousereach.assignment.cli as acli
     import mousereach.assignment.v2 as av2
-    monkeypatch.setattr(sm, "segment_video_multi", lambda h5: ([0, 100, 200], {}))
-    monkeypatch.setattr(sr, "save_segmentation", lambda b, d, path: path.write_text(
-        json.dumps({"boundaries": b, "video_name": V})))
+    from types import SimpleNamespace
+    monkeypatch.setattr(seg_engine, "run_segmenter",
+                        lambda h5, mp4=None, **k: SimpleNamespace(boundaries=[0, 100, 200], to_a_person=[]))
+    monkeypatch.setattr(seg_engine, "save_run", lambda run, path, **k: path.write_text(
+        json.dumps({"boundaries": run.boundaries, "video_name": V})))
     monkeypatch.setattr(s2r, "detect_video_reaches", lambda h5, seg: {"segments": []})
     monkeypatch.setattr(rd.ReachDetector, "save_results",
                         staticmethod(lambda res, path, **k: path.write_text(

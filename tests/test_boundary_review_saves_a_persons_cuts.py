@@ -140,7 +140,7 @@ def test_the_segmenter_keeps_cuts_saved_here(tmp_path, monkeypatch):
     def segmenter(*a, **k):
         ran.append(a)
         raise _Ran("the segmenter ran")
-    monkeypatch.setattr(batch, "segment_video_multi", segmenter)
+    monkeypatch.setattr(batch.engine, "run_segmenter", segmenter)      # the one seam every caller cuts through
     dlc = folder / f"{STEM}DLC_resnet50_invented.h5"
     dlc.write_bytes(b"")
     try:

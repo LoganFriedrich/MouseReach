@@ -854,7 +854,9 @@ def save_segmentation(boundaries: List[int], diagnostics: SegmentationDiagnostic
                       output_path: Path,
                       segmenter_version: Optional[str] = None,
                       segmenter_algorithm: Optional[str] = None,
-                      previous_from: Optional[Path] = None) -> None:
+                      previous_from: Optional[Path] = None,
+                      extra_fields: Optional[Dict[str, Any]] = None,
+                      answers_by_frames: bool = False) -> None:
     """Save segmentation results and diagnostics.
 
     A RE-CUT IS RECORDED. When these cuts replace a segments file with
@@ -876,7 +878,19 @@ def save_segmentation(boundaries: List[int], diagnostics: SegmentationDiagnostic
     it locally rather than fixing it here.
 
     Defaults to segmenter_multi's constants, since that is what every production
-    path runs; pass them explicitly if you segment some other way.
+    path runs; pass them explicitly if you segment some other way
+    (segmentation.core.engine.save_run does, for the segmenter in use).
+
+    ``extra_fields``: what a segmenter knows beyond the schema (the tray-chain
+    segmenter's per-boundary decisions), written under keys of its own that
+    readers of the older schema do not read. A key that is already part of the
+    schema is never replaced by one of them; ``boundary_flags`` entries are
+    merged into the ones the anomalies made.
+
+    ``answers_by_frames``: these cuts are a person-started re-run from the
+    segmentation step (watcher/rerun_from_segmentation.py): the answers a person
+    already gave stay with the pellets their frames fall in, instead of being
+    voided because a cut moved (causal_review_io.segmenter_recut_record).
     """
     if segmenter_version is None or segmenter_algorithm is None:
         try:
@@ -949,7 +963,8 @@ def save_segmentation(boundaries: List[int], diagnostics: SegmentationDiagnostic
             prev_doc, prev_unreadable = None, True
     recut_record = segmenter_recut_record(to_native(boundaries), prev_doc,
                                           datetime.now().isoformat(),
-                                          previous_unreadable=prev_unreadable)
+                                          previous_unreadable=prev_unreadable,
+                                          answers_by_frames=answers_by_frames)
 
     data = {
         # Version tracking
@@ -1002,6 +1017,14 @@ def save_segmentation(boundaries: List[int], diagnostics: SegmentationDiagnostic
         'overall_confidence': to_native(np.mean(diagnostics.boundary_confidences)),
     }
     data.update(recut_record)
+    for key, value in (extra_fields or {}).items():
+        if key == 'boundary_flags':
+            for idx, flag in to_native(value).items():
+                held = data['boundary_flags'].setdefault(str(idx), {'issues': [], 'needs_check': False})
+                held['issues'] = list(held.get('issues', [])) + list(flag.get('issues', []))
+                held['needs_check'] = bool(held.get('needs_check')) or bool(flag.get('needs_check'))
+        elif key not in data:
+            data[key] = to_native(value)
 
     # Absorb a reviewer GUI's brief hold on the output file (a stage write
     # died on exactly this); a persistent hold still raises.
