@@ -92,6 +92,66 @@ from mousereach.watcher.control_widget import WatcherControlWidget, status_headl
 
 logger = logging.getLogger(__name__)
 
+# The Run Pipeline widgets built in this process (weak references), newest
+# last. The dashboard's "Run pipeline" button finds the window's own widget
+# here, so a pass started from either place is ONE pass of ONE widget (its
+# running state, its guards and its status line are per widget).
+_LIVE_WIDGETS: list = []
+# A widget made for the dashboard when no Run Pipeline tab exists (kept alive
+# here, because nothing else holds it).
+_STANDALONE: list = []
+
+
+def _alive(widget) -> bool:
+    try:
+        widget.objectName()          # raises RuntimeError once Qt has deleted it
+        return True
+    except Exception:
+        return False
+
+
+def live_run_pipeline_widget():
+    """The newest Run Pipeline widget still alive in this process, or None."""
+    for ref in reversed(_LIVE_WIDGETS):
+        w = ref()
+        if w is not None and _alive(w):
+            return w
+    return None
+
+
+def run_pipeline_widget(viewer=None):
+    """The widget whose button runs the pipeline: the window's own Run
+    Pipeline tab when there is one; otherwise one is made (and docked into
+    ``viewer``'s window when a viewer is given)."""
+    w = live_run_pipeline_widget()
+    if w is not None:
+        return w
+    w = UnifiedPipelineWidget(viewer)
+    docked = False
+    if viewer is not None:
+        try:
+            viewer.window.add_dock_widget(w, name="Run Pipeline", area="right")
+            docked = True
+        except Exception:
+            logger.exception("could not dock the Run Pipeline widget")
+    if not docked:
+        _STANDALONE.append(w)
+    return w
+
+
+def run_the_pipeline_now(viewer=None, widget=None):
+    """THE one way to press "Run the pipeline now".
+
+    The Run Pipeline tab's button and the dashboard's "Run pipeline" button
+    both come here, and both end in the same widget method, ``_run_once``
+    (one pass of this machine's watcher: the same guards, steps, order, holds
+    and outputs). There is no second implementation to keep in step. Returns
+    the widget that ran it.
+    """
+    w = widget if widget is not None else run_pipeline_widget(viewer)
+    w._run_once()
+    return w
+
 
 class _ChosenRelay(QObject):
     """Carries lines from the chosen-videos thread to the tab (queued signals)."""
@@ -182,6 +242,11 @@ class UnifiedPipelineWidget(WatcherControlWidget):
     only lays out a smaller screen. See the module docstring for why.
     """
 
+    def __init__(self, napari_viewer=None):
+        super().__init__(napari_viewer)
+        import weakref
+        _LIVE_WIDGETS.append(weakref.ref(self))
+
     def _build_ui(self):
         root = QVBoxLayout(self)
 
@@ -212,7 +277,9 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self.run_btn.setToolTip(
             "One pass of this machine's watcher (the same as Run Once on the "
             "Watcher Control tab and mousereach-watch --once).")
-        self.run_btn.clicked.connect(self._run_once)
+        # Through the one shared entry point, so the dashboard's button and
+        # this one cannot drift apart (run_the_pipeline_now).
+        self.run_btn.clicked.connect(lambda _checked=False: run_the_pipeline_now(widget=self))
         root.addWidget(self.run_btn)
 
         self._pause_reason_label = QLabel("")
@@ -412,7 +479,8 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self._refresh_stats()
 
 
-__all__ = ["UnifiedPipelineWidget", "RUN_PIPELINE_INTRO", "RUN_PIPELINE_BUTTON_TEXT",
+__all__ = ["UnifiedPipelineWidget", "run_the_pipeline_now", "run_pipeline_widget",
+           "live_run_pipeline_widget", "RUN_PIPELINE_INTRO", "RUN_PIPELINE_BUTTON_TEXT",
            "RUN_CHOSEN_BUTTON_TEXT", "SELECTION_NOTE", "PRIORITY_INTRO",
            "role_explanation", "chosen_summary_line"]
 
