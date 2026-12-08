@@ -100,6 +100,38 @@ def test_a_lettered_cohort_is_shown_with_its_letter_and_number(dash):
     assert _texts(dash.d.cohort_combo) == ["All", "G (ASPA_07)"]
 
 
+def test_the_run_pipeline_button_is_the_run_pipeline_tabs_own_code(dash, monkeypatch):
+    """Both buttons end in the one function (run_the_pipeline_now) and in the
+    one widget method (_run_once), on the one widget."""
+    from mousereach.watcher import control_widget, health
+    bw = dash.bw
+    monkeypatch.setattr(health, "watcher_running", lambda: None)
+    ran = []
+    monkeypatch.setattr(control_widget.WatcherControlWidget, "_run_once",
+                        lambda self: ran.append(self))
+    via = []
+    real = bw.run_the_pipeline_now
+    monkeypatch.setattr(bw, "run_the_pipeline_now",
+                        lambda *a, **k: (via.append(k), real(*a, **k))[1])
+    monkeypatch.setattr(bw, "_LIVE_WIDGETS", [])
+    monkeypatch.setattr(bw, "_STANDALONE", [])
+    # The tab's own refresh reads this machine's watcher folders; not here.
+    monkeypatch.setattr(bw.UnifiedPipelineWidget, "_refresh", lambda self: None)
+    tab = bw.UnifiedPipelineWidget(None)
+    d = _ready(dash)
+
+    d.run_pipeline_btn.click()
+    tab.run_btn.setEnabled(True)
+    tab.run_btn.click()
+
+    assert len(via) == 2                      # both went through the one function
+    assert ran == [tab, tab]                  # and ran the one widget's own method
+    tab._poll.stop()
+    tab.close()
+    tab.deleteLater()
+    _pump(dash.app, 0.2)
+
+
 def test_every_older_feature_is_still_there_after_one_click(dash):
     d = _ready(dash)
     d.details_section.toggle.setChecked(True)

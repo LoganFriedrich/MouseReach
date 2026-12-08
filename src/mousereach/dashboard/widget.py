@@ -938,6 +938,14 @@ class PipelineDashboard(QWidget):
         pick_row.addWidget(self.cohort_combo, 1)
         main_layout.addLayout(pick_row)
 
+        self.run_pipeline_btn = QPushButton("Run pipeline")
+        self.run_pipeline_btn.setStyleSheet("font-weight: bold; padding: 6px;")
+        self.run_pipeline_btn.setToolTip(
+            "The same as 'Run the pipeline now' on the Run Pipeline tab: one pass of "
+            "this machine's watcher over everything waiting here (mousereach-watch "
+            "--once). It stops when nothing is left waiting.")
+        self.run_pipeline_btn.clicked.connect(self._run_pipeline_clicked)
+        pick.addWidget(self.run_pipeline_btn)
         self.refresh_counts_btn = QPushButton("Refresh counts")
         self.refresh_counts_btn.setToolTip("Look in the pipeline folders again and recount.")
         self.refresh_counts_btn.clicked.connect(self._refresh_clicked)
@@ -1099,6 +1107,16 @@ class PipelineDashboard(QWidget):
                 " (all projects)" if project is None else
                 " (%s%s)" % (project, "" if cohort is None else
                              ", cohort " + self.cohort_combo.currentText())))
+
+    def _run_pipeline_clicked(self):
+        """Run pipeline: the Run Pipeline tab's own button, pressed from here
+        (pipeline.batch_widget.run_the_pipeline_now -- one implementation)."""
+        try:
+            from mousereach.pipeline.batch_widget import run_the_pipeline_now
+            run_the_pipeline_now(viewer=self.viewer)
+        except Exception as e:
+            logger.exception("Run pipeline failed to start")
+            show_error(f"Could not start the pipeline run: {e}")
 
     # ------------------------------------------------------- the closed sections
     def _build_problems_panel(self) -> QWidget:

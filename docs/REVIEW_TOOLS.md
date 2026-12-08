@@ -1986,6 +1986,11 @@ summary is made from it. Opening a section reads what it shows once; closing and
 reopening reads nothing more. Nothing was removed: the same buttons and tabs are
 in the second section.
 
+**Run pipeline** (beside the drop-downs) is the Run Pipeline tab's "Run the
+pipeline now": both call `pipeline/batch_widget.run_the_pipeline_now`, which runs
+that tab's own widget (`_run_once`, one pass of this machine's watcher). When the
+window has no Run Pipeline tab one is made and docked first.
+
 Tests: `tests/test_dashboard_summary.py`, `tests/test_dashboard_opens_light.py`,
 `tests/test_dashboard_headline.py`, `tests/test_run_pipeline_button_is_shared.py`.
 
