@@ -4,6 +4,7 @@ Item 1 of the switch. A short tray the segmenter finds goes whole to the re-segm
 reaches the steps after segmentation; a PERSON's cuts on it (hand-cut short trays exist) do, and so does the old review window that opens a segments file. Built under
 tmp_path with invented ids.
 """
+import inspect
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +61,9 @@ def test_the_old_review_window_does_not_pad_or_cut_a_short_file(tmp_path, monkey
     (tmp_path / ("%s_segments.json" % STEM)).write_text(json.dumps({"segmenter_version": "3.0.0", "boundaries": long}), encoding="utf-8")
     BoundaryReviewWidget._load_algorithm_boundaries(stub)
     assert stub.boundaries == long
+    # the window no longer names the count in its code either (the check the first version of this test made, kept)
+    src = inspect.getsource(BoundaryReviewWidget)
+    assert "[:21]" not in src and "< 21" not in src and "current_boundary_idx < 20" not in src
 
 
 def test_the_old_review_windows_labels_follow_the_count(tmp_path):
@@ -87,6 +91,13 @@ def test_readers_of_the_segments_file_number_pellets_by_position_without_a_fixed
 
 
 from test_filed_rerun_skips_checks import rig  # noqa: E402,F401  (fixture: the watcher's pipeline with every step a recorder)
+
+
+def test_the_orchestrator_does_not_name_the_deprecated_segmentation_triage():
+    # the check the first version of this test made, kept beside the run below: nothing in the watcher imports the deprecated segmentation triage command
+    import mousereach.watcher.orchestrator as orch
+    text = inspect.getsource(orch)
+    assert "segmentation.core.triage" not in text and "classify_segments" not in text
 
 
 def test_the_other_places_that_name_20_or_21_are_not_on_the_pipeline_path(rig, monkeypatch):
