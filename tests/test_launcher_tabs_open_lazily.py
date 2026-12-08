@@ -1,21 +1,35 @@
-"""The launcher builds a tab, and imports its tool's modules, the first time the
-tab is shown, not while the window opens.
+"""The launcher's tabs: which there are, in what order, and when each one is built.
 
-WHY: the launcher used to import and construct all thirteen tabs before the
-window appeared. Each tab's start-up work (folder scans, queue counts, version
-and settings reads, the pipeline-index refresh) ran over the network in that
-wait, for tabs most sessions never open.
+The window shows four tabs: Review Queues (shown when it opens), Run Pipeline,
+Pipeline Dashboard, Export results. A small "Advanced tabs" check box (off at
+every launch) adds Watcher Control, Quarantine and Setup after them. Crop
+Videos, DLC Analysis, View Features, GT Tool, DLC Compare and FP/FN Review are
+not tabs; each opens from its own command.
+
+A tab is built, and its tool's modules imported, the first time it is shown, not
+while the window opens: the launcher used to build every tab first, and each
+tab's start-up reads (folder scans, queue counts, version and settings files)
+ran over the network in that wait. Nothing scans the pipeline folders at launch
+now; the dashboard does that when it is shown, and Review Queues counts the
+queues on a thread after it is drawn.
 
 The launcher is run for real, offscreen, in a throw-away process
 (tests/launcher_probe_script.py) against a scratch settings folder; the tests
-read its report. Nothing here looks at how the laziness is done, only at what
-was and was not loaded or read, and when.
+read its report. They look at what was and was not loaded or read, and when,
+not at how the laziness is done.
 """
+import importlib
+import re
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("napari")
 
 from launcher_probe_runner import SRC, run_probe  # noqa: E402
+
+MAIN_TABS = ["Review Queues", "Run Pipeline", "Pipeline Dashboard", "Export results"]
+ADVANCED_TABS = ["Watcher Control", "Quarantine", "Setup"]
 
 
 @pytest.fixture(scope="module")
@@ -24,30 +38,88 @@ def launched(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def launched_without_dashboard(tmp_path_factory):
-    # --step 0: the numbered tabs other than step 0 are not added, so the first
-    # tab shown is Crop Videos and the dashboard is never shown.
-    return run_probe(tmp_path_factory.mktemp("launch_step0"), steps=["0"])
+def launched_with_removed_steps(tmp_path_factory):
+    # --step 0, 1 and 4 used to open Crop Videos, DLC Analysis and View Features.
+    return run_probe(tmp_path_factory.mktemp("launch_removed"), steps=["0", "1", "4"])
 
 
 @pytest.fixture(scope="module")
-def dashboard_alone(tmp_path_factory):
-    return run_probe(tmp_path_factory.mktemp("dash_only"), mode="import")
+def launched_unconfigured(tmp_path_factory):
+    return run_probe(tmp_path_factory.mktemp("launch_unconfigured"), mode="unconfigured")
+
+
+@pytest.fixture(scope="module")
+def first_tab_alone(tmp_path_factory):
+    return run_probe(tmp_path_factory.mktemp("first_only"), mode="import")
 
 
 def test_the_launcher_under_test_is_this_checkout(launched):
     assert launched["mousereach_file"].startswith(SRC)
 
 
+# ------------------------------------------------------------ which tabs
+
+def test_the_window_opens_with_four_tabs_in_this_order(launched):
+    assert launched["tabs_at_launch"] == MAIN_TABS
+
+
+def test_no_tab_name_carries_a_step_number(launched):
+    names = launched["tabs_at_launch"] + launched["advanced_on"]
+    assert not [n for n in names if re.match(r"\d", n)]
+
+
+def test_the_advanced_switch_is_off_at_launch(launched):
+    assert launched["switch_checked_at_launch"] is False
+
+
+def test_the_advanced_switch_adds_three_tabs_after_the_four_and_removes_them_again(launched):
+    assert launched["advanced_on"] == MAIN_TABS + ADVANCED_TABS
+    assert launched["advanced_off_again"] == MAIN_TABS
+    assert launched["advanced_on_again"] == MAIN_TABS + ADVANCED_TABS    # no duplicates
+
+
+def test_the_six_tools_that_left_are_not_tabs(launched):
+    names = set(launched["advanced_on"])
+    for gone in ("Crop Videos", "DLC Analysis", "View Features", "GT Tool",
+                 "DLC Compare", "FP/FN Review"):
+        assert not [n for n in names if gone in n]
+
+
+def test_a_step_for_a_tool_that_left_names_the_command_and_opens_the_window(launched_with_removed_steps):
+    report = launched_with_removed_steps
+    out = report["after_launch"]["stdout"]
+    assert "Crop Videos is not a tab any more. Open it with: mousereach-crop-window" in out
+    assert "DLC Analysis is not a tab any more. Open it with: mousereach-dlc-window" in out
+    assert "View Features is not a tab any more. Open it with: mousereach-view-features" in out
+    assert report["tabs_at_launch"] == MAIN_TABS
+
+
+def test_with_nothing_configured_the_setup_screen_opens_alone(launched_unconfigured):
+    report = launched_unconfigured
+    assert report["setup_docks"] == ["Setup"]
+    assert "not configured yet" in report["stdout"]
+
+
+# ------------------------------------------------------------ when built
+
 def test_only_the_first_tab_is_built_when_the_window_opens(launched):
-    assert launched["after_launch"]["built"] == ["dashboard"]
-    assert len(launched["tabs"]) == 13       # every tab is there, waiting
+    assert launched["after_launch"]["built"] == ["queues"]
 
 
-def test_no_other_tabs_modules_are_imported_at_launch(launched, dashboard_alone):
+def test_no_other_tabs_modules_are_imported_at_launch(launched, first_tab_alone):
     extra = [m for m in launched["after_launch"]["loaded"]
-             if m not in dashboard_alone["loaded"]]
+             if m not in first_tab_alone["loaded"]]
     assert extra == [], "imported before their tab was shown: %s" % extra
+
+
+def test_nothing_scans_the_pipeline_folders_at_launch(launched):
+    assert "folder-scan" not in launched["after_launch"]["threads"]
+    assert "mousereach.dashboard.widget" not in launched["after_launch"]["loaded"]
+
+
+def test_the_dashboard_counts_the_folders_when_it_is_shown(launched):
+    shown = launched["dashboard_shown"]
+    assert shown["built"] and shown["scans_started"]
 
 
 def test_showing_a_tab_builds_it_and_imports_its_module(launched):
@@ -56,29 +128,69 @@ def test_showing_a_tab_builds_it_and_imports_its_module(launched):
     assert "mousereach.watcher.quarantine_widget" in shown["new_modules"]
 
 
+def test_review_queues_counts_the_queues_after_it_is_drawn(launched):
+    assert "review-queue-counts" in launched["after_launch"]["threads"]   # off the screen's thread
+    assert launched["queues_counted"]
+
+
 def test_every_tab_builds_when_asked(launched):
     assert launched["errors"] == {}
-    assert len(launched["widths"]) == 13
+    assert len(launched["widths"]) == 7
 
 
-def test_the_index_refresh_waits_for_the_tab_that_reads_it(launched):
-    assert "Checking pipeline index" not in launched["after_launch"]["stdout"]
-    assert not [t for t in launched["after_launch"]["threads"] if t.startswith("prepare-")]
-    shown = launched["gt_shown"]
-    assert shown["built"]
-    assert "Checking pipeline index" in shown["stdout"]
-    # off the screen's thread
-    assert "prepare-GT Tool" in shown["threads"]
+# ------------------------------------------------- the commands of the six
+
+PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
+SIX = {
+    "Crop Videos": "mousereach-crop-window",
+    "DLC Analysis": "mousereach-dlc-window",
+    "View Features": "mousereach-view-features",
+    "GT Tool": "mousereach-gt",
+    "DLC Compare": "mousereach-dlc-compare",
+    "FP/FN Review": "mousereach-fpfn-review",
+}
 
 
-def test_no_folder_scan_runs_when_the_dashboard_is_not_the_tab_shown(launched_without_dashboard):
-    first = launched_without_dashboard["after_launch"]
-    assert first["built"] == ["0"]
-    assert "mousereach.dashboard.widget" not in first["loaded"]
-    assert "folder-scan" not in first["threads"]
+def _scripts():
+    text = PYPROJECT.read_text(encoding="utf-8")
+    block = text.split("[project.scripts]", 1)[1].split("\n[", 1)[0]
+    return dict(re.findall(r'^([\w.-]+)\s*=\s*"([^"]+)"', block, re.M))
 
 
-def test_the_dashboard_scan_runs_when_the_dashboard_is_the_tab_shown(launched):
-    # The dashboard is the first tab, so it is shown at launch and its summary
-    # needs the scan: this is the one read that stays in the launch path.
-    assert "folder-scan" in launched["after_launch"]["threads"]
+@pytest.mark.parametrize("tool,command", sorted(SIX.items()))
+def test_each_tool_that_left_the_window_has_a_command_that_opens_it(tool, command):
+    target = _scripts().get(command)
+    assert target, "%s: no console script %s in pyproject.toml" % (tool, command)
+    module, _, func = target.partition(":")
+    assert callable(getattr(importlib.import_module(module), func))
+
+
+@pytest.mark.parametrize("tool,command", [
+    ("Crop Videos", "mousereach-crop-window"), ("DLC Analysis", "mousereach-dlc-window"),
+    ("View Features", "mousereach-view-features")])
+def test_the_three_window_commands_open_the_tools_own_window(tool, command, monkeypatch):
+    # (the command runs the module's own main(); here a stand-in records it)
+    import sys
+    import types
+    from mousereach import launcher
+    module = {"Crop Videos": "mousereach.video_prep.widget",
+              "DLC Analysis": "mousereach.dlc.widget",
+              "View Features": "mousereach.kinematics.widget"}[tool]
+    opened = []
+    monkeypatch.setitem(sys.modules, module, types.SimpleNamespace(main=lambda: opened.append(module)))
+    target = _scripts()[command].partition(":")[2]
+    getattr(launcher, target)()
+    assert opened == [module]
+
+
+def test_every_step_that_left_names_a_command_that_exists():
+    from mousereach import launcher
+    scripts = _scripts()
+    assert set(launcher.REMOVED_STEPS) == {"0", "1", "4"}
+    for step, (tool, command) in launcher.REMOVED_STEPS.items():
+        assert command in scripts, (step, tool, command)
+
+
+def test_the_step_choices_are_the_ones_there_always_were():
+    from mousereach import launcher
+    assert launcher.ALL_STEPS == ["dashboard", "0", "1", "2", "4", "2b", "3b", "4b"]

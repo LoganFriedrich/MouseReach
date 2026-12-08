@@ -38,7 +38,7 @@ from qtpy.QtWidgets import (
 from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
 from mousereach.ui.panel_fit import short_note
 from mousereach.ui.panel_fit import group_note as _group_note
-from qtpy.QtCore import QTimer
+from qtpy.QtCore import QObject, QTimer, Signal
 
 from napari.utils.notifications import show_info, show_error
 
@@ -49,6 +49,11 @@ from mousereach.review.after_release import TAKEN_BACK_HOW
 logger = logging.getLogger(__name__)
 
 
+class _CountsRelay(QObject):
+    """Carries the finished counts from the reading thread to the screen."""
+    done = Signal(object)
+
+
 class ReviewQueuesWidget(QWidget):
     """Launcher tab to open + clear the Triage / Re-segmentation queues."""
 
@@ -56,6 +61,10 @@ class ReviewQueuesWidget(QWidget):
         super().__init__()
         self.viewer = napari_viewer
         self._open_windows: List = []   # keep refs so viewers are not GC'd
+        self._counting = False
+        self._count_again = False
+        self._relay = _CountsRelay()
+        self._relay.done.connect(self._show_counts)
         self._build_ui()
         QTimer.singleShot(150, self._refresh_counts)
 
@@ -235,21 +244,66 @@ Each tool opens in its own window and has its own ? guide.
             return -1
 
     def _refresh_counts(self):
+        """Count the queues. The counting reads every bundle folder of the
+        queues over the network, which on a large queue takes long enough to
+        freeze the window, so it runs on a thread and the numbers are put on the
+        screen when it is done. A second request while one is running makes one
+        more pass after it, so the numbers shown are never older than the
+        request."""
+        if self._counting:
+            self._count_again = True
+            return
+        self._counting = True
+        import threading
+
+        def job():
+            try:
+                data = self._read_counts()
+            except Exception as e:           # reported on the screen, not lost
+                logger.exception("queue counting failed")
+                data = {"error": str(e)}
+            self._relay.done.emit(data)
+
+        threading.Thread(target=job, daemon=True, name="review-queue-counts").start()
+
+    def _read_counts(self) -> dict:
+        """Everything the tab shows about the queues, read from the folders.
+        Touches no widget, so it can run on a thread."""
         from mousereach.config import Paths
-        for lbl, root, name in (
-            (self._triage_count, getattr(Paths, "TRIAGE_REVIEW", None), "Triage"),
-            (self._deep_count, getattr(Paths, "DEEP_REVIEW", None), "Re-segmentation"),
+        data = {"counts": []}
+        for root, name in (
+            (getattr(Paths, "TRIAGE_REVIEW", None), "Triage"),
+            (getattr(Paths, "DEEP_REVIEW", None), "Re-segmentation"),
         ):
-            n = self._count(root)
-            if n < 0:
-                lbl.setText(f"{name}: (queue not configured -- NAS root unset)")
-            else:
-                lbl.setText(f"{name}: {n} video(s) waiting")
-        self._refresh_release_info()
-        n_left = len(self._left_items())
-        self._left_count.setText(
-            f"{n_left} folder(s) or refused route(s) need a person" if n_left
-            else "Nothing left for a person.")
+            data["counts"].append((name, self._count(root)))
+        try:
+            from mousereach.review.release_cli import classify_queue
+            data["release"] = classify_queue(getattr(Paths, "DEEP_REVIEW", None))
+        except Exception as e:
+            data["release_error"] = str(e)
+        data["left"] = len(self._left_items())
+        return data
+
+    def _show_counts(self, data):
+        """Put the counts read by _read_counts on the screen."""
+        self._counting = False
+        if "error" in data:
+            self._left_count.setText("(the queues could not be counted: %s)" % data["error"])
+        else:
+            labels = {"Triage": self._triage_count, "Re-segmentation": self._deep_count}
+            for name, n in data["counts"]:
+                if n < 0:
+                    labels[name].setText(f"{name}: (queue not configured -- NAS root unset)")
+                else:
+                    labels[name].setText(f"{name}: {n} video(s) waiting")
+            self._show_release_info(data.get("release"), data.get("release_error"))
+            n_left = data["left"]
+            self._left_count.setText(
+                f"{n_left} folder(s) or refused route(s) need a person" if n_left
+                else "Nothing left for a person.")
+        if self._count_again:
+            self._count_again = False
+            self._refresh_counts()
 
     @staticmethod
     def _left_items() -> list:
@@ -287,18 +341,14 @@ Each tool opens in its own window and has its own ? guide.
                                on_change=self._left_items).exec_()
         self._refresh_counts()
 
-    def _refresh_release_info(self):
+    def _show_release_info(self, classified, error):
         """Populate the release panel: how many videos this button would
         release, and how many it deliberately will not (with why)."""
-        from mousereach.config import Paths
-        queue = getattr(Paths, "DEEP_REVIEW", None)
-        try:
-            from mousereach.review.release_cli import classify_queue
-            self._release_cls = classify_queue(queue)
-        except Exception as e:
-            self._release_info.setText(f"(release check failed: {e})")
+        if classified is None:
+            self._release_info.setText(f"(release check failed: {error})")
             self._release_btn.setEnabled(False)
             return
+        self._release_cls = classified
         c = self._release_cls
         n = len(c["complete"]) + len(c["fixed_release"])
         held = len(c["fixed_held"])

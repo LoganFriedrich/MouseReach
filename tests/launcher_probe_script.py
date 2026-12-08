@@ -7,10 +7,13 @@ folder must never be in reach (HOME and USERPROFILE point at a scratch folder).
 
     python launcher_probe_script.py <scratch folder> <mode> [steps]
 
-mode "import"  : import the first tab's module only; report which tab modules
-                 that loads on its own.
+mode "import"  : import the first tab's module only (Review Queues); report which
+                 tab modules that loads on its own.
 mode "launch"  : run launcher.launch() offscreen, then look at what it built,
-                 show one more tab, and build every tab to measure it.
+                 show tabs, turn the Advanced switch on and off, and build every
+                 tab to measure it.
+mode "unconfigured" : run launcher.launch() with nothing configured and report
+                 which windows opened.
 steps          : comma separated step ids for launch() (default: all).
 
 Prints one line, PROBE_JSON: {...}.
@@ -35,7 +38,10 @@ os.makedirs(J("home", "AppData", "Roaming"), exist_ok=True)
 os.makedirs(J("localapp"), exist_ok=True)
 os.makedirs(J("roaming"), exist_ok=True)
 with open(J("home", ".mousereach", "config.json"), "w", encoding="utf-8") as fh:
-    json.dump({"nas_drive": J("nas"), "processing_root": J("nas", "pipeline")}, fh)
+    if mode == "unconfigured":
+        json.dump({}, fh)
+    else:
+        json.dump({"nas_drive": J("nas"), "processing_root": J("nas", "pipeline")}, fh)
 
 os.environ.update({
     "QT_QPA_PLATFORM": "offscreen",
@@ -60,6 +66,7 @@ TAB_MODULES = [
     "mousereach.watcher.quarantine_widget", "mousereach.setup.setup_widget",
     "mousereach.dlc_compare.widget", "mousereach.fpfn_review.widget",
 ]
+WORKERS = ("folder-scan", "attention-count", "review-queue-counts")
 
 result = {"modules_before": [m for m in TAB_MODULES if m in sys.modules]}
 
@@ -70,7 +77,7 @@ def loaded():
 
 if mode == "import":
     import importlib
-    importlib.import_module("mousereach.dashboard.widget")
+    importlib.import_module("mousereach.review.queue_launcher_widget")
     result["loaded"] = loaded()
     print("PROBE_JSON:" + json.dumps(result))
     sys.exit(0)
@@ -134,35 +141,52 @@ def pump_until(pred, timeout=15.0):
     return False
 
 
+def names(tabs):
+    return [t.name for t in tabs.shown()]
+
+
 def checks():
     ll = launcher.last_launch
     tabs = ll["tabs"]
     pump(1.0)
-    result["tabs"] = [t.step_id for t in tabs]
+    result["tabs_at_launch"] = names(tabs)
     result["after_launch"] = {
         "built": [t.step_id for t in tabs if t.lazy.built],
         "loaded": loaded(),
-        "threads": [n for n in started if n in ("folder-scan", "attention-count") or n.startswith("prepare-")],
+        "threads": [n for n in started if n in WORKERS],
         "stdout": tee.text,
     }
+    first = tabs[0].lazy.widget
+    result["queues_counted"] = pump_until(lambda: "(counting...)" not in first._triage_count.text())
+
+    # The Advanced switch: off at launch, three tabs after the four when on.
+    result["switch_checked_at_launch"] = tabs.switch.isChecked()
+    tabs.switch.setChecked(True)
+    pump(0.3)
+    result["advanced_on"] = names(tabs)
+    tabs.switch.setChecked(False)
+    pump(0.3)
+    result["advanced_off_again"] = names(tabs)
+    tabs.switch.setChecked(True)
+    pump(0.3)
+    result["advanced_on_again"] = names(tabs)
 
     # A tab is shown: its dock reports it visible.
-    shown = next((t for t in tabs if t.step_id == "quarantine"), None)
-    if shown is not None:
-        before = list(loaded())
-        shown.dock.visibilityChanged.emit(True)
-        result["shown_tab"] = {
-            "built": pump_until(lambda: shown.lazy.built),
-            "new_modules": [m for m in loaded() if m not in before],
-        }
-    gt = next((t for t in tabs if t.step_id == "gt"), None)
-    if gt is not None:
-        out_before = len(tee.text)
-        gt.dock.visibilityChanged.emit(True)
-        result["gt_shown"] = {
-            "built": pump_until(lambda: gt.lazy.built),
-            "stdout": tee.text[out_before:],
-            "threads": [n for n in started if n.startswith("prepare-")],
+    shown = next(t for t in tabs if t.step_id == "quarantine")
+    before = list(loaded())
+    shown.dock.visibilityChanged.emit(True)
+    result["shown_tab"] = {
+        "built": pump_until(lambda: shown.lazy.built),
+        "new_modules": [m for m in loaded() if m not in before],
+    }
+    dash = next((t for t in tabs if t.step_id == "dashboard"), None)
+    if dash is not None:
+        threads_before = len([n for n in started if n == "folder-scan"])
+        dash.dock.visibilityChanged.emit(True)
+        result["dashboard_shown"] = {
+            "built": pump_until(lambda: dash.lazy.built),
+            "scans_started": pump_until(
+                lambda: len([n for n in started if n == "folder-scan"]) > threads_before),
         }
 
     # Every tab built, measured.
@@ -201,6 +225,12 @@ def checks():
     result["panel_default"] = launcher_default_width()
 
 
+def unconfigured_checks():
+    viewer = napari.current_viewer()
+    result["setup_docks"] = list(viewer.window._dock_widgets)
+    result["stdout"] = tee.text
+
+
 def launcher_default_width():
     from mousereach.ui.panel_fit import DEFAULT_PANEL_WIDTH, PANEL_CONTENT_WIDTH
     return [DEFAULT_PANEL_WIDTH, PANEL_CONTENT_WIDTH]
@@ -208,7 +238,10 @@ def launcher_default_width():
 
 def fake_run(*a, **k):
     try:
-        checks()
+        if mode == "unconfigured":
+            unconfigured_checks()
+        else:
+            checks()
     except Exception as e:     # reported, not swallowed
         import traceback
         result["probe_error"] = traceback.format_exc()

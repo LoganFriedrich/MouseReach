@@ -1,6 +1,6 @@
 """
 MouseReach pipeline helpers (manifests, versions, the filed tree, triage) and
-the "2 - Run Pipeline" tab (batch_widget), which runs one pass of this
+the "Run Pipeline" tab (batch_widget), which runs one pass of this
 machine's watcher by hand.
 
 The tab's old separate processor (pipeline/core.py: UnifiedPipelineProcessor,

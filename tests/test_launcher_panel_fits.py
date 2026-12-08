@@ -42,7 +42,7 @@ def test_the_panel_budget_is_the_launchers_width_less_the_scroll_bar(launched):
 def test_every_tab_fits_the_default_panel_width(launched):
     _, budget = launched["panel_default"]
     too_wide = {name: w for name, w in launched["widths"].items() if w > budget}
-    assert len(launched["widths"]) == 13
+    assert len(launched["widths"]) == 7
     assert too_wide == {}, "tabs wider than %d px at the default panel width: %s" % (budget, too_wide)
 
 

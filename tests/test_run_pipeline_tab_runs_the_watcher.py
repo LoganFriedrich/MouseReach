@@ -1,4 +1,4 @@
-"""The "2 - Run Pipeline" tab runs the watcher's own pass, not a copy of it.
+"""The "Run Pipeline" tab runs the watcher's own pass, not a copy of it.
 
 WHY: running the pipeline by hand from a window must do exactly what the
 automatic watcher does -- same steps, order, gates, holds and outputs. The tab

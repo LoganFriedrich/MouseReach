@@ -13,7 +13,10 @@ conda activate mousereach
 mousereach
 ```
 
-This launches all MouseReach tools in a single napari window with tabs. You can:
+This opens the everyday MouseReach tools in a single napari window with four tabs
+(Review Queues, Run Pipeline, Pipeline Dashboard, Export results). The check box
+"Advanced tabs" in the window's top right corner adds Watcher Control, Quarantine
+and Setup. You can:
 - Switch between tools using tabs
 - Load a video once, it's shared across all tools
 - Work through the pipeline step-by-step
@@ -41,7 +44,7 @@ Multi-Animal Video → Crop → DLC → Segment → Reaches → Outcomes → Fea
 Each step produces output files that feed into the next step. Human review checkpoints ensure data quality.
 
 **Key Features:**
-- Unified launcher (`mousereach` command) with all tools in tabs
+- Unified launcher (`mousereach` command) with the everyday tools in tabs; the other tools open from their own commands (`mousereach-gt`, `mousereach-crop-window`, `mousereach-dlc-window`, `mousereach-view-features`, `mousereach-dlc-compare`, `mousereach-fpfn-review`)
 - Shared video layer (load once, not 3x per tool)
 - Cross-tool awareness (save in one step, downstream steps auto-refresh)
 - Drag-and-drop video support
@@ -712,7 +715,7 @@ Each machine also has a local working folder (`processing_root`):
 with a small `.quarantine.json` note saying why, when it cannot read the file's name
 (a collage that does not name eight animals, a single without a tray letter, a
 single dropped into the multi-animal intake). It never processes a quarantined file.
-To get one back, fix its name with the Quarantine tab or
+To get one back, fix its name with the Quarantine tab (tick "Advanced tabs" first) or
 `mousereach-watch-quarantine --release FILE --to single|collage --as NEW_NAME`.
 
 To clear old files out of quarantine, run `mousereach-watch-quarantine --purge` first.

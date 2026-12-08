@@ -5668,9 +5668,9 @@ the durable copy stays in triage until that pellet is answered again.
 
 Tests: `tests/test_every_check_reads_every_review_copy.py`.
 
-## the "2 - Run Pipeline" tab runs the watcher's own pass
+## the "Run Pipeline" tab runs the watcher's own pass
 
-**What a person sees.** The "2 - Run Pipeline" tab of the `mousereach` window has one
+**What a person sees.** The "Run Pipeline" tab of the `mousereach` window has one
 button, **Run the pipeline now**. Pressing it runs one pass of this machine's watcher over
 everything waiting on this machine, then stops: the same code as **Run Once** on the
 Watcher Control tab and as `mousereach-watch --once`. No automatic watcher needs to be
@@ -6238,7 +6238,7 @@ the command say how many were "NOT handed on". With no watcher running, press "R
 now" on a graphics-card PC's Run Pipeline tab to pose them (`video_prep/core/cropper.py`,
 `hand_to_pose`; `copy_to_dlc_queue` keeps its name for scripts and does the same).
 
-What this narrows: the "1 - DLC Analysis" tab and `mousereach-dlc-batch` still open this
+What this narrows: the DLC Analysis window (`mousereach-dlc-window`) and `mousereach-dlc-batch` still open this
 machine's own DLC queue by default, and the crop tools no longer put anything there. Pointing that
 tab at the shared singles folder instead would pose the videos where every machine reads them,
 with no claim; use the Run Pipeline tab's pass, which claims each video and poses it in the
@@ -6297,7 +6297,7 @@ WHAT IS BUILT (`watcher/review_gate.py`, `evaluate_gate` -> `mislabel_on_current
 - Easy and Flat trays are never held for it (they are not segmented). A ground-truth file that
   certifies the whole video still passes it CLEAN (checked first, as before).
 - A review that cannot be read is logged at WARNING and does not hold the video here.
-- Bring-current (`reprocess_video_to_current`, run from Python; there is no `mousereach-bring-current` command) and the "2 - Run Pipeline" tab use the same gate, so they hold such a
+- Bring-current (`reprocess_video_to_current`, run from Python; there is no `mousereach-bring-current` command) and the "Run Pipeline" tab use the same gate, so they hold such a
   video too.
 
 What an operator sees: the video is in the Re-segmentation queue with that reason. Open it in the

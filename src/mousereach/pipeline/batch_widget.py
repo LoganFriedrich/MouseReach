@@ -1,4 +1,4 @@
-"""The "2 - Run Pipeline" tab: run the pipeline by hand from a window.
+"""The "Run Pipeline" tab: run the pipeline by hand from a window.
 
 WHAT IT DOES
 ------------

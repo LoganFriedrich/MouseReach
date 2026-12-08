@@ -81,7 +81,9 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --step {dashboard,0,1,2,4,2b,3b,4b}, -s {dashboard,0,1,2,4,2b,3b,4b}
-                        Launch specific step(s). Can be used multiple times.
+                        Limit the tabs to these steps (dashboard, 2); can be
+                        used multiple times. 0, 1 and 4 are not tabs any more:
+                        they print the command that opens that tool.
   --reviews, -r         Retired (the old in-place review tabs): prints a note
                         and opens the tabs that are always present; review
                         from the Review Queues tab
@@ -89,7 +91,7 @@ options:
 MouseReach All Tools Launcher
 =============================
 
-Launch all MouseReach tools in a single napari window with tabbed widgets.
+Launch the everyday MouseReach tools in one napari window with tabbed widgets.
 
 ARCHITECTURE OVERVIEW
 ---------------------
@@ -100,7 +102,7 @@ This launcher creates a napari viewer and loads multiple widgets as dock tabs:
     |  +----------------------+-------------------------------------+|
     |  |                      |  Dock Area (right side)             ||
     |  |   Video Display      |  +---------------------------------+||
-    |  |   (shared by all     |  | [Dashboard][0-Crop][1-DLC]...   |||
+    |  |   (shared by all     |  | [Review Queues][Run Pipeline]...|||
     |  |    widgets)          |  |                                 |||
     |  |                      |  |   Currently Active Widget       |||
     |  |                      |  |                                 |||
@@ -119,22 +121,30 @@ KEY DESIGN DECISIONS
    - Broadcasts video changes to all widgets
    - Handles cross-widget communication (e.g., "segments validated" -> refresh reaches)
 
-3. TAB ORDER: Widgets load in pipeline order:
-   Dashboard -> Step 0 -> Step 1 -> Step 2 -> Step 4 -> GT Tool -> ...
+3. TABS: the window shows four tabs, in this order: Review Queues (shown
+   when the window opens), Run Pipeline, Pipeline Dashboard, Export results.
+   One small "Advanced tabs" check box in the window's top right corner (off at
+   every launch, never remembered) adds three more after them: Watcher
+   Control, Quarantine, Setup. Six tools are not tabs: Crop Videos, DLC
+   Analysis, View Features, GT Tool, DLC Compare and FP/FN Review. Each opens
+   from its own command (mousereach-crop-window, mousereach-dlc-window,
+   mousereach-view-features, mousereach-gt, mousereach-dlc-compare,
+   mousereach-fpfn-review); their command-line twins (mousereach-crop,
+   mousereach-dlc-batch, ...) are unchanged.
 
 4. REVIEW: the "Review Queues" tab opens the review window (triage) and the
    re-segmentation review. The old "3 - Review Tool" tab, which edited the
    algorithm's JSON files in place, is retired (see review/retired_saves.py):
    a re-run erased its corrections and the watcher never read them.
 
-5. START-UP: the window opens with every tab present but only the first one
-   (the dashboard) built. Any other tab holds a one-line note and builds --
+5. START-UP: the window opens with its tabs present but only the first one
+   (Review Queues) built. Any other tab holds a one-line note and builds --
    imports its tool's modules and does its start-up reads (folder scans, queue
-   counts, version and settings files) -- the first time it is shown; the GT
-   Tool tab also brings the pipeline index (the saved list of videos per
-   stage) up to date then. A tab that cannot be built says why in its place.
-   The dashboard counts the pipeline folders when it is shown, so with it as
-   the first tab that count runs at launch.
+   counts, version and settings files) -- the first time it is shown. A tab
+   that cannot be built says why in its place. Review Queues counts the queues
+   in the background after it is drawn, so the window is usable at once. The
+   dashboard counts the pipeline folders only when it is shown, so nothing
+   scans the pipeline at launch.
 
 6. PANEL WIDTH: every tab is meant to be readable at the side panel's default
    width (a third of the window) with no horizontal scroll bar: text wraps, a
@@ -149,23 +159,53 @@ This file provides these CLI commands (defined in pyproject.toml):
 
 USAGE
 -----
-    mousereach                              # Launch all tools
+    mousereach                              # Launch the four everyday tabs
     mousereach path/to/video.mp4            # Launch with video pre-loaded
     mousereach --reviews                    # Retired: prints a note, then opens the tabs
                                             # always present (review: Review Queues tab)
 
-PIPELINE STEPS
---------------
-    0   - Video Prep (crop 8-camera collages to single animals)
-    1   - DLC Analysis (run DeepLabCut pose estimation)
-    2   - Run Pipeline (one pass of this machine's watcher, by hand, in this
-          machine's role: on the processing machine every step, check and
-          review queue the automatic watcher uses, then filing; on a
-          pose-only graphics-card PC cutting and posing only)
-    3   - (retired: the old in-place Review Tool; use the Review Queues tab)
-    4   - View Features (visualize extracted kinematics)
-    GT  - Ground Truth Tool (create evaluation datasets)
+--step CHOICES
+-------------
+    dashboard, 2 - limit which of Pipeline Dashboard and Run Pipeline show (the
+                    other tabs are always there)
+    0, 1, 4      - Crop Videos, DLC Analysis, View Features are not tabs any
+                    more: the line printed names the command that opens each
+                    (mousereach-crop-window, mousereach-dlc-window,
+                    mousereach-view-features)
+    2b, 3b, 4b   - retired (the old in-place review tabs): print a note
+
+THE TABS
+--------
+    Review Queues       - open the review windows, release finished videos
+    Run Pipeline        - one pass of this machine's watcher, by hand: every step,
+                          check and review queue the automatic watcher uses, then
+                          filing
+    Pipeline Dashboard  - where the videos are, by place
+    Export results      - the filed results as a spreadsheet
+    Advanced tabs (check box, top right): Watcher Control, Quarantine, Setup
+    Not tabs, each its own command: Crop Videos (mousereach-crop-window), DLC
+    Analysis (mousereach-dlc-window), View Features (mousereach-view-features),
+    GT Tool (mousereach-gt), DLC Compare (mousereach-dlc-compare), FP/FN Review
+    (mousereach-fpfn-review)
+
 ```
+
+### Tools that open in a window of their own
+
+Six tools are not tabs of the `mousereach` window. Each opens from its own
+command (run it from the MouseReach environment):
+
+| Tool | Command | What it opens |
+|---|---|---|
+| Crop Videos | `mousereach-crop-window` | the cropping window (`mousereach-crop` is the command-line version) |
+| DLC Analysis | `mousereach-dlc-window` | the DeepLabCut window (`mousereach-dlc-batch` and `mousereach-dlc-quality` are the command-line versions) |
+| View Features | `mousereach-view-features` | the feature viewer: a video with its reach trajectories (`mousereach-grasp-review` prints a text summary of a features file) |
+| GT Tool | `mousereach-gt` (also `mousereach-unified-review`) | the ground-truth tool |
+| DLC Compare | `mousereach-dlc-compare` | two DLC models side by side on one video |
+| FP/FN Review | `mousereach-fpfn-review` | false and true positive and missed reach events against ground truth |
+
+`mousereach --step 0`, `--step 1` and `--step 4` print the command for Crop
+Videos, DLC Analysis and View Features and open the window without them.
 
 ## Configuration and setup
 

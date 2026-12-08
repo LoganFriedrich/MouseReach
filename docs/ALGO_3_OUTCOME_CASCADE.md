@@ -31,9 +31,9 @@ There are two detectors in this directory.
 
 `mousereach-detect-outcomes --legacy` passes `legacy=True` by name through `process_batch` (`core/batch.py`) into `process_single`, whose `legacy` branch is the only place that constructs `PelletOutcomeDetector`. Passing `legacy` positionally would leave it `False` (it is the fifth parameter of `process_single`), so the flag is passed by name; a file stamped `6.1.0` was produced by v6 whatever flag was typed.
 
-### The "Step 2 - Run Pipeline" tab does not run the legacy detector
+### The "Run Pipeline" tab does not run the legacy detector
 
-The napari **"Step 2 - Run Pipeline"** tab does not run its own processor (one that constructs `PelletOutcomeDetector` directly would run BEFORE reach detection with no reach file, and stamp its files `4.0.0_step2`). The tab runs one pass of this machine's watcher (`pipeline/batch_widget.py`, the same code as the Watcher Control tab's Run Once), so on the processing machine it runs v6 through `process_single` after reach detection, exactly as the watcher does. (On a pose-only graphics-card PC the pass only cuts and poses; no outcome detector runs there.) Files stamped `4.0.0_step2` that already exist were made by the old tab.
+The napari **"Run Pipeline"** tab does not run its own processor (one that constructs `PelletOutcomeDetector` directly would run BEFORE reach detection with no reach file, and stamp its files `4.0.0_step2`). The tab runs one pass of this machine's watcher (`pipeline/batch_widget.py`, the same code as the Watcher Control tab's Run Once), so on the processing machine it runs v6 through `process_single` after reach detection, exactly as the watcher does. (On a pose-only graphics-card PC the pass only cuts and poses; no outcome detector runs there.) Files stamped `4.0.0_step2` that already exist were made by the old tab.
 
 Nothing announces which detector produced a given file except the `detector_version` string inside it. Anything reading outcomes files has to cope with at least three shapes: v6 (`6.1.0`), archived legacy (`2.4.4`), and legacy-as-it-stands-today (`4.0.0_step2`).
 
