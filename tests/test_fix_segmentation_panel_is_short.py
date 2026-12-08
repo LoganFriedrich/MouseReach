@@ -642,3 +642,118 @@ def test_cuts_added_after_a_finished_walk_save_the_files_the_cut_tables_add_alwa
                                [("yes", 0), ("yes", 0), ("yes", 0), ("add", 7000), ("add", 9000)])
     assert seg == _lf(GOLDEN / "after_walk_saved.golden")
     assert marker == _lf(GOLDEN / "after_walk_cleared.golden")
+
+
+# --------------------------------------- four small points of the review
+
+def test_the_second_click_of_a_double_click_does_not_re_add_the_boundary_just_removed(tmp_path, monkeypatch):
+    from qtpy.QtTest import QTest
+    viewer, p = _fresh(tmp_path, monkeypatch, n_cuts=1)
+    monkeypatch.setattr(fsw, "ADD_DELAY_MS", 400)
+    fx.button(p, "None").click()                   # removes the last boundary: the panel offers Add
+    fx.button(p, "Add").click()                    # ... and the second click of the double-click
+    assert p.boundaries == []
+    assert [c["action"] for c in p._removed_calls] == ["removed"] and p._calls == {}
+    QTest.qWait(600)                               # a moment later Add takes a click
+    viewer.step[0] = 900
+    fx.button(p, "Add").click()
+    assert p.boundaries == [900] and p._calls[900]["action"] == "added"
+
+
+def test_the_second_click_on_the_last_yes_does_not_add_a_boundary(tmp_path, monkeypatch):
+    viewer, p = _fresh(tmp_path, monkeypatch, n_cuts=2)
+    monkeypatch.setattr(fsw, "ADD_DELAY_MS", 400)
+    fx.button(p, "Yes").click()
+    fx.button(p, "Yes").click()                    # the last answer: Add appears under the pointer
+    fx.button(p, "Add").click()
+    assert p.boundaries == [201, 2001] and set(p._calls) == {201, 2001}
+    assert not p.add_button.isEnabled()
+    p._add_timer.timeout.emit()                    # the wait is over
+    assert p.add_button.isEnabled()
+
+
+def test_a_new_state_does_not_keep_the_last_states_line(tmp_path, monkeypatch):
+    # After the last answer the line says "All 2 boundaries answered."; the next
+    # video, which has no cuts at all, must not still say it.
+    app, viewer, p = fx.build_panel(tmp_path, monkeypatch, n_cuts=2, human=False,
+                                    reason="segmentation: cuts wrong")
+    fx.make_bundle(tmp_path, stem="20990101_ABC9902_P1", uncut=True,
+                   reason="segmentation_failed: synthetic")
+    p._queue.append(tmp_path / "Review" / "deep_review" / "20990101_ABC9902_P1")
+    fx.button(p, "Yes").click(); fx.button(p, "Yes").click()
+    assert p.gw_status.text() == "All 2 boundaries answered."
+    fx.button(p, "Save these cuts").click()
+    assert p.video_stem == "20990101_ABC9902_P1"
+    assert p.gw_plain.text() == "No boundary yet. Is the wall on the slit middle here?"
+    assert p.gw_status.text() == ""
+    # and when the walk switches states in the middle of a video
+    viewer2, q = _fresh(tmp_path / "x", monkeypatch, n_cuts=1)
+    fx.button(q, "Yes").click()
+    assert q.gw_status.text() == "All 1 boundaries answered."
+    fx.button(q, "< Back a boundary").click()
+    assert q.gw_status.text() == ""
+
+
+CUTS_AND_CANDIDATES = dict(n_cuts=4, human=False, reason="segmentation: cuts wrong",
+                           cand_frames=(100, 190, 2010, 3800, 5600))
+
+
+def _select_candidate(p, frame):
+    rows = [i for i, c in enumerate(p._cand_rows) if int(c["frame"]) == frame]
+    p.cand_table.selectRow(rows[0])
+
+
+def _accepted(p):
+    return sorted(f for f, c in p._calls.items() if c["action"] == "accepted")
+
+
+def test_dropping_an_earlier_cut_under_more_leaves_yes_acting_on_the_cut_shown(tmp_path, monkeypatch):
+    app, viewer, p = fx.build_panel(tmp_path, monkeypatch, **CUTS_AND_CANDIDATES)
+    fx.button(p, "Yes").click()                       # 201 answered; the question shows 2001
+    assert p.gw_plain.text() == "Boundary 2 of 4, frame 2001. Is the wall on the slit middle here?"
+    p.more_section.set_expanded(True)
+    _select_candidate(p, 190)
+    p._drop_selected()                                # drops the cut at 201, before the one shown
+    assert p.boundaries == [2001, 3801, 5601]
+    assert p.gw_plain.text() == "Boundary 1 of 3, frame 2001. Is the wall on the slit middle here?"
+    fx.button(p, "Yes").click()
+    assert _accepted(p) == [2001]                     # the cut that was shown, not 3801
+
+
+def test_adding_a_cut_under_more_leaves_yes_acting_on_the_cut_shown(tmp_path, monkeypatch):
+    app, viewer, p = fx.build_panel(tmp_path, monkeypatch, **CUTS_AND_CANDIDATES)
+    fx.button(p, "Yes").click()                       # the question shows 2001
+    p.more_section.set_expanded(True)
+    _select_candidate(p, 100)
+    p._use_selected()                                 # a cut at 100, before the one shown
+    assert p.boundaries == [100, 201, 2001, 3801, 5601]
+    assert p.gw_plain.text() == "Boundary 3 of 5, frame 2001. Is the wall on the slit middle here?"
+    viewer.step[0] = 2001
+    fx.button(p, "Yes").click()
+    assert _accepted(p) == [201, 2001]
+    viewer.step[0] = 150
+    p._add_here()                                     # "Add a cut at the current frame", also under More
+    assert p.boundaries == [100, 150, 201, 2001, 3801, 5601]
+    assert p.gw_plain.text() == "Boundary 5 of 6, frame 3801. Is the wall on the slit middle here?"
+    fx.button(p, "Yes").click()
+    assert 3801 in _accepted(p)
+
+
+def test_dropping_the_cut_shown_shows_the_next_one_and_yes_acts_on_it(tmp_path, monkeypatch):
+    app, viewer, p = fx.build_panel(tmp_path, monkeypatch, **CUTS_AND_CANDIDATES)
+    fx.button(p, "Yes").click()                       # the question shows 2001
+    p.more_section.set_expanded(True)
+    _select_candidate(p, 2010)
+    p._drop_selected()                                # drops 2001 itself
+    assert p.boundaries == [201, 3801, 5601]
+    assert p.gw_plain.text() == "Boundary 2 of 3, frame 3801. Is the wall on the slit middle here?"
+    assert viewer.step[0] == 3801
+    fx.button(p, "Yes").click()
+    assert _accepted(p) == [201, 3801]
+
+
+def test_save_with_no_boundaries_says_so(tmp_path, monkeypatch):
+    viewer, p = _uncut(tmp_path, monkeypatch)
+    fx.button(p, "Save these cuts").click()
+    assert p.status.text() == "Nothing to save"
+    assert not list(tmp_path.rglob("*_segments.json")) and not (tmp_path / "_archived").exists()

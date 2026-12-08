@@ -45,12 +45,14 @@ class FrozenClock(datetime):
 
 def make_bundle(root, n_cuts=21, calls_for=0, spacing=1800, first=201,
                 total=37576, reason=RECUT_REASON, decisions=None, uncut=False,
-                candidates=True, human=True, needs_human=("synthetic: cuts to be confirmed",)):
+                candidates=True, human=True, needs_human=("synthetic: cuts to be confirmed",),
+                stem=None, cand_frames=(2035, 3874, 5714, 7553)):
     """Review/deep_review/<stem>/ under ``root``. ``calls_for`` of its cuts are
     already answered by a person on an earlier visit."""
-    b = Path(root) / "Review" / "deep_review" / STEM
+    stem = stem or STEM
+    b = Path(root) / "Review" / "deep_review" / stem
     b.mkdir(parents=True)
-    (b / ("%s_routing.json" % STEM)).write_text(json.dumps(
+    (b / ("%s_routing.json" % stem)).write_text(json.dumps(
         {"routed_at": ENTERED, "routed_reason": reason}), encoding="utf-8")
     if uncut:
         return b
@@ -58,10 +60,10 @@ def make_bundle(root, n_cuts=21, calls_for=0, spacing=1800, first=201,
     cands = []
     if candidates:
         cands = [{"frame": f, "n_proposers": 4, "consensus_score": 1.0,
-                  "proposers": ["a", "b", "c", "d"]} for f in (2035, 3874, 5714, 7553)]
+                  "proposers": ["a", "b", "c", "d"]} for f in cand_frames]
         cands.append({"frame": 34, "n_proposers": 2, "consensus_score": 0.62,
                       "proposers": ["a", "b"]})
-    seg = {"video_name": STEM, "total_frames": total, "fps": 60.0,
+    seg = {"video_name": stem, "total_frames": total, "fps": 60.0,
            "boundaries": cuts, "candidates": cands,
            "needs_human": list(needs_human)}
     if human:
@@ -75,7 +77,7 @@ def make_bundle(root, n_cuts=21, calls_for=0, spacing=1800, first=201,
         seg["boundary_decisions"] = [
             {"frame": cuts[i], "decided": ok, "pellet": i + 1, "rule": "r",
              "reason": why} for i, (ok, why) in decisions.items()]
-    (b / ("%s_segments.json" % STEM)).write_text(json.dumps(seg), encoding="utf-8")
+    (b / ("%s_segments.json" % stem)).write_text(json.dumps(seg), encoding="utf-8")
     return b
 
 
@@ -87,6 +89,9 @@ def build_panel(root, monkeypatch, **kw):
     import mousereach.watcher.work_priority as wp
     for mod in (fsw, hand_cuts, causal_review_io):
         monkeypatch.setattr(mod, "datetime", FrozenClock)
+    # "Add" waits a moment after the panel switches to it; tests that press it
+    # at once set the wait to 0 (the wait itself has its own test).
+    monkeypatch.setattr(fsw, "ADD_DELAY_MS", 0)
     monkeypatch.setenv("USERNAME", "person-a")
     monkeypatch.setenv("USER", "person-a")
 

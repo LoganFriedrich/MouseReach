@@ -117,6 +117,12 @@ ANSWER_HERE = "Here"
 ANSWER_NONE = "None"
 ANSWER_ADD = "Add"
 NO_VIDEO_LINE = "No video loaded"
+NOTHING_TO_SAVE_LINE = "Nothing to save"
+# After the panel switches to "Add" the button waits this long before it takes
+# a click: the second click of a double-click on the answer that caused the
+# switch (the last Yes, or the None that removed the last boundary) lands where
+# the Add button now is, and must not add a boundary.
+ADD_DELAY_MS = 500
 
 # Small, dim text for what must not compete with the answer buttons.
 DIM = "color: #999; font-size: 11px; border: none;"
@@ -229,6 +235,7 @@ class FixSegmentationWidget(QWidget):
         self._last_save: str = ""
         self._video_ok: bool = False       # a video is loaded in the viewer
         self._adding: bool = False         # the panel asks to add, not to answer
+        self._gw_frame: Optional[int] = None   # the cut the question shows
 
         from qtpy.QtCore import QTimer
         self.is_playing = False
@@ -469,6 +476,10 @@ after a save that releases).
                                       "background: #2d5016; border-radius: 6px;")
         self.add_button.clicked.connect(self._add_here)
         self.add_button.setVisible(False)
+        from qtpy.QtCore import QTimer
+        self._add_timer = QTimer(self)
+        self._add_timer.setSingleShot(True)
+        self._add_timer.timeout.connect(lambda: self.add_button.setEnabled(True))
         qv.addWidget(self.add_button)
         # Where it matters, in a short phrase each (small, under the buttons):
         # the segmenter left this cut to you; and where the walk stands.
@@ -973,10 +984,11 @@ after a save that releases).
                 return i
         return max(0, len(b) - 1)
 
-    def _gw_load(self):
+    def _gw_load(self, park: bool = True):
         """Show the question for the current boundary and park the playhead
         ON it, so stepping backwards shows the wall cross the slit (and, for
-        boundary 1, the pre-roll) immediately."""
+        boundary 1, the pre-roll) immediately (``park`` False leaves the video
+        where it is: used after a cut list change from "More")."""
         b = sorted(self.boundaries)
         if not b:
             self._gw_show_adding()
@@ -985,6 +997,7 @@ after a save that releases).
         self._gw_idx = max(0, min(self._gw_idx, len(b) - 1))
         i = self._gw_idx
         frame = int(b[i])
+        self._gw_frame = frame          # the cut the question shows (and Yes acts on)
         num = i + 1
         n = len(b)
         left = "the PRE-ROLL (no pellet yet -- setup footage)" if i == 0 \
@@ -1015,17 +1028,45 @@ after a save that releases).
         self.gw_mark.setVisible(bool(mark))
         self.gw_status.setText("")
         self._gw_fill_candidate_row(self.gw_cands, frame)
-        self._goto(frame)
+        if park:
+            self._goto(frame)
+
+    def _gw_repoint(self) -> None:
+        """The cut list changed from "More" (a cut added, dropped or taken
+        from the candidates): the question keeps naming the cut it showed, found
+        by its frame, never by its position (which shifts). If that cut is gone
+        the question shows the one now in its place. Whatever the question
+        shows is the cut Yes, Here and None act on."""
+        b = sorted(self.boundaries)
+        if self._adding or not b:
+            self._gw_show_adding()
+            return
+        shown = self._gw_frame
+        if shown is not None and shown in b:
+            self._gw_idx = b.index(shown)
+            self._gw_load(park=False)
+        else:
+            self._gw_idx = max(0, min(self._gw_idx, len(b) - 1))
+            self._gw_load()                 # a different cut: park the video on it
 
     def _set_adding(self, adding: bool) -> None:
         """Show the three answers (a boundary to ask about) or the one "Add"
         button (none to ask about)."""
+        was_adding = getattr(self, "_adding", False)
         self._adding = bool(adding)
         for w in getattr(self, "_answer_widgets", []):
             w.setVisible(not adding)
         add = getattr(self, "add_button", None)
         if add is not None:
             add.setVisible(bool(adding))
+            timer = getattr(self, "_add_timer", None)
+            if adding and not was_adding and ADD_DELAY_MS > 0 and timer is not None:
+                add.setEnabled(False)           # see ADD_DELAY_MS
+                timer.start(ADD_DELAY_MS)
+            elif not adding:
+                if timer is not None:
+                    timer.stop()
+                add.setEnabled(True)
 
     def _gw_show_adding(self) -> None:
         """No boundary to ask about: none exists yet (a video the segmenter
@@ -1034,6 +1075,10 @@ after a save that releases).
         boundary" goes back to the last one; the walk is the other state
         (_gw_load shows it again as soon as a boundary is asked about)."""
         self._set_adding(True)
+        # A new state starts with no leftover line: what the last state said
+        # ("All 21 boundaries answered.") is not about this one.
+        self.gw_status.setText("")
+        self._gw_frame = None
         n = len(self.boundaries)
         self.gw_plain.setText(
             NO_BOUNDARY_QUESTION if n == 0 else BOUNDARIES_SET_QUESTION.format(
@@ -1572,6 +1617,7 @@ after a save that releases).
         self._call(f, "added")
         _say(self, "Added a cut at frame %d." % f)
         self._refresh_candidates(); self._refresh_segments()
+        self._gw_repoint()
 
     def _drop_selected(self):
         c = self._selected_candidate()
@@ -1587,6 +1633,7 @@ after a save that releases).
             self._uncall(b)
         _say(self, "Removed the cut near frame %d." % f)
         self._refresh_candidates(); self._refresh_segments()
+        self._gw_repoint()
 
     def _add_here(self):
         if not self._has_video():
@@ -1607,8 +1654,7 @@ after a save that releases).
         _say(self, "Added a cut at frame %d (not one the algorithm "
                             "proposed)." % f)
         self._refresh_candidates(); self._refresh_segments()
-        if getattr(self, "_adding", False):
-            self._gw_show_adding()          # the question counts the cuts set
+        self._gw_repoint()                  # the question follows its cut / counts the cuts set
 
     def _reset(self):
         self.boundaries = list(self.original_boundaries)
@@ -1623,6 +1669,7 @@ after a save that releases).
 
     def _save(self):
         if not self.seg_path or not self.boundaries:
+            _say(self, NOTHING_TO_SAVE_LINE)
             return
         # The bundle may have left the queue while it was open here (the
         # return scan or another window moved it). Nothing is written then:
