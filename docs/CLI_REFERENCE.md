@@ -2445,25 +2445,11 @@ versions (pipeline_versions.json) and report which videos are out of date.
            stamps, and the older versions it keeps valid. Nothing else changes.
 ```
 
-**The rule for existing output.** Whether a step's existing output is kept (a review
-return, a restored hold, the resume point of a run, the version scan's view of an
-unfiled video) is decided by one function, `pipeline/versions.py: version_acceptable`:
-an output is kept when the version that made it is AT LEAST the step's floor and is not
-rejected; only an older, rejected or unreadable one is redone. It is not compared with
-the declared current version, so code newer than the declaration file knows is always
-accepted. The floor is `minimum_versions` beside `versions` in `pipeline_versions.json`
-(`{"segmenter": "2.2.3"}`); where a step has none, it is the oldest version the earlier
-rules accepted for it (the declared version, any `compatible_versions` entry, and for
-the segmenter 2.2.3), and it never rises by itself when the code's version does.
-`rejected_versions` (`{"segmenter": ["3.0.1"]}`, normally empty) names a version known to
-give wrong results: its outputs are redone although they are above the floor. Versions
-compare as versions (3.0.0 > 2.2.10 > 2.2.4; "-dev" counts by its number; an unreadable
-one is older than the floor). A filed video stays final: nothing here re-runs it.
-
-`--declare-segmenter` (`declare_segmenter_version`, which calls
+`--declare-segmenter` (`pipeline/versions.py: declare_segmenter_version`, which calls
 `update_current_versions(..., compatible=...)`) writes the segmenter version the code
-stamps into the declaration. It is housekeeping (the drift check and the other nodes read
-the declaration), not a safety step: a forgotten declaration re-runs nothing.
+stamps into the declaration. It is housekeeping, not a safety step: a forgotten declaration
+re-runs nothing (the rule for existing output is in `docs/PIPELINE_AS_BUILT.md`, "an
+existing output is kept when its version is at least the step's floor").
 
 ### `mousereach-reconcile`
 

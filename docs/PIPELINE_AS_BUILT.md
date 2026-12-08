@@ -455,6 +455,28 @@ A periodic job copies the configured folders (backup.sync_dirs, or the built-in 
 
 ---
 
+## an existing output is kept when its version is at least the step's floor
+
+Whether a step's existing output is kept (a review
+return, a restored hold, the resume point of a run, the version scan's view of an
+unfiled video) is decided by one function, `pipeline/versions.py: version_acceptable`:
+an output is kept when the version that made it is AT LEAST the step's floor and is not
+rejected; only an older, rejected or unreadable one is redone. It is not compared with
+the declared current version, so code newer than the declaration file knows is always
+accepted. The floor is `minimum_versions` beside `versions` in `pipeline_versions.json`
+(`{"segmenter": "2.2.3"}`); where a step has none, it is the oldest version the earlier
+rules accepted for it (the declared version, any `compatible_versions` entry, and for
+the segmenter 2.2.3), and it never rises by itself when the code's version does.
+`rejected_versions` (`{"segmenter": ["3.0.1"]}`, normally empty) names a version known to
+give wrong results: its outputs are redone although they are above the floor. Versions
+compare as versions (3.0.0 > 2.2.10 > 2.2.4; "-dev" counts by its number; an unreadable
+one is older than the floor). A filed video stays final: nothing here re-runs it.
+
+`--declare-segmenter` (`declare_segmenter_version`, which calls
+`update_current_versions(..., compatible=...)`) writes the segmenter version the code
+stamps into the declaration. It is housekeeping (the drift check and the other nodes read
+the declaration), not a safety step: a forgotten declaration re-runs nothing.
+
 ## the tray-chain segmenter is the segmenter; a video it leaves to a person goes to re-segmentation whole
 
 The segmentation step (`segmentation/core/batch.py: process_single`) asks `segmentation/core/engine.py: run_segmenter` and no longer calls the multi-proposer segmenter (kept for comparison; selected only by the setting `segmentation.algorithm: "multi"`). Version `3.0.0`, declared compatible with `2.2.3` and `2.2.4` (`pipeline/versions.py: compatible_versions_of`), so a video already segmented -- in a queue, held for hand scores, or filed -- is not re-cut by a review return, a restored hold or the version scan. The result tells the caller which of two things happened as a fact, not as error text: `error_kind: "infrastructure"` (the step broke: the watcher marks it failed and its retry runs it again, never a queue entry) or `error_kind: "to_a_person"` (the segmenter ran and left a boundary to a person, or the tray had fewer presentations than a full tray: the WHOLE video goes to deep review with the cuts it placed in its bundle, `orchestrator.segmentation_could_not_run`). Both of the watcher's pipelines (`_run_pipeline` on the processing machine, `_run_local_pipeline` on a GPU node set to analyse) and the by-hand run take this one path.
@@ -4386,12 +4408,11 @@ be held again. A night of held videos cost hours of analysis after every restart
   resumes exactly as any review return does (`_resume_point`): the cuts and answers the person
   worked on are kept while they pass the declared-version test, and the steps after the one that
   sent it run again. The rule below is for every other restored hold.
-- That run reuses an algorithm output only while it is CURRENT: it exists, was made from the pose
-  this run uses and the pose model declared now, carries the declared version (or a compatible
-  one, `pipeline_versions.json`), AND carries the version the running code makes
-  (`code_stamped_versions`) or one declared compatible. WHY the running code too: a restart is how new code is deployed, and
-  the declaration can lag behind it; reused unguarded, outputs of the old algorithms would go on
-  to kinematics and filing. The run starts at the first output that is not current and runs every
+- That run reuses an algorithm output only while it is ACCEPTABLE: it exists, was made from the pose
+  this run uses and the pose model declared now, and carries a version at or above its step's
+  floor and not on the step's rejected list (`pipeline.versions.version_acceptable`, the rule
+  below). It is not compared with the declared or the running code's version: code newer than
+  the declaration knows is accepted. The run starts at the first output that is not acceptable and runs every
   step after it; a person's cuts are exempt from the segmenter's version, as everywhere else. The
   processing log shows it as a `pipeline` / `resumed` row, for example "held for hand scores before
   a restart: its analysis is reused; the checks run again" or "... runs again from 'reach' --
