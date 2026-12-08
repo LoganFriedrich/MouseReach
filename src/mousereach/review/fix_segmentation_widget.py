@@ -66,6 +66,7 @@ from qtpy.QtWidgets import (
 
 from .small_screen import (CollapsibleSection, fit_review_window,
                            scrollable_body, wrap_all_labels)
+from .queue_count import RESEG_QUEUE, make_queue_line_label, show_queue_line
 
 # Candidate chips per row in the guided walk (a grid, so five chips never
 # make the panel wider than a small screen allows).
@@ -123,6 +124,21 @@ def move_segment_end(boundaries: List[int], seg_idx: int, frame: int) -> List[in
         return b
     b[seg_idx + 1] = int(frame) + 1
     return sorted(b)
+
+
+def _refresh_queue_line(window) -> None:
+    """Show how many videos are left in the re-segmentation queue.
+
+    Tallies the list the window already holds (``_queue``, built once by
+    ``_load_queue``): no folder is read and no file opened. Called after that
+    listing and each time a video leaves the list, so it goes down by one when
+    a video is finished. A stand-in window without the label is left alone.
+    """
+    queue = getattr(window, "_queue", None)
+    names = None if queue is None else [Path(b).name for b in queue]
+    group = getattr(window, "_group", None)
+    show_queue_line(window, names, RESEG_QUEUE,
+                    ("%s only" % group) if group else None)
 
 
 class FixSegmentationWidget(QWidget):
@@ -277,6 +293,11 @@ after a save that releases).
         layout = scrollable_body(self)
         outer = self.layout()
         self._scroll_body = layout.parentWidget()
+
+        # One quiet line at the very top: how many videos are left in this
+        # queue, by project (queue_count.py). Hidden until the queue is listed.
+        self._queue_line = make_queue_line_label()
+        outer.insertWidget(0, self._queue_line)
 
         head_row = QHBoxLayout()
         self.header = QLabel("No video loaded")
@@ -722,6 +743,7 @@ after a save that releases).
             self._queue.sort(key=lambda t: -t[1])
         n_blind = sum(1 for _, spare in self._queue if spare == 0)
         self._queue = [b for b, _ in self._queue]
+        _refresh_queue_line(self)
         among = (" %s" % group) if group else ""
         self.status.setText(
             "%d%s video(s) need their cuts checked. %d of them have no candidate "
@@ -736,6 +758,7 @@ after a save that releases).
     def _next_video(self):
         if self.video_stem:
             self._queue = [b for b in self._queue if b.name != self.video_stem]
+        _refresh_queue_line(self)
         if self._queue:
             self._load_bundle(self._queue[0])
         else:
@@ -753,6 +776,7 @@ after a save that releases).
             review_claims.release(prev)
         if not review_claims.claim(bundle):
             self._queue = [b for b in self._queue if Path(b) != Path(bundle)]
+            _refresh_queue_line(self)
             self.status.setText("Skipped %s: another review window has it open (%s)."
                                 % (stem, review_claims.holder(bundle) or "unknown"))
             if self._queue:

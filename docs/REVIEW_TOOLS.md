@@ -46,6 +46,24 @@ Three more files in `review/` are worth naming, and none of them is a review too
 
 `CausalReviewWidget` in `causal_review_widget.py`, launched with `triage_only=True` by `main()` at `causal_review_widget.py:3106`.
 
+### The "videos left" line
+
+The top of the window carries one quiet grey line, for example
+`Triage queue: 4,328 videos left (PROJA 4,300 | PROJB 28)` (the numbers and
+project names here are examples). It says how many videos the window's queue
+listing holds and in which projects; the projects are read from the video names
+in the queue, never from a list. It is a tally of the list of names the window
+already made (`_pool_cache`, from `_review_pool_paths`) minus the videos already
+visited this session: it reads no folder and opens no file
+(`review/queue_count.py`, `causal_review_widget._refresh_queue_line`). It goes
+down by one each time a video is finished and is made again from the new listing
+whenever the window lists the queue again. With `--worklist` it says
+`(your worklist only)`; the deep-review window calls it the
+`Re-segmentation queue`; an empty queue says `nothing left`. The count is the
+queue as listed (the same number the status line calls "in the queue folder"):
+a video that turns out not to need a person is dropped from it when the window
+reaches it.
+
 ### How a video is chosen
 
 `load_pending_queue` picks the next video from the pool of bundles that still need review **in the lab's work order** (the order file and panel described in WORK_PRIORITY.md): it takes the highest-priority group that has a video waiting -- for example the first project, or a study's session list within a project -- and picks **at random inside that group** (`_pick_by_priority`, which sorts by `WorkPriority.rank`). Work the order marks "not taken on until nothing else is waiting" (Easy and Flat trays by default) comes after everything else, whatever its group. At launch the pool is just the list of bundle folders in the queue folder, by name -- under a second, instead of reading every bundle first. Each pick then checks only the video it picked against the rules below (`_pick_eligible`); one that fails is dropped from the pool and the pick is made again. Each "next video" draws from the pool minus what was already reviewed, and the folder is listed again when it runs out (`_load_next_video`). The random draw inside a group is deliberate: it keeps the reviewed set spread across cohorts and dates within that group. The status line says how the video was chosen ("top-priority pick", "priority pick (group N)", or "random pick" when no order is set).
@@ -1098,6 +1116,12 @@ so they no longer count. Once a person saves cuts here, the bundle is not
 offered again. Easy and Flat trays are never listed (they are not segmented).
 The line under the video name says why the video was sent and why it cannot
 leave yet.
+
+A grey line at the very top says how many videos are left in the queue, by
+project (`Re-segmentation queue: N videos left (...)`; the same tally as the
+triage window, `review/queue_count.py`). It counts the list the tool built when
+it opened (`_queue`), reads nothing more from disk, and goes down by one each
+time a video is finished or skipped because another window has it open.
 
 Why: a list of "needs_human, a mislabel, or a routing reason naming segmentation -- unless the cuts were ever set by hand" would leave a video sent back after an earlier hand fix, and a video sent for a flagged session, in the queue with no tool that would show them, while every exit still required new cuts. Videos with the most unused
 candidate cuts are offered first; videos with no candidates at all are last,

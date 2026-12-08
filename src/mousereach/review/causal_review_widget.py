@@ -44,6 +44,7 @@ from napari.utils.notifications import show_info, show_warning, show_error
 from .small_screen import fit_review_window, wrap_all_labels
 from .keyboard import keep_typing_in_panel, review_keys_on_layer
 from . import double_disagreement as dd
+from .queue_count import make_queue_line_label, queue_name_for, show_queue_line
 from .causal_review_io import (
     _answer_signature,
     cuts_set_at,
@@ -321,6 +322,35 @@ def _pick_by_priority(bundles):
     except Exception:
         pass
     return random.choice(list(bundles)), None
+
+
+def _refresh_queue_line(window) -> None:
+    """Show how many videos are left in the queue this window walks.
+
+    Tallies the names of the listing the window ALREADY holds (``_pool_cache``,
+    made by ``_review_pool_paths``) minus the videos already visited this
+    session: no folder is read and no file opened. Called after the pool is
+    listed and after each pick, so it goes down by one when a video is finished
+    and is made again from the new listing whenever the window lists the queue
+    again. A stand-in window without the label is left alone; the line never
+    stops a review (queue_count.show_queue_line).
+    """
+    cache = getattr(window, "_pool_cache", None)
+    if cache is None:
+        names = None
+    else:
+        seen = getattr(window, "_reviewed_this_session", None) or ()
+        names = [b.name for b in cache if str(b) not in seen]
+    if getattr(window, "_worklist", None):
+        scope = "your worklist only"
+    elif getattr(window, "_group", None):
+        scope = "%s only" % window._group
+    else:
+        scope = None
+    show_queue_line(window, names,
+                    queue_name_for(bool(getattr(window, "_triage_only", False)),
+                                   bool(getattr(window, "_deep_review", False))),
+                    scope)
 
 
 def _pick_note(tier_n) -> str:
@@ -620,6 +650,11 @@ The notes box travels with the video.
         main_layout.setContentsMargins(5, 5, 5, 5)
         main_layout.setSpacing(4)
         self.setLayout(main_layout)
+
+        # --- One quiet line: how many videos are left in this queue (by
+        # project). Hidden until a queue is loaded; see queue_count.py. ---
+        self._queue_line = make_queue_line_label()
+        main_layout.addWidget(self._queue_line)
 
         # --- Header: video selector ---
         header = QGroupBox("Video")
@@ -3673,6 +3708,7 @@ The notes box travels with the video.
         self._reviewed_this_session = set()
         self._pool_cache = self._review_pool_paths(pending_dir, root)  # folder listing, by name
         b, tier_n = self._pick_eligible(self._pool_cache, root)
+        _refresh_queue_line(self)
         if b is None:
             group = getattr(self, "_group", None)
             show_info("Review queue: nothing left to review%s (all flagged or complete)."
@@ -3712,6 +3748,7 @@ The notes box travels with the video.
             self._pool_cache = self._review_pool_paths(pending, root)
             candidates = [b for b in self._pool_cache if str(b) not in seen]
             nxt, tier_n = self._pick_eligible(candidates, root)
+        _refresh_queue_line(self)
         if nxt is None:
             group = getattr(self, "_group", None)
             msg = ("Queue complete -- nothing left to review%s."
