@@ -110,10 +110,13 @@ def test_the_rerun_marker_selects_the_trial_for_that_video_only(both, monkeypatc
     marker = _marker(both.dir)
     out = batch.process_single(both.pose)
     assert out["success"] is True and both.ran == ["trial"]
-    assert not marker.exists()                                     # consumed with the cut: the run after it is an ordinary run
-    out = batch.process_single(both.pose)
+    assert marker.exists()                                         # it stays until the run has ended (test_rerun_keeps_its_trial_cuts.py)
+    other = write_pose(both.dir, stem="20990101_ABC9902_P1")       # another video of the same folder carries no marker: an ordinary run
+    write_video(both.dir, stem="20990101_ABC9902_P1")
+    out = batch.process_single(other)
     assert out["success"] is True and both.ran == ["trial", "multi"]
-    assert _segments(both.dir)["segmenter_version"] == "2.2.4"
+    assert _segments(both.dir, "20990101_ABC9902_P1")["segmenter_version"] == "2.2.4"
+    assert _segments(both.dir)["segmenter_version"] == "3.0.0"     # and the first video's trial cuts were not touched by it
 
 
 def test_the_marker_overrides_a_setting_that_names_the_current_segmenter(both, monkeypatch):
@@ -145,11 +148,13 @@ def test_a_trial_cut_is_labelled_in_the_manifest_and_a_normal_one_is_not(both, m
     monkeypatch.setattr(manifest, "extract_dlc_model_info", lambda p: {"dlc_scorer": "X"})
     import mousereach.pipeline.version_index as vi
     monkeypatch.setattr(vi, "VersionIndex", lambda *a, **k: type("V", (), {"upsert_from_manifest": lambda *a, **k: None})())
-    _marker(both.dir)
+    marker = _marker(both.dir)
     batch.process_single(both.pose)
     man = manifest.create_processing_manifest(STEM, both.dir, dlc_path=both.pose)
     assert man["pipeline_versions"]["segmenter"] == "3.0.0"
     assert man["segmenter_trial"] is True and man["segmenter_algorithm"].startswith("tray_chain")
+    marker.unlink()                                                 # the run has ended; the video's trial cuts are replaced by an ordinary run's
+    (both.dir / ("%s_segments.json" % STEM)).unlink()
     batch.process_single(both.pose)                                 # the next run is an ordinary one
     man = manifest.create_processing_manifest(STEM, both.dir, dlc_path=both.pose)
     assert man["pipeline_versions"]["segmenter"] == "2.2.4"

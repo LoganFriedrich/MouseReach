@@ -1199,6 +1199,9 @@ def discard_run_outputs(video_id: str, processing_dir: Path, deep_bundle: Path) 
                 out["set_aside"].append(str(target / f.name))
         except OSError as e:
             out["failed"].append(f"{f.name} ({e})")
+    # The run has ended in a review queue (the video's live copy is its deep-review bundle): its run marker, if it had one, goes too.
+    from mousereach.pipeline.fsutil import remove_run_markers
+    remove_run_markers(processing_dir, video_id)
     logger.warning(
         f"{video_id}: in deep review, so this run's files were taken out of "
         f"{processing_dir}: {len(out['deleted'])} deleted (outputs, or files the "

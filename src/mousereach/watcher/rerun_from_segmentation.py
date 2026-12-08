@@ -21,7 +21,8 @@ IT REUSES, IT DOES NOT PARALLEL
 WHAT HAPPENS TO THE ANSWERS A PERSON ALREADY GAVE
 -------------------------------------------------
 The bundle's review travels with it. A marker file (``<video>_rerun_from_segmentation.json``) travels with it too; the segmentation step reads it, tells the segmenter's
-re-cut record to keep the answers by their FRAMES (causal_review_io.SEGMENTER_RECUT_BY_FRAMES_KEY) and takes the marker away. Every reader then applies each answer to
+re-cut record to keep the answers by their FRAMES (causal_review_io.SEGMENTER_RECUT_BY_FRAMES_KEY) and notes in the marker that its cuts are written. The marker stays in
+Processing until the run has ended (filed, or back in a queue) and is removed there; a later pass of the step keeps the trial's cuts (segmentation/core/batch.py). Every reader then applies each answer to
 the stretch its frames fall in (causal_review_io.index_review_by_segment: the pellet number on the answer is not evidence). An answer whose frames no longer fall in one
 stretch of the new cuts stays in the review file as a record and its pellet is asked again (causal_review_io.recut_voided_segments; the gate flags it and sends the
 video to triage). Only an answer follows its frames on the new cuts: a PERSON'S WORK in the other files is never replaced. A bundle whose segments file is a
@@ -50,7 +51,7 @@ from typing import Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-MARKER_SUFFIX = "_rerun_from_segmentation.json"      # = segmentation.core.batch.RERUN_MARKER_SUFFIX
+from mousereach.pipeline.fsutil import RERUN_MARKER_SUFFIX as MARKER_SUFFIX      # one definition, shared with segmentation.core.batch
 RESUME_AT = "segmentation"
 
 

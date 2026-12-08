@@ -467,13 +467,19 @@ def archive_video(
                 print(f"Cannot archive {video_id}: {why}")
             return result
 
-    # Get files
+    # Get files. A run marker (pipeline/fsutil.py: RUN_MARKER_SUFFIXES) belongs to
+    # the run, not to the video: it is never filed, and the filing that ends the
+    # run removes it (below; and here when nothing else is left).
+    from mousereach.pipeline.fsutil import files_of_video, without_run_markers, remove_run_markers
+    marker_dir = Path(source_dir) if source_dir else Paths.PROCESSING
     if source_dir:
-        from mousereach.pipeline.fsutil import files_of_video
         files = files_of_video(source_dir, video_id)
     else:
         files = get_video_files(video_id)
+    files = without_run_markers(files, video_id)
     if not files:
+        if not dry_run:
+            remove_run_markers(marker_dir, video_id)
         result["error"] = "No files found in Processing/"
         if verbose:
             print(f"Cannot archive {video_id}: No files found")
@@ -750,6 +756,8 @@ def archive_video(
 
     # Update index - remove video
     if result["success"]:
+        # The run has ended: filed. Its marker (if it had one) goes with it.
+        remove_run_markers(marker_dir, video_id)
         # Filed: an earlier refusal over a person's cuts is resolved, and so
         # is a bring-current hold of the same video (its hand scores were
         # found, or a finalize that stopped part-way was redone by the

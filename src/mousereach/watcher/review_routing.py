@@ -166,10 +166,11 @@ def _bundle_files(source_dir: Path, video_id: str) -> List[Path]:
     cohort's Analyzed folder, tens of thousands of entries, and asking the
     share "is this a file?" for every one cost minutes per video.
     """
-    from mousereach.pipeline.fsutil import files_of_video
+    from mousereach.pipeline.fsutil import files_of_video, without_run_markers
     if not source_dir.exists():
         return []
-    return files_of_video(source_dir, video_id)
+    # A run marker belongs to the run, never to a bundle (pipeline/fsutil.py: RUN_MARKER_SUFFIXES).
+    return without_run_markers(files_of_video(source_dir, video_id), video_id)
 
 
 # ---------------------------------------------------------------------------
@@ -727,6 +728,11 @@ def move_video_bundle(
         _publish_incoming(build, bundle, video_id, manifest,
                           manifest_written=manifest_written)
 
+    # The run has ended in a review queue: its marker (a person-started re-run from
+    # segmentation leaves one beside the video) goes, after the bundle is published
+    # and never into it.
+    from mousereach.pipeline.fsutil import remove_run_markers
+    remove_run_markers(source_dir, video_id)
     logger.info(f"Routed {video_id} -> {bundle} ({len(moved)} files) reason={reason}")
     return bundle, moved
 

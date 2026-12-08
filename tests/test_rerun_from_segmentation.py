@@ -239,7 +239,7 @@ def test_it_reuses_the_returns_take_back_and_the_chosen_runs_run(queues, monkeyp
 
 # ---------------------------------------------------------------- the segmentation step reads the marker
 
-def test_the_segmentation_step_reads_the_marker_and_takes_it_away(tmp_path, monkeypatch):
+def test_the_segmentation_step_reads_the_marker_and_leaves_it_until_the_run_has_ended(tmp_path, monkeypatch):
     from segswitch_support import STEM, make_result, write_pose, write_video
     from mousereach.segmentation.core import batch, engine
     monkeypatch.setattr(engine, "settings", lambda: {})
@@ -250,10 +250,11 @@ def test_the_segmentation_step_reads_the_marker_and_takes_it_away(tmp_path, monk
     marker = tmp_path / ("%s%s" % (STEM, batch.RERUN_MARKER_SUFFIX))
     marker.write_text("{}", encoding="utf-8")
     out = batch.process_single(pose)
-    assert out["success"] is True and not marker.exists()
+    assert out["success"] is True and marker.exists()      # not taken away with the cut: the end of the run does it (test_rerun_keeps_its_trial_cuts.py)
     doc = json.loads((tmp_path / ("%s_segments.json" % STEM)).read_text(encoding="utf-8"))
     assert doc["segmenter_recut_by_frames"] is True and doc["segmenter_recut_replaced"] == [0, 500, 900]
     # an ordinary run records an ordinary re-cut
+    marker.unlink()
     (tmp_path / ("%s_segments.json" % STEM)).write_text(json.dumps({"boundaries": [0, 500, 900], "segmenter_version": "2.2.4"}), encoding="utf-8")
     batch.process_single(pose)
     assert "segmenter_recut_by_frames" not in json.loads((tmp_path / ("%s_segments.json" % STEM)).read_text(encoding="utf-8"))

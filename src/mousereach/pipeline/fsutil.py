@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import logging
 import time
 from pathlib import Path
 
@@ -376,6 +377,41 @@ def is_file_of_video(name: str, video_id: str, include_temp: bool = False) -> bo
     if not include_temp and name.lower().endswith(TEMP_SUFFIXES):
         return False
     return True
+
+
+# A RUN MARKER is a file the pipeline leaves beside a video in Processing to say how its run is to go: today the one of a person-started re-run from the
+# segmentation step (watcher/rerun_from_segmentation.py; the segmentation step reads it: segmentation/core/batch.py). It belongs to the run, not to the video: it stays in
+# Processing until the run has reached its end state (filed, or back in a review queue, the re-segmentation queue included) and is removed there. It is never carried
+# out of Processing with the video's files -- not into a queue's bundle, not into the filed folder -- so the movers that take a video's files leave it out
+# (review_routing._bundle_files, archive.core) and the end of the run removes it (remove_run_markers).
+RERUN_MARKER_SUFFIX = "_rerun_from_segmentation.json"
+RUN_MARKER_SUFFIXES = (RERUN_MARKER_SUFFIX,)
+
+
+def is_run_marker(name: str, video_id: str) -> bool:
+    """True when the file name ``name`` is a run marker of ``video_id`` (see above)."""
+    return any(name == "%s%s" % (video_id, s) for s in RUN_MARKER_SUFFIXES)
+
+
+def without_run_markers(files, video_id: str) -> list:
+    """``files`` (paths) without the run markers of ``video_id``: what a mover that carries a video's files out of Processing takes."""
+    return [f for f in files if not is_run_marker(Path(f).name, video_id)]
+
+
+def remove_run_markers(directory, video_id: str) -> list:
+    """Remove the run markers of ``video_id`` from ``directory`` (the run has reached its end state). Returns the names removed. Never raises: a marker that cannot be
+    removed is logged and left, and the next end state of the run (or a person's new take-back, which replaces it) clears it."""
+    removed = []
+    for suffix in RUN_MARKER_SUFFIXES:
+        p = Path(directory) / ("%s%s" % (video_id, suffix))
+        try:
+            p.unlink()
+            removed.append(p.name)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logging.getLogger(__name__).warning("%s: could not remove the run marker %s (%s)", video_id, p.name, e)
+    return removed
 
 
 def files_of_video(directory, video_id: str, include_temp: bool = False) -> list:

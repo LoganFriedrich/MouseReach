@@ -30,10 +30,22 @@ ERROR_TO_A_PERSON = "to_a_person"
 # video's other files (watcher/rerun_from_segmentation.py). While it is there the
 # video is cut by the TRIAL segmenter (the only way a video reaches it besides the
 # setting and the environment variable, engine.selected_algorithm) and the earlier
-# answers of a person follow their frames onto the new cuts. The step that cuts the
-# video reads it and takes it away once its cuts are written (or a person's cuts
-# are found there); a step that broke leaves it, so the retry is the trial again.
-RERUN_MARKER_SUFFIX = "_rerun_from_segmentation.json"
+# answers of a person follow their frames onto the new cuts.
+#
+# THE MARKER STAYS WITH THE VIDEO UNTIL ITS RUN HAS ENDED. The step does not take it
+# away when its cuts are written: it writes into it (RERUN_CUTS_WRITTEN_KEY) that
+# they are, and goes on. A later pass of the step in the same run -- the retry of a
+# step after it that broke, a restart of the watcher, a restored hold -- finds trial
+# cuts (``segmenter_trial``) at or above the segmenter's number and keeps them like any
+# acceptable existing segmentation (_kept_trial_cuts), so the current segmenter never
+# cuts over them. The marker is removed where the run ends: filed (archive.core),
+# back in a review queue, the re-segmentation queue included
+# (review_routing.move_video_bundle), or when a person's cuts are found or the video
+# is a tray that is not cut. It is never carried out of Processing with the video's
+# files (pipeline/fsutil.py: RUN_MARKER_SUFFIXES). A marker with no cuts written is a
+# person's NEW order for the video: it is cut with the trial again.
+from mousereach.pipeline.fsutil import RERUN_MARKER_SUFFIX          # "_rerun_from_segmentation.json"
+RERUN_CUTS_WRITTEN_KEY = "trial_cuts_written_at"
 
 
 def find_dlc_files(input_dir: Path) -> List[Path]:
@@ -158,6 +170,70 @@ def algorithm_for(output_dir: Path, video_id: str) -> Optional[str]:
     return engine.ALGORITHM_TRAY_CHAIN if _rerun_marker(output_dir, video_id).is_file() else None
 
 
+def _declared_versions() -> dict:
+    """The lab's declared versions (pipeline_versions.json) as the watcher reads them, or {} when none can be read (the tool's own default floor then applies)."""
+    try:
+        from mousereach.config import Paths
+        from mousereach.pipeline.versions import get_current_versions
+        return (get_current_versions(Paths.NAS_ROOT) if Paths.NAS_ROOT else {}) or {}
+    except Exception:
+        return {}
+
+
+def _marker_says_cuts_written(marker: Path) -> bool:
+    """True when the re-run marker records that the trial's cuts of this run are written (``RERUN_CUTS_WRITTEN_KEY``)."""
+    try:
+        doc = json.loads(marker.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    return isinstance(doc, dict) and bool(doc.get(RERUN_CUTS_WRITTEN_KEY))
+
+
+def _note_cuts_written(marker: Path) -> None:
+    """Write into the marker that this run's trial cuts are written. Never raises: when it cannot be written the next pass cuts with the trial again (the marker is still
+    there), which is the same trial and never the current segmenter."""
+    try:
+        try:
+            doc = json.loads(marker.read_text(encoding="utf-8"))
+        except Exception:
+            doc = {}
+        if not isinstance(doc, dict):
+            doc = {}
+        doc[RERUN_CUTS_WRITTEN_KEY] = datetime.now().isoformat(timespec="seconds")
+        from mousereach.pipeline.fsutil import write_json_atomic
+        write_json_atomic(marker, doc, indent=2)
+    except Exception as e:
+        print(f"[segmentation] could not note in {marker.name} that the trial's cuts are written ({e}); a later pass cuts with the trial again")
+
+
+def _kept_trial_cuts(existing: Optional[dict], marker: Path, trial_run: bool = False) -> bool:
+    """True when the segments file already holds this run's TRIAL cuts and they are kept as they are: it is labelled as the trial's (``segmenter_trial``), its version is
+    at least the segmenter's number (pipeline.versions.version_acceptable, the rule every other existing output meets), and
+
+      * the video carries the re-run marker and the marker says its cuts are written: any later pass of the run -- a retry, a restart, a restored hold -- keeps them
+        (a marker that does not say so is a person's NEW order and the video is cut again), or
+      * the video carries no marker and the trial is not the segmenter of this run (``trial_run`` False): the current segmenter never cuts over trial cuts. Where a
+        setting or the environment variable selects the trial for the run, a video with no marker is cut as it always was."""
+    if not isinstance(existing, dict) or existing.get(engine.TRIAL_KEY) is not True:
+        return False
+    if marker.is_file():
+        if not _marker_says_cuts_written(marker):
+            return False
+    elif trial_run:
+        return False
+    from mousereach.pipeline.versions import version_acceptable
+    return version_acceptable(_declared_versions(), 'segmenter', existing.get('segmenter_version'))
+
+
+def _run_from_file(existing: dict):
+    """What the trial's run was, as the segments file it wrote records it (so a kept cut gives the verdict the first pass gave): the cuts, the interval statistics and
+    the reasons it left something to a person (``needs_human``)."""
+    from types import SimpleNamespace
+    diag = SimpleNamespace(interval_cv=float((existing.get('intervals') or {}).get('cv') or 0.0), anomalies=list(existing.get('anomalies') or []))
+    return SimpleNamespace(boundaries=[int(b) for b in existing.get('boundaries') or []], diagnostics=diag,
+                           to_a_person=[str(x) for x in existing.get('needs_human') or []], source='kept')
+
+
 def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
                    previous_cuts: Optional[Path] = None,
                    video_path: Optional[Path] = None) -> Dict:
@@ -169,6 +245,8 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
     person-ordered re-run from segmentation (``algorithm_for``), or a setting or
     the environment variable selects the trial (tray-chain, 3.0.0).
     ``video_path`` is the video the trial reads (default: the mp4 beside the pose).
+    Trial cuts already in the segments file that this run wrote are kept on a later pass (``_kept_trial_cuts``); the re-run marker stays until the run has ended
+    (``RERUN_MARKER_SUFFIX``).
     The trial has three outcomes, told apart by what happened, not by error text
     (the current segmenter has the first and, as it always had, a failure):
 
@@ -281,25 +359,34 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
             }
 
     try:
-        run = engine.run_segmenter(dlc_path, video_path, algorithm=algorithm)
-        boundaries, diag = run.boundaries, run.diagnostics
-        if len(boundaries) < 2 and run.source != 'multi':
-            # Nothing placed that could be shown as a proposal: no segments file;
-            # the video is cut by hand from the start (the fixer lists a bundle
-            # with no segments file), with the reasons in the routing record.
-            applied = _ground_truth_cuts(output_path, video_id)
-            if applied:
-                return dict(applied, dlc_path=dlc_path)
-            return {
-                'video_name': video_id, 'status': 'failed',
-                'error': engine.describe_to_a_person(run) if run.to_a_person else "the segmenter placed no cut",
-                'error_kind': ERROR_TO_A_PERSON, 'to_a_person': list(run.to_a_person),
-                'dlc_path': dlc_path, 'success': False,
-            }
-        engine.save_run(run, output_path,
-                        previous_from=(previous_cuts if previous_cuts and not output_path.exists() else None),
-                        answers_by_frames=marker.is_file())
-        _consume_marker()           # consumed: the cuts it asked for are written
+        if _kept_trial_cuts(existing, marker, trial_run):
+            # This run's trial cuts are written already: kept as they are, whatever
+            # sent the step here again (see RERUN_MARKER_SUFFIX). The result is the
+            # one the first pass gave (cuts left to a person go to a person again).
+            run = _run_from_file(existing)
+            boundaries, diag = run.boundaries, run.diagnostics
+        else:
+            run = engine.run_segmenter(dlc_path, video_path, algorithm=algorithm)
+            boundaries, diag = run.boundaries, run.diagnostics
+            if len(boundaries) < 2 and run.source != 'multi':
+                # Nothing placed that could be shown as a proposal: no segments file;
+                # the video is cut by hand from the start (the fixer lists a bundle
+                # with no segments file), with the reasons in the routing record.
+                applied = _ground_truth_cuts(output_path, video_id)
+                if applied:
+                    _consume_marker()
+                    return dict(applied, dlc_path=dlc_path)
+                return {
+                    'video_name': video_id, 'status': 'failed',
+                    'error': engine.describe_to_a_person(run) if run.to_a_person else "the segmenter placed no cut",
+                    'error_kind': ERROR_TO_A_PERSON, 'to_a_person': list(run.to_a_person),
+                    'dlc_path': dlc_path, 'success': False,
+                }
+            engine.save_run(run, output_path,
+                            previous_from=(previous_cuts if previous_cuts and not output_path.exists() else None),
+                            answers_by_frames=marker.is_file())
+            if marker.is_file():
+                _note_cuts_written(marker)    # kept: the run is not over (RERUN_MARKER_SUFFIX says where it is taken away)
 
         # A person's cuts from the ground-truth tool replace the segmenter's
         # (_ground_truth_cuts says why). Done after the segmenter has written
@@ -307,6 +394,7 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
         # replaced cuts are recorded as the ones the person's replaced.
         applied = _ground_truth_cuts(output_path, video_id)
         if applied:
+            _consume_marker()           # a person's cuts are final: nothing is re-cut
             return dict(applied, dlc_path=dlc_path)
 
         if run.to_a_person:
@@ -358,6 +446,7 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
         # ground-truth tool still can (they need no pose-derived cut search).
         applied = _ground_truth_cuts(output_path, video_id)
         if applied:
+            _consume_marker()           # a person's cuts are final: nothing is re-cut
             return dict(applied, dlc_path=dlc_path)
         # An exception here is a step that broke, not a decision about the
         # video: engine.SegmenterUnavailable says so for the segmenter, and, on a
