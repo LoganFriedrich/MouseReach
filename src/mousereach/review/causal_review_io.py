@@ -1414,6 +1414,16 @@ REPLACED_CUTS_KEY = "cuts_replaced"
 SEGMENTER_RECUT_AT_KEY = "segmenter_recut_at"
 SEGMENTER_REPLACED_KEY = "segmenter_recut_replaced"
 
+# Written beside them when the re-cut is a person-started re-run from the
+# segmentation step (watcher/rerun_from_segmentation.py): the answers a person
+# gave before it are kept with the pellet their FRAMES fall in, even though the
+# new segmenter moved a cut by a few frames; an answer whose frames no longer
+# fall in one stretch of the new cuts is kept on record and its pellet is asked
+# again (recut_verdict, recut_voided_segments). Carried on every current segment
+# as CUTS_BY_FRAMES_KEY (recut_keys).
+SEGMENTER_RECUT_BY_FRAMES_KEY = "segmenter_recut_by_frames"
+CUTS_BY_FRAMES_KEY = "cuts_by_frames"
+
 
 def _frames_of(raw) -> Optional[List[int]]:
     """Sorted cut frames from a list of frames or of ``{frame}`` / ``{index}``
@@ -1474,7 +1484,8 @@ def replaced_cuts(seg_doc) -> Optional[List[int]]:
 
 
 def segmenter_recut_record(new_cuts, previous_doc, now: str,
-                           previous_unreadable: bool = False) -> Dict[str, Any]:
+                           previous_unreadable: bool = False,
+                           answers_by_frames: bool = False) -> Dict[str, Any]:
     """The re-cut keys the segmenter writes into its new segments file
     (SEGMENTER_RECUT_AT_KEY, SEGMENTER_REPLACED_KEY), given the segments file
     it is about to replace (``previous_doc``, already read; None when there
@@ -1495,7 +1506,12 @@ def segmenter_recut_record(new_cuts, previous_doc, now: str,
       segmented for the first time has no earlier answers; a re-run that
       does not bring its earlier cuts along is not detected as a re-cut
       here (the callers bring them: the watcher's re-run copies the filed
-      segments file down, bring-current passes the filed one)."""
+      segments file down, bring-current passes the filed one).
+    - ``answers_by_frames``: the re-cut is a person-started re-run from the
+      segmentation step; SEGMENTER_RECUT_BY_FRAMES_KEY is written beside the
+      re-cut record, so the earlier answers follow their frames (recut_verdict)
+      instead of being voided by any moved cut. Identical cuts still record no
+      re-cut."""
     if previous_doc is None and not previous_unreadable:
         return {}
     old = None if previous_unreadable else _cut_frames(previous_doc)
@@ -1506,9 +1522,12 @@ def segmenter_recut_record(new_cuts, previous_doc, now: str,
     if old is not None and new is not None and sorted(old) == new:
         if segmentation_is_human(previous_doc):
             return {}
-        return {k: previous_doc[k] for k in (SEGMENTER_RECUT_AT_KEY, SEGMENTER_REPLACED_KEY)
+        return {k: previous_doc[k] for k in (SEGMENTER_RECUT_AT_KEY, SEGMENTER_REPLACED_KEY,
+                                              SEGMENTER_RECUT_BY_FRAMES_KEY)
                 if k in previous_doc}
     out: Dict[str, Any] = {SEGMENTER_RECUT_AT_KEY: now}
+    if answers_by_frames:
+        out[SEGMENTER_RECUT_BY_FRAMES_KEY] = True
     if old is not None and len(old) >= 2:
         out[SEGMENTER_REPLACED_KEY] = sorted(old)
     return out
@@ -1527,6 +1546,8 @@ def recut_keys(seg_doc) -> Dict[str, Any]:
     old = replaced_cuts(seg_doc)
     if old is not None:
         out[REPLACED_CUTS_KEY] = old
+    if not segmentation_is_human(seg_doc) and (seg_doc or {}).get(SEGMENTER_RECUT_BY_FRAMES_KEY):
+        out[CUTS_BY_FRAMES_KEY] = True
     return out
 
 
@@ -1536,6 +1557,7 @@ class Recut(NamedTuple):
     at: datetime                       # when the current cuts were set
     replaced: Optional[frozenset]      # pellet spans of the cuts it replaced; None = not recorded
     current: frozenset                 # pellet spans of the current cuts
+    by_frames: bool = False            # answers follow their frames (SEGMENTER_RECUT_BY_FRAMES_KEY)
 
 
 def recut_of(current_segments) -> Optional["Recut"]:
@@ -1553,7 +1575,8 @@ def recut_of(current_segments) -> Optional["Recut"]:
             break
     current = frozenset(sp for sp in (_seg_span(s or {}) for s in current_segments or [])
                         if sp is not None)
-    return Recut(at, replaced, current)
+    by_frames = any((s or {}).get(CUTS_BY_FRAMES_KEY) for s in current_segments or [])
+    return Recut(at, replaced, current, by_frames)
 
 
 def given_before_recut(when, recut_at: Optional[datetime]) -> bool:
@@ -1581,7 +1604,28 @@ RECUT_AFTER = "given after the re-cut"
 RECUT_UNCHANGED = "pellet frames unchanged by the re-cut"
 RECUT_MOVED = "pellet frames moved by the re-cut"
 RECUT_NO_RECORD = "no record of the cuts it was given on"
-RECUT_KEPT = frozenset({RECUT_NONE, RECUT_AFTER, RECUT_UNCHANGED})
+RECUT_FRAMES = "its frames fall in one stretch of the new cuts"
+RECUT_KEPT = frozenset({RECUT_NONE, RECUT_AFTER, RECUT_UNCHANGED, RECUT_FRAMES})
+
+
+def answer_in_one_stretch(rspan, spans) -> bool:
+    """Do the frames an answer is about fall in ONE of the stretches ``spans``:
+    the stretch they overlap most covers at least MIN_SPAN_OVERLAP of the
+    shorter of the two, and the next one is behind it by MIN_MARGIN -- the
+    same test index_review_by_segment applies when it re-attaches an answer, so
+    what is kept here is what is then applied. False for no frames or no
+    stretch."""
+    if rspan is None:
+        return False
+    scored = []
+    for sp in spans:
+        ov = _overlap(rspan, sp)
+        if ov:
+            scored.append(ov / max(1, min(rspan[1] - rspan[0] + 1, sp[1] - sp[0] + 1)))
+    scored.sort(reverse=True)
+    if not scored or scored[0] < MIN_SPAN_OVERLAP:
+        return False
+    return len(scored) == 1 or (scored[0] - scored[1]) >= MIN_MARGIN
 
 
 def recut_verdict(rec, review_doc, recut: Optional[Recut]) -> str:
@@ -1593,6 +1637,12 @@ def recut_verdict(rec, review_doc, recut: Optional[Recut]) -> str:
                               recut.at):
         return RECUT_AFTER
     span = _span_of(rec or {})
+    if recut.by_frames:
+        # A person-started re-run from the segmentation step: the answer
+        # follows its frames, whatever cuts it was given on.
+        if span is not None and span in recut.current:
+            return RECUT_UNCHANGED
+        return RECUT_FRAMES if answer_in_one_stretch(span, recut.current) else RECUT_MOVED
     if span is None or recut.replaced is None or span not in recut.replaced:
         return RECUT_NO_RECORD
     return RECUT_UNCHANGED if span in recut.current else RECUT_MOVED
@@ -1896,8 +1946,15 @@ def recut_voided_segments(review_doc, current_segments=None,
     if not current_segments:
         return set()
     voided: list = []
+    recut_now = recut_of(current_segments)
+    # After a person-started re-run from the segmentation step, an answer that
+    # no longer falls in one stretch is kept on record (it stays in the file)
+    # and its pellet is ASKED AGAIN -- the one case where a voided answer is
+    # not simply dropped.
+    by_frames = bool(recut_now is not None and recut_now.by_frames)
     mapping, _ = index_review_by_segment(review_doc, current_segments,
-                                         human_segmentation=human_segmentation)
+                                         human_segmentation=human_segmentation,
+                                         voided=voided if by_frames else None)
     aside = [r for r in (review_doc or {}).get("unmatched_answers") or []
              if isinstance(r, dict)]
     if aside:
@@ -1909,8 +1966,10 @@ def recut_voided_segments(review_doc, current_segments=None,
         aside_doc = {"segments": aside, "reviewed_at": (review_doc or {}).get("reviewed_at")}
         recut = recut_of(current_segments)
         if recut is not None:
+            asked = ({RECUT_UNCHANGED, RECUT_FRAMES, RECUT_MOVED} if recut.by_frames
+                     else {RECUT_UNCHANGED})
             voided.extend(r for r in aside
-                          if recut_verdict(r, aside_doc, recut) == RECUT_UNCHANGED)
+                          if recut_verdict(r, aside_doc, recut) in asked)
     if not voided:
         return set()
     answered = {int(sn) for sn, rec in mapping.items() if is_answered(rec)}

@@ -688,6 +688,10 @@ On reopening, `_load_saved_review` drops the placeholders and jumps to the first
 - An earlier answer whose frames match no current segment is **kept in the file** under `unmatched_answers`. It is never applied to anything, and it is never deleted by a later save.
 - A segment with no answer covering its frames is shown for review, even if an answer once carried its number.
 
+### A person-started re-run from segmentation keeps the answers by their frames
+
+When chosen triage videos are re-run from the segmentation step (`mousereach-rerun-from-segmentation`, or the Run Pipeline tab's button), the segments file the new cut writes carries `segmenter_recut_by_frames` and the answers given before it are not voided by a moved cut: each stays with the pellet whose stretch its frames fall in (`causal_review_io.answer_in_one_stretch`, the same overlap test the review window uses to re-attach an answer). An answer whose frames no longer fall in one stretch is kept in the file as a record, applied nowhere, and its pellet is asked again in triage (`recut_voided_segments`, flagged `answered_before_recut`). Any other re-cut keeps the rule below.
+
 ### A re-cut voids the answers given before it -- unless the pellet did not move
 
 When a person saves new cuts for a video (the segmentation fixer in deep review), an answer given
