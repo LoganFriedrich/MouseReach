@@ -67,7 +67,7 @@ Launch with `mousereach` command. Available tabs:
 
 | Tab | Purpose |
 |-----|---------|
-| **Pipeline Dashboard** | Overview of all videos and pipeline status |
+| **Pipeline Dashboard** | Where the videos are, by place (and by project and cohort); every video, stopped videos and the publication lock are one click away |
 | **0 - Crop Videos** | Crop multi-animal collage to single animals |
 | **1 - DLC Analysis** | Run DeepLabCut pose estimation |
 | **2 - Run Pipeline** | Run the pipeline by hand: one pass of this machine's watcher over everything waiting, in this machine's role. On the processing machine: the same steps, checks and review queues as the automatic watcher, and finished videos are filed. On a pose-only graphics-card PC: cutting and posing only (the analysis runs on the processing machine). The tab says which. No watcher needs to be running. "Run chosen videos..." runs the video files you pick now, through the same steps (`mousereach-run-videos`); on a single machine it poses a video first and cuts a multi-animal recording first. A chosen video whose review is finished is taken back from its review queue and run. A filed or crystallized video, or one whose review is not finished, is not run, with the reason shown. A box puts one animal's videos first (the watcher's own priority, kept until cleared) |
@@ -429,7 +429,7 @@ very score the pipeline compared with. A video analysed by a version without thi
 kept scores until it is analysed again; for it the box never appears.
 
 **Where you see it.** The **Pipeline Dashboard** (first tab of `mousereach`)
-shows, in red at the top, **Needs your attention (N)** with one line per thing
+shows, in red inside its **Needs your attention** section (click the title to open it), **Needs your attention (N)** with one line per thing
 a person must fix (for example a hand-score check that cannot run, or a session
 whose hand scores are missing after its sheet was imported) and what to do; it
 is hidden when nothing needs a person, and refreshes every 5 minutes and on

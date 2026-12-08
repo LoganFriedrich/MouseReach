@@ -1939,6 +1939,56 @@ after the re-run.
 
 When the re-posed video comes back with questions, it re-enters the queue as an ordinary bundle, video included (`_reprocess_copy_set` takes the video from the posed folder; before that fix the bundle had none).
 
+## The Pipeline Dashboard: a summary first, the detail on a click
+
+`dashboard/widget.py` opens on a short summary, not one row per video
+(`dashboard/summary.py`). **One row per place a video can be in**, each with how
+many videos are there: recordings waiting to be cut; videos waiting to be posed;
+posed, waiting for analysis; in progress; waiting for a person (re-segmentation
+and triage on their own rows); filed. Stopped, set-aside and sent-back-for-a-new-pose
+rows appear only when something is there. Where a video is comes from the
+dashboard's own folder scan (`folder_scan.scan_pipeline_folders`, furthest-along
+place wins, so a video in two folders counts once, under the later place); the
+counting is the census's `locate_sessions.tally`. A recording whose single-animal
+videos all exist further on counts where they are, not as waiting to be cut.
+
+**Project and Cohort** drop-downs (both "All" at first) narrow the counts. The
+projects are those found in the video names plus those the lab's settings name
+(its filing rules); the cohorts are those found for the chosen project, never a
+list in code. A cohort whose letter encodes its number is labelled with the
+tool's own decoding (`aspa.identity`): `G (PROJECT_07)`. A recording counts for
+every project and cohort it holds an animal of; blank camera slots are no cohort.
+
+**Against the tracking sheets.** The rows always count every video found, by
+place, each video in exactly one row. When the lab's settings name a hand-scores
+file (`hand_scores.path`, written by the database tool from the sheets), a second
+column, "On the sheets", counts the *sessions on the sheets* in the same places,
+and four lines of their own follow: the sessions on the sheets, how many of them
+have no video yet, how many videos have no sheet row, and how many videos are not
+expected on the sheets. "No sheet row" counts only
+videos the file could cover: pillar trays (Easy and Flat are never hand-scored),
+in a required project (when the settings name any), in a cohort that has a sheet
+(when the file says which), and not a suspended session. With no hand-scores
+file, or one that cannot be read, the rows are video counts and one line says
+so. (The census package itself has no sheet denominator.)
+
+**Closed sections.** Below the summary, two sections stay closed and empty
+until a person opens them: "Needs your attention: problems and videos waiting
+for a person" (the red panel from the watchers' attention lists, the Resolve
+button) and "Every video: Re-run video, Stopped: needs a person, statistics,
+publication lock" (the per-video table with Re-run video, File Details,
+Refresh, Rebuild Index, Check versions, Reprocess outdated, Import archive,
+Change folders, Retire collages and Restart processor; Statistics; the Stopped:
+needs a person tab; the Publication Lock tab). Nothing in them is built, read
+or shown at open -- not the attention lists, the stopped-videos table, the
+version index, the table or the lock list; the folder scan runs once and the
+summary is made from it. Opening a section reads what it shows once; closing and
+reopening reads nothing more. Nothing was removed: the same buttons and tabs are
+in the second section.
+
+Tests: `tests/test_dashboard_summary.py`, `tests/test_dashboard_opens_light.py`,
+`tests/test_dashboard_headline.py`, `tests/test_run_pipeline_button_is_shared.py`.
+
 ## What importing the review package loads
 
 `import mousereach.review` loads only the light parts: the review-file I/O (`causal_review_io`, standard library only). The GUI names it offers -- the three widgets, `ComparisonPanel` and friends, `AlgoGTReviewMixin` -- are imported the first time something uses them (`_LAZY` and `__getattr__` in `review/__init__.py`), so `from mousereach.review import CausalReviewWidget` works exactly as before. Why: the watcher imports this package for `causal_review_io` and `triage_status`, and while the widgets were imported eagerly, a headless watcher loaded napari, Qt, vispy, pandas and scipy (about 2,600 modules, 4.6 s) the first time a cycle touched review code -- and a widget that failed to import took the watcher's review paths down with it. A new GUI module re-exported from the package goes in `_LAZY`, not in a plain import (`tests/test_review_package_loads_gui_lazily.py` fails otherwise).

@@ -28,7 +28,7 @@ from qtpy.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea,
     QComboBox, QGroupBox, QProgressBar, QTabWidget, QTextEdit,
     QCheckBox, QDialog, QDialogButtonBox, QAbstractItemView,
-    QLineEdit, QInputDialog, QMessageBox, QGridLayout,
+    QLineEdit, QInputDialog, QMessageBox, QGridLayout, QToolButton, QSizePolicy,
 )
 from qtpy.QtCore import Qt, QTimer, QObject, Signal
 from qtpy.QtGui import QColor, QBrush
@@ -56,6 +56,77 @@ class _WrapGrid(QGridLayout):
         row, col = divmod(self._placed, self._columns)
         self._placed += 1
         return super().addWidget(widget, row, col)
+
+
+# The two closed sections' titles. Messages elsewhere tell a person to press
+# "Re-run video", "Restart processor", "Reprocess outdated", to open the
+# "Stopped: needs a person" tab or to read the red "Needs your attention"
+# panel on the dashboard: those names stay verbatim, and these titles say where
+# they now are.
+PROBLEMS_TITLE = "Needs your attention: problems and videos waiting for a person"
+DETAILS_TITLE = ("Every video: Re-run video, Stopped: needs a person, statistics, "
+                 "publication lock")
+
+
+class _LazySection(QWidget):
+    """A titled section that stays closed -- and EMPTY -- until a person opens it.
+
+    The content is not built, and nothing in it is read, until the first time
+    the title is clicked: ``builder()`` makes the content then, and
+    ``on_first_open()`` fills it. Closing and opening again only hides and
+    shows what is already there. This is how the dashboard keeps the per-video
+    table and the problem lists out of the way of its summary: opening the tab
+    does none of their work.
+    """
+
+    def __init__(self, title: str, builder, on_first_open=None, on_toggled=None,
+                 parent=None):
+        super().__init__(parent)
+        self._builder = builder
+        self._on_first_open = on_first_open
+        self._on_toggled = on_toggled
+        self.built = False
+        self.toggle = QToolButton()
+        self.toggle.setText(title)
+        self.toggle.setCheckable(True)
+        self.toggle.setChecked(False)
+        self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.toggle.setArrowType(Qt.RightArrow)
+        self.toggle.setStyleSheet("QToolButton { border: none; font-weight: bold; }")
+        self.toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.content = QWidget()
+        self.content.setVisible(False)
+        self._content_layout = QVBoxLayout(self.content)
+        self._content_layout.setContentsMargins(0, 0, 0, 0)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 2, 0, 2)
+        lay.setSpacing(2)
+        lay.addWidget(self.toggle)
+        lay.addWidget(self.content, 1)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.toggle.toggled.connect(self._toggled)
+
+    def _toggled(self, on: bool):
+        self.toggle.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+        if on and not self.built:
+            self.built = True
+            try:
+                self._content_layout.addWidget(self._builder())
+                if self._on_first_open is not None:
+                    self._on_first_open()
+            except Exception as e:          # a section must never take the tab down
+                logger.exception("dashboard section failed to open")
+                self._content_layout.addWidget(
+                    QLabel("This part could not be opened: %s" % e))
+        self.content.setVisible(on)
+        # An open section takes the room; a closed one gives it back.
+        self.setSizePolicy(QSizePolicy.Preferred,
+                           QSizePolicy.Expanding if on else QSizePolicy.Fixed)
+        if self._on_toggled is not None:
+            self._on_toggled()
+
+    def is_open(self) -> bool:
+        return self.toggle.isChecked()
 
 
 class _VersionCheckWorker(QObject):
@@ -141,6 +212,7 @@ import napari
 from napari.utils.notifications import show_info, show_error
 
 from mousereach.config import Paths
+from mousereach.dashboard import summary as summary_mod
 
 
 def _resolve_version_maps(video_ids):
@@ -627,6 +699,14 @@ class PipelineDashboard(QWidget):
         # fast folder-derived PipelineIndex (graceful fallback).
         self.adapter = _make_dashboard_adapter()
         self.all_files = {}
+        # The headline summary is made from the folder scan; the per-video
+        # table, statistics, stopped list, lock tab and problem lists are in
+        # closed sections and are not built or filled until opened.
+        self._details_built = False
+        self._scan_finished = False
+        self._sheet_info = None
+        self._scan_finished_at = None
+        self._catalog = {}
 
         self._build_ui()
 
@@ -662,14 +742,18 @@ class PipelineDashboard(QWidget):
         def job():
             try:
                 self.adapter.refresh_scan(progress=lambda m: worker.progress.emit(m))
-                # Resolve version data on this same worker thread, so the Version
-                # column is already populated when the table first renders. This
-                # was deferred behind the 'Check versions' button back when it
-                # meant an archive-wide manifest scan; it is now a sub-second
-                # index read, so there is no reason to make the user ask for it.
+                # What the tracking sheets say, for the summary's "against the
+                # sheets" counts. Read here, on the worker thread: the settings
+                # can raise and the file's reader can wait for a half-written
+                # pair. Never raises (summary.read_sheet_info).
+                self._sheet_info = summary_mod.read_sheet_info()
+                # Resolve version data on this same worker thread -- but only
+                # once the per-video table has been opened: the Version column
+                # is part of that table, and nothing in a closed section is
+                # read. (Opening the section reads it then: _on_details_opened.)
                 # force=True because a re-scan can bring in new videos.
                 ensure = getattr(self.adapter, "_ensure_version_data", None)
-                if ensure:
+                if ensure and self._details_built:
                     worker.progress.emit("Reading version index...")
                     ensure(force=True)
             except Exception as e:
@@ -680,6 +764,9 @@ class PipelineDashboard(QWidget):
         self._scan_thread.start()
 
     def _on_folder_scan_done(self):
+        import time as _time
+        self._scan_finished = True
+        self._scan_finished_at = _time.time()      # when the folders were last read
         self._refresh_data()
         show_info(f"Pipeline scan complete: {len(self.all_files)} videos.")
 
@@ -783,6 +870,9 @@ class PipelineDashboard(QWidget):
             self.waiting_label.show()
         else:
             self.waiting_label.hide()
+        empty = getattr(self, "problems_empty", None)
+        if empty is not None:
+            empty.setVisible(not urgent and not waiting)
 
     def _open_resolve(self):
         """Open the Resolve window over the current attention items."""
@@ -797,14 +887,19 @@ class PipelineDashboard(QWidget):
 
     def _refresh_clicked(self):
         """Refresh button: re-scan the folders (folder adapter) or reload."""
-        self._update_attention()
+        # The problem lists are read only once their section has been opened.
+        if getattr(self, "attention_label", None) is not None:
+            self._update_attention()
         if isinstance(self.adapter, FolderScanAdapter):
             self._start_folder_scan()
         else:
             self._refresh_data()  # Silently skip if network is unavailable
 
     def _build_ui(self):
-        """Build the dashboard UI."""
+        """Build the dashboard: a summary of where the videos are, two
+        drop-downs (project, cohort) and a Run pipeline button on top, and
+        below them closed sections for everything heavy. A closed section is
+        not built and reads nothing until a person opens it (_LazySection)."""
         main_layout = QVBoxLayout()
         main_layout.setContentsMargins(5, 5, 5, 5)
         self.setLayout(main_layout)
@@ -816,27 +911,213 @@ class PipelineDashboard(QWidget):
 
         info = QLabel(
             f"Data folder: {self.adapter.processing_root}\n"
-            "Lists the videos the auto-processor is tracking. Videos already in the "
-            "archive will NOT show until you click 'Import archive' (bottom). To "
-            "change where the pipeline lives or looks for files, use the 'Change "
-            "folders' button below (or the Setup tab)."
+            "Where the videos are, counted from the pipeline folders. Pick a "
+            "project and a cohort to count just those. To see every video, "
+            "re-run one, restart the processor, reprocess outdated videos, change "
+            "the folders or lock a cohort for a paper, open the sections below."
         )
         info.setWordWrap(True)
         info.setStyleSheet("color: #888; font-size: 10px;")
         main_layout.addWidget(info)
 
-        # === Needs your attention ===
-        # Red, at the top, hidden when nothing needs a person: what the
-        # watchers list in <NAS root>/attention/ (watcher/attention.py). WHY
-        # here: all a person sees is the screen, and something only a person
-        # can fix (a session with no hand scores) must not sit in a log.
+        # === Project / cohort, and the buttons ===
+        pick = _WrapGrid(columns=3)
+        pick_row = QHBoxLayout()
+        pick_row.addWidget(QLabel("Project:"))
+        self.project_combo = QComboBox()
+        self.project_combo.setToolTip("Count only this project's videos (All = every project).")
+        self.project_combo.addItem("All", None)
+        self.project_combo.currentIndexChanged.connect(self._on_project_changed)
+        pick_row.addWidget(self.project_combo, 1)
+        pick_row.addWidget(QLabel("Cohort:"))
+        self.cohort_combo = QComboBox()
+        self.cohort_combo.setToolTip("Within the chosen project, count only this cohort.")
+        self.cohort_combo.addItem("All", None)
+        self.cohort_combo.setEnabled(False)
+        self.cohort_combo.currentIndexChanged.connect(self._on_cohort_changed)
+        pick_row.addWidget(self.cohort_combo, 1)
+        main_layout.addLayout(pick_row)
+
+        self.refresh_counts_btn = QPushButton("Refresh counts")
+        self.refresh_counts_btn.setToolTip("Look in the pipeline folders again and recount.")
+        self.refresh_counts_btn.clicked.connect(self._refresh_clicked)
+        pick.addWidget(self.refresh_counts_btn)
+        main_layout.addLayout(pick)
+
+        # === The summary ===
+        self.summary_table = QTableWidget(0, 2)
+        self.summary_table.setHorizontalHeaderLabels(["Where", "Videos"])
+        self.summary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.summary_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeToContents)
+        self.summary_table.verticalHeader().setVisible(False)
+        self.summary_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.summary_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.summary_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._fit_summary_height()
+        main_layout.addWidget(self.summary_table)
+        self.summary_note = QLabel("")
+        self.summary_note.setWordWrap(True)
+        self.summary_note.setStyleSheet("color: #888; font-size: 10px; padding: 2px;")
+        main_layout.addWidget(self.summary_note)
+        self.summary_status = QLabel("Counting the pipeline folders (about a minute the "
+                                     "first time)...")
+        self.summary_status.setWordWrap(True)
+        self.summary_status.setStyleSheet("color: #888; font-size: 10px; padding: 2px;")
+        main_layout.addWidget(self.summary_status)
+
+        # === Closed sections ===
+        # Problems and what waits for a person: the red panel the watchers'
+        # attention lists feed. Read only when this is opened.
+        self.problems_section = _LazySection(
+            PROBLEMS_TITLE, self._build_problems_panel, self._on_problems_opened,
+            on_toggled=self._sections_changed)
+        main_layout.addWidget(self.problems_section)
+        # Everything per video, and the tools that act on one: the table (one
+        # row per video, Re-run video, File Details, ...), Statistics, the
+        # Stopped: needs a person list, the Publication Lock tab.
+        self.details_section = _LazySection(
+            DETAILS_TITLE, self._build_details_tabs, self._on_details_opened,
+            on_toggled=self._sections_changed)
+        main_layout.addWidget(self.details_section)
+        # Spare room goes to the bottom while the sections are closed, and to
+        # the open section when one is open (_sections_changed).
+        main_layout.addStretch(1)
+        self._main_layout = main_layout
+
+    def _sections_changed(self):
+        """An open section takes the spare room; closed ones leave it at the bottom."""
+        lay = self._main_layout
+        details_at = lay.indexOf(self.details_section)
+        problems_at = lay.indexOf(self.problems_section)
+        spacer_at = lay.count() - 1
+        details_open = self.details_section.is_open()
+        problems_open = self.problems_section.is_open()
+        lay.setStretch(details_at, 1 if details_open else 0)
+        lay.setStretch(problems_at, 1 if (problems_open and not details_open) else 0)
+        lay.setStretch(spacer_at, 0 if (details_open or problems_open) else 1)
+
+    # ------------------------------------------------------------ the summary
+    def _selected_filter(self):
+        """``(project, cohort)`` chosen in the two drop-downs; None = All."""
+        return self.project_combo.currentData(), self.cohort_combo.currentData()
+
+    def _on_project_changed(self, *_):
+        """A new project: its cohorts become the second drop-down's choices."""
+        self._fill_cohorts()
+        self._update_summary()
+
+    def _on_cohort_changed(self, *_):
+        self._update_summary()
+
+    def _fill_cohorts(self, keep=None):
+        project = self.project_combo.currentData()
+        self.cohort_combo.blockSignals(True)
+        self.cohort_combo.clear()
+        self.cohort_combo.addItem("All", None)
+        cohorts = (self._catalog or {}).get(project, {}) if project else {}
+        for nn in sorted(cohorts):
+            self.cohort_combo.addItem(cohorts[nn], nn)
+        idx = self.cohort_combo.findData(keep) if keep is not None else 0
+        self.cohort_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cohort_combo.setEnabled(bool(project) and bool(cohorts))
+        self.cohort_combo.blockSignals(False)
+
+    def _fill_projects(self):
+        """Offer the projects found in the data plus those the lab's settings
+        name, keeping the choice made when it is still there."""
+        catalog = summary_mod.build_catalog(
+            self.all_files, extra_projects=summary_mod.settings_projects())
+        self._catalog = catalog
+        keep_p, keep_c = self._selected_filter()
+        self.project_combo.blockSignals(True)
+        self.project_combo.clear()
+        self.project_combo.addItem("All", None)
+        for p in sorted(catalog):
+            self.project_combo.addItem(p, p)
+        idx = self.project_combo.findData(keep_p) if keep_p else 0
+        self.project_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.project_combo.blockSignals(False)
+        self._fill_cohorts(keep=keep_c)
+
+    def _fit_summary_height(self):
+        """The summary table is exactly as tall as its rows: it never scrolls
+        and never leaves empty space under the last row."""
+        t = self.summary_table
+        rows = sum(t.rowHeight(i) for i in range(t.rowCount()))
+        t.setFixedHeight(t.horizontalHeader().height() + rows + 2 * t.frameWidth() + 2)
+
+    def _update_summary(self):
+        """Fill the summary from the folder scan already made (no new reading)."""
+        table = getattr(self, "summary_table", None)
+        if table is None:
+            return
+        if not getattr(self, "_scan_finished", False):
+            table.setRowCount(0)
+            self._fit_summary_height()
+            return
+        project, cohort = self._selected_filter()
+        result = summary_mod.summarise(self.all_files, project=project, cohort=cohort,
+                                       sheet=getattr(self, "_sheet_info", None))
+        self._summary = result
+        headers = ["Where", result.column] + ([result.sheet_column] if result.sheet_column else [])
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for col in range(1, len(headers)):
+            table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        rows = list(result.rows) + list(result.sheet_lines)
+        table.setRowCount(len(rows))
+        grey = QBrush(QColor(128, 128, 128))
+        for i, r in enumerate(rows):
+            label = QTableWidgetItem(r.label)
+            label.setData(Qt.UserRole, r.key)
+            if r.tooltip:
+                label.setToolTip(r.tooltip)
+            if r in result.sheet_lines:
+                label.setForeground(grey)
+            table.setItem(i, 0, label)
+            counts = [r.count] + ([r.sheet_count] if result.sheet_column else [])
+            for col, value in enumerate(counts, start=1):
+                n = QTableWidgetItem("" if value is None else format(value, ","))
+                n.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if r.tooltip:
+                    n.setToolTip(r.tooltip)
+                if r in result.sheet_lines:
+                    n.setForeground(grey)
+                table.setItem(i, col, n)
+        table.resizeRowsToContents()
+        self._fit_summary_height()
+        self.summary_note.setText(result.note)
+        import time as _time
+        stamp = getattr(self, "_scan_finished_at", None)
+        when = "just now" if stamp is None else "at %s" % _time.strftime(
+            "%H:%M", _time.localtime(stamp))
+        self.summary_status.setText(
+            "Counted %s: %s videos%s." % (
+                when, format(result.total, ","),
+                " (all projects)" if project is None else
+                " (%s%s)" % (project, "" if cohort is None else
+                             ", cohort " + self.cohort_combo.currentText())))
+
+    # ------------------------------------------------------- the closed sections
+    def _build_problems_panel(self) -> QWidget:
+        """The red 'Needs your attention' panel, the Resolve button and the grey
+        waiting line. Built when the section is opened."""
+        panel = QWidget()
+        lay = QVBoxLayout(panel)
+        lay.setContentsMargins(0, 0, 0, 0)
+        # Red, hidden when nothing needs a person: what the watchers list in
+        # <NAS root>/attention/ (watcher/attention.py). WHY a section and not
+        # always on screen: reading the lists is network work the summary does
+        # not need; a person who wants them opens this.
         self.attention_label = QLabel("")
         self.attention_label.setWordWrap(True)
         self.attention_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.attention_label.setStyleSheet(
             "padding:6px; background:#8b1a1a; color:white; font-size:11px;")
         self.attention_label.hide()
-        main_layout.addWidget(self.attention_label)
+        lay.addWidget(self.attention_label)
         self.resolve_btn = QPushButton("Resolve...")
         self.resolve_btn.setToolTip(
             "Finish a review bundle that a route left without all its files: move "
@@ -844,34 +1125,49 @@ class PipelineDashboard(QWidget):
             "good. Every button asks first.")
         self.resolve_btn.clicked.connect(self._open_resolve)
         self.resolve_btn.hide()
-        main_layout.addWidget(self.resolve_btn)
+        lay.addWidget(self.resolve_btn)
         self.waiting_label = QLabel("")
         self.waiting_label.setWordWrap(True)
         self.waiting_label.setStyleSheet("color:#aaa; font-size:10px; padding:2px 6px;")
         self.waiting_label.hide()
-        main_layout.addWidget(self.waiting_label)
+        lay.addWidget(self.waiting_label)
+        self.problems_empty = QLabel("Nothing needs a person right now.")
+        self.problems_empty.setStyleSheet("color:#888; font-size:10px; padding:2px 6px;")
+        lay.addWidget(self.problems_empty)
+        return panel
+
+    def _on_problems_opened(self):
+        """First opening: read the lists, and keep them fresh while open."""
         self._attention_timer = QTimer(self)
         self._attention_timer.timeout.connect(self._update_attention)
         self._attention_timer.start(5 * 60 * 1000)
-        QTimer.singleShot(0, self._update_attention)
+        self._update_attention()
 
-        # === Tabs ===
+    def _build_details_tabs(self) -> QWidget:
+        """The per-video table and the tools that act on a video, as the
+        dashboard has always had them. Built when the section is opened."""
         tabs = QTabWidget()
-        main_layout.addWidget(tabs)
 
         # --- Tab 1: Pipeline Overview (File Details opens from here, per-selection) ---
-        overview_widget = self._build_overview_tab()
-        tabs.addTab(overview_widget, "Pipeline Overview")
+        tabs.addTab(self._build_overview_tab(), "Pipeline Overview")
 
         # --- Tab 2: Statistics ---
-        stats_widget = self._build_stats_tab()
-        tabs.addTab(stats_widget, "Statistics")
+        tabs.addTab(self._build_stats_tab(), "Statistics")
 
         # --- Stopped videos: failed / no file here, with the reason and Re-run ---
         tabs.addTab(self._build_stopped_tab(), "Stopped: needs a person")
 
         # --- Tab 3: Publication Lock (freeze a dataset for a paper) ---
         tabs.addTab(self._build_lock_tab(), "Publication Lock")
+        self._details_tabs = tabs
+        return tabs
+
+    def _on_details_opened(self):
+        """First opening: draw the table and statistics from the folder scan
+        already made, and read the version index for the Version column."""
+        self._details_built = True
+        self._refresh_data()
+        self._check_versions(quiet=True)
 
     def _build_overview_tab(self) -> QWidget:
         """Build pipeline overview tab."""
@@ -1201,7 +1497,8 @@ class PipelineDashboard(QWidget):
             "in the reason, then press Re-run. 'unresolvable': this computer has no "
             "file for it, usually because another computer holds it or a person set "
             "it aside on purpose; Re-run takes it back only when its file is here. "
-            "Other computers' failed videos are counted in the red panel above.")
+            "Other computers' failed videos are counted in the \"Needs your attention\" "
+            "section of this dashboard.")
         intro.setWordWrap(True)
         intro.setStyleSheet("color:#888;")
         lay.addWidget(intro)
@@ -1541,8 +1838,18 @@ class PipelineDashboard(QWidget):
         self.stage_filter.blockSignals(False)
 
     def _refresh_data(self):
-        """Refresh data from index (fast)."""
+        """Refresh data from index (fast): the summary always, and the
+        per-video table and statistics only once their section has been
+        opened (until then they are not drawn at all)."""
         self.all_files = self.adapter.scan()
+        if not isinstance(self.adapter, FolderScanAdapter):
+            import time as _time
+            self._scan_finished = True      # a database / index adapter is read at once
+            self._scan_finished_at = _time.time()
+        self._fill_projects()
+        self._update_summary()
+        if not getattr(self, "_details_built", False):
+            return
         self._rebuild_stage_filter()
         self._update_overview_table()
         self._update_file_combo()
@@ -1574,18 +1881,24 @@ class PipelineDashboard(QWidget):
         except Exception as e:
             show_error(f"Failed to rebuild index: {e}")
 
-    def _check_versions(self):
+    def _check_versions(self, quiet: bool = False):
         """Fill the Version column by comparing each video against the shipped
         algorithm versions. The manifest scan is slow (archive-wide, ~30s), so it
-        runs on a background thread and the column updates when it finishes."""
+        runs on a background thread and the column updates when it finishes.
+        ``quiet``: the automatic read when the per-video table is first opened
+        (no pop-ups unless it fails)."""
         adapter = self.adapter
+        self._versions_quiet = quiet
         if not hasattr(adapter, "_ensure_version_data"):
-            show_info("Version check needs the watcher database (not available here).")
+            if not quiet:
+                show_info("Version check needs the watcher database (not available here).")
             return
         if getattr(self, "_version_thread", None) and self._version_thread.is_alive():
-            show_info("Version check already running...")
+            if not quiet:
+                show_info("Version check already running...")
             return
-        show_info("Checking versions -- scanning the archive (~30s)...")
+        if not quiet:
+            show_info("Checking versions -- scanning the archive (~30s)...")
         worker = _VersionCheckWorker()
         worker.done.connect(self._on_versions_ready)
         self._version_worker = worker  # keep a reference
@@ -1610,6 +1923,8 @@ class PipelineDashboard(QWidget):
             show_error(f"Version check failed: {self._version_error}")
             return
         self._update_overview_table()
+        if getattr(self, "_versions_quiet", False):
+            return
         try:
             statuses = [self.adapter.version_status_for(f) for f in self.all_files]
             show_info(

@@ -2581,9 +2581,12 @@ score is kept with the video" above), not the scores file: a reviewer needs no s
 analysed before scores were kept simply gets no box.
 
 The Pipeline Dashboard shows every item of every list in `<NAS root>/attention/` whose
-`needs_person` is true in a red "Needs your attention (N)" panel at its top (hidden when there is
-none), and counts the waiting ones on a grey line (`watcher/attention.py`, `dashboard/widget.py`
-`_update_attention`; every 5 minutes and on Refresh). Tests: `tests/test_attention_panel.py`.
+`needs_person` is true in a red "Needs your attention (N)" panel (hidden when there is none), and
+counts the waiting ones on a grey line (`watcher/attention.py`, `dashboard/widget.py`
+`_update_attention`). The panel is in the closed section "Needs your attention: problems and
+videos waiting for a person": the lists are read when a person opens that section, then every 5
+minutes and on Refresh -- not when the dashboard opens. Tests: `tests/test_attention_panel.py`,
+`tests/test_dashboard_opens_light.py`.
 
 ## the shared version index is no longer in WAL mode
 

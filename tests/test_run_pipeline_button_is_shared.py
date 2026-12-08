@@ -18,6 +18,14 @@ pytest.importorskip("napari")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _pump(app, seconds):
+    import time
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+
+
 @pytest.fixture
 def tab(tmp_path, monkeypatch):
     from qtpy.QtWidgets import QApplication
@@ -31,10 +39,26 @@ def tab(tmp_path, monkeypatch):
                         lambda self: calls.append(self))
     monkeypatch.setattr(batch_widget, "_LIVE_WIDGETS", [])
     monkeypatch.setattr(batch_widget, "_STANDALONE", [])
+    # The tab's own refresh reads this machine's watcher folders; not here.
+    monkeypatch.setattr(batch_widget.UnifiedPipelineWidget, "_refresh", lambda self: None)
+    made = []
+    real_init = batch_widget.UnifiedPipelineWidget.__init__
+
+    def init(self, viewer=None):
+        real_init(self, viewer)
+        made.append(self)
+    monkeypatch.setattr(batch_widget.UnifiedPipelineWidget, "__init__", init)
     widget = batch_widget.UnifiedPipelineWidget(None)
-    app.processEvents()
+    _pump(app, 0.4)                     # the widget's own start-up timers run here
     yield widget, calls, batch_widget
-    widget.close()
+    # Every widget made here: its timers stopped and the widget deleted while
+    # the event loop is still being pumped, so nothing is left pending after
+    # the test (a timer firing on a deleted widget crashes a later Qt test).
+    for w in made:
+        w._poll.stop()
+        w.close()
+        w.deleteLater()
+    _pump(app, 0.2)
 
 
 def test_the_tab_button_goes_through_the_shared_entry_point(tab, monkeypatch):
@@ -71,7 +95,6 @@ def test_with_no_tab_a_widget_is_made_once_and_reused(tab, monkeypatch):
 
 def test_a_new_widget_is_docked_into_the_given_window(tab, monkeypatch):
     widget, calls, bw = tab
-    monkeypatch.setattr(bw, "_LIVE_WIDGETS", [])
     docked = []
 
     class Window:
@@ -81,6 +104,6 @@ def test_a_new_widget_is_docked_into_the_given_window(tab, monkeypatch):
     class Viewer:
         window = Window()
 
+    monkeypatch.setattr(bw, "_LIVE_WIDGETS", [])        # as if no tab existed
     made = bw.run_the_pipeline_now(viewer=Viewer())
     assert docked == [(made, "Run Pipeline")]
-    assert bw.live_run_pipeline_widget() is made

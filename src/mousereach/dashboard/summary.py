@@ -54,6 +54,7 @@ ASCII-only console output (Windows cp1252).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 # --------------------------------------------------------------------------
@@ -86,6 +87,19 @@ STAGE_TO_PLACE = {
     "parked_for_repose": NEW_POSE,
     "failed": STOPPED,
     "quarantined": SET_ASIDE,
+    # The watcher database's own words, for the fallback sources that read it
+    # instead of the folders.
+    "discovered": TO_CUT,
+    "validated": TO_CUT,
+    "dlc_queued": TO_POSE,
+    "dlc_running": TO_POSE,
+    "processed": IN_PROGRESS,
+    "archiving": IN_PROGRESS,
+    "archived": FILED,
+    "crystallized": FILED,
+    "outdated": FILED,
+    "unresolvable": STOPPED,
+    "parked_repose_stopped": STOPPED,
 }
 
 MAIN_PLACES = [TO_CUT, TO_POSE, POSED, IN_PROGRESS, RESEG, TRIAGE, FILED]
@@ -120,8 +134,9 @@ TOOLTIPS: Dict[str, str] = {
             "(Review Queues tab, triage).",
     FILED: "Finished: the final results are in the final output folder.",
     NEW_POSE: "Taken out of a review queue so its pose can be made again.",
-    STOPPED: "The pipeline stopped on these; see 'Stopped: needs a person' "
-             "under 'Every video, statistics and tools'.",
+    STOPPED: "The pipeline stopped on these; open 'Every video: Re-run video, "
+             "Stopped: needs a person, ...' below and use the 'Stopped: needs a "
+             "person' tab.",
     SET_ASIDE: "Set aside because the file or its name could not be read.",
 }
 
@@ -155,9 +170,12 @@ def _animal_tokens(stem: str) -> List[str]:
     return [t.strip() for t in parts[1].split(",") if t.strip()]
 
 
-def identities(stem: str) -> List[Tuple[str, Optional[str], str]]:
-    """``[(project, cohort number or None, cohort label)]`` for every animal in
-    the name, blank positions left out (cohort 00 is a blank camera slot).
+@lru_cache(maxsize=65536)
+def identities(stem: str) -> Tuple[Tuple[str, Optional[str], str], ...]:
+    """``((project, cohort number or None, cohort label), ...)`` for every animal
+    in the name, blank positions left out (cohort 00 is a blank camera slot).
+    Remembered per name: a name is read many times (every drop-down change
+    counts every video again) and never changes.
 
     The label of an encoded cohort (a letter stands for its number) uses the
     tool's own decoding: ``G (PROJECT_07)``. Any other cohort is
@@ -182,7 +200,7 @@ def identities(stem: str) -> List[Tuple[str, Optional[str], str]]:
         except Exception:
             pass
         out.append((project, nn, label))
-    return out
+    return tuple(out)
 
 
 def matches(stem: str, project: Optional[str] = None, cohort: Optional[str] = None) -> bool:
