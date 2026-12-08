@@ -229,7 +229,9 @@ def is_machine_output(video_id: str, name: str) -> bool:
 # ``boundary_source`` 'human'; the reach and outcome reviews and the ground-
 # truth tool ``human_verified`` / ``human_corrected`` (per segment or per
 # reach) and 'validated'; ``cuts_confirmed`` (a person's word that the cuts
-# stand as they are) is written by the cut-confirming tool; ``triage_cleared`` comes from
+# stand as they are) is written into a segments file by whoever confirms the cuts
+# (no tool in this repository writes it; every reader honours it:
+# causal_review_io.cuts_taken_as_made); ``triage_cleared`` comes from
 # mousereach-resolve-triage-from-gt and from the triage-clearing tool. That
 # tool is retired and writes nothing now; its mark is still read because
 # files it saved before it was retired may carry it. The
