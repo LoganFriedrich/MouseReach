@@ -614,8 +614,8 @@ Configuration is saved to `~/.mousereach/config.json` and persists across sessio
 
 ### Lab settings file
 
-Settings that are the same for everyone in a lab (today: `hand_scores` and
-`filing`) can be written once in `<storage root>/mousereach_lab_config.json`,
+Settings that are the same for everyone in a lab (today: `hand_scores`,
+`filing`, `idle_timeout_minutes` and `idle_warning_minutes`) can be written once in `<storage root>/mousereach_lab_config.json`,
 where the storage root is the folder `nas_root` names. Every PC and person
 finds it from `nas_root`; nothing is set per PC or per user. For each setting
 MouseReach uses the person's own `config.json` if it has that key (the whole
@@ -626,6 +626,12 @@ that cannot be reached, is never read as "unset" for `hand_scores` and `filing`:
 videos that need the hand-score check are held, in red, and filing keeps the
 rules it last read (or stops, with the reason in the watcher log, if it has
 none) until the file is fixed. INSTALL.md, Part 6, Step 4 shows how to create it.
+
+`idle_timeout_minutes` (default 30) is how many minutes a MouseReach window may sit
+unused before it closes itself to free memory, and `idle_warning_minutes` (default 2)
+is how long before that a "Keep open" warning appears; `0` for the time-out turns
+closing for inactivity off. Work that is not saved is lost when a window closes.
+See docs/REVIEW_TOOLS.md, "Every tool closes itself when it is not used".
 
 **Filed is final.** Once a video is filed, its cuts, reaches, pellet outcomes
 and causal reaches are its final answer: a newer algorithm or pose model is used

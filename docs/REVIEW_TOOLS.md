@@ -1340,6 +1340,26 @@ Files that the retired Review Tool already edited keep their marks (`validation_
 
 ---
 
+## Every tool closes itself when it is not used
+
+An open tool that nobody is using still holds memory (a loaded video, a queue of bundles), and on a shared computer that memory is wanted. So every MouseReach window closes itself after **30 minutes without activity**. This applies to the main `mousereach` window and to each tool opened on its own (`mousereach-review-tool`, `mousereach-fix-segmentation`, `mousereach-gt`, `mousereach-unified-review`, `mousereach-segment-review`, the dashboard and the other single-tool windows). The watcher and the commands that open no window are not affected. The code is `src/mousereach/ui/idle_guard.py`.
+
+**What counts as activity.** A key press, a mouse click, the wheel or the mouse moving in any window of the tool (a review window opened from the Review Queues tab belongs to the same tool), and anything the tool itself is busy with: loading a video, a folder scan, a pipeline run (the Run Pipeline tab, the dashboard's Run pipeline button, a chosen-videos run, a watcher started from Watcher Control), a crop or DLC run, a backup, the dashboard's scans. The 30 minutes are counted only while the tool is idle: they start again when the last of that work has finished, so a person who is waiting on the tool is never closed out.
+
+**The warning.** Two minutes before closing, a window says the tool will close because nobody has used it, how long is left, and that **work that is not saved will be lost**. It has one button, **Keep open**. Using the tool in any way (a key, a click, the mouse) also cancels the warning and starts the 30 minutes again.
+
+**What is lost.** Closing saves nothing. A triage answer given in the review window and not yet filed with its video, an edited cut not yet saved, a ground-truth entry not yet saved are gone; only what a tool's own save button or "next video" step already wrote is kept. Save as you go; the warning is the last chance.
+
+**When it does not close.** While a question of the tool's own is open on the screen and waiting for an answer (a dialog that must be answered before the tool goes on), the tool does not close; the 30 minutes start again once it is answered.
+
+**The log.** When a tool closes for inactivity it writes one line saying so to its log: `MouseReach <tool> closed for inactivity: no activity for 30 minutes.` The line goes to the tool's log output and to `~/.mousereach/idle_close.log` (next to the person's own `config.json`).
+
+**Settings.** Two lab settings, in the person's own `config.json` or the shared lab settings file (see the README, "Lab settings file"): `idle_timeout_minutes` (default 30; **0 turns closing for inactivity off**) and `idle_warning_minutes` (default 2, kept between 10 seconds and half the time-out). A value that is not a number or is negative is read as the default. They are read when a tool opens.
+
+**How a new tool takes part.** A tool's entry point ends with `idle_guard.run_app(<name>)` instead of `napari.run()`; work that takes a while is marked with `idle_guard.busy(...)`, `@idle_guard.busy_during(...)` or `idle_guard.BusyThread` (a thread that is busy from `start()` until its function returns). `tests/test_idle_guard_wiring.py` fails when an entry point calls `napari.run()` directly or a worker thread is started without the mark.
+
+---
+
 ## Triage Clearing (retired)
 
 `mousereach-triage-clearing` was an older per-segment clearing walk. It is retired: running it now prints a message pointing to `mousereach-review-tool` (or the **Review Queues** tab of `mousereach`) and exits with an error code. It opens no window and writes no file. The command name is still installed so that an old shortcut or script gets that message instead of crashing.
