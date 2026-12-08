@@ -86,6 +86,8 @@ util_Tools/
 !src/mousereach/improvement/lib/vault_template/.obsidian/*.json
 # But track production model metadata sidecars (v8 reach detector etc.)
 !src/mousereach/reach/v8/models/*.meta.json
+# But track the fitted-file list and the frozen length ranges of the tray-chain segmenter
+!src/mousereach/segmentation/v3/models/*.json
 # But track the documentation coverage map. mousereach-doc-check reads it, and
 # an ignored copy is missing from every clone and git-archive, which turned the
 # check into a silent no-op everywhere except the one working copy holding it.

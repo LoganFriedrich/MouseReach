@@ -1,0 +1,18 @@
+{
+  "what": "Fitted files of the tray-chain segmenter. They are read by path, never refitted at run time.",
+  "files": {
+    "model_clean.pt": {
+      "is": "weights (a torch state dict) of the network that reads the number shown above the scoring area; the same network reads every video",
+      "needs": {"torch": ">=2.0"}
+    },
+    "end_models_v51a.pkl": {
+      "is": "learned end cuts: two gradient-boosted tree classifiers (one for the first cut, one for the last) and their decision thresholds, a pickle of scikit-learn objects",
+      "needs": {"scikit-learn": "1.7.2"},
+      "note": "a pickle of scikit-learn models loads only under the scikit-learn version that wrote it"
+    },
+    "frozen_length_ranges.json": {
+      "is": "the usual length range of a pellet stretch, per chain version, frozen so that a result does not depend on which videos are run together",
+      "needs": {}
+    }
+  }
+}

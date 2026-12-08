@@ -51,9 +51,15 @@ dependencies = [
     "tensorpack",  # Required by DLC for training/GUI
     "tf-slim",     # Required by DLC for training
 
+    # The number-reading network of mousereach.segmentation.v3 (weights shipped in
+    # the package). The CPU build is enough; the segmenter uses no GPU.
+    "torch>=2.0",
+
     # Analysis dashboard
     "streamlit>=1.20",
-    "scikit-learn>=1.0",
+    # The end-cut models of mousereach.segmentation.v3 are a pickle of scikit-learn
+    # objects, and a pickle loads only under the version that wrote it (1.7.2).
+    "scikit-learn>=1.7.2,<1.8",
     "joblib>=1.1",
     "seaborn>=0.12",
     "matplotlib>=3.5",
@@ -260,6 +266,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "*" = ["napari.yaml"]
 "mousereach.reach.v8" = ["models/*.joblib", "models/*.meta.json"]
+"mousereach.segmentation.v3" = ["models/*.pt", "models/*.pkl", "models/*.json"]
 
 # -p no:cacheprovider: pytest's cache plugin makes a pytest-cache-files-*
 # temporary folder and renames it to .pytest_cache. When the repo sits on a
