@@ -67,7 +67,7 @@ whose output is missing, out of date or unreadable; a pose that differs means
 everything after the pose is remade (start at segmentation). When the
 declaration or the processing manifest cannot be read, nothing is reused
 (start at segmentation): an output that cannot be shown current is not
-trusted. A person's cuts (boundary_source 'human') are exempt from the
+trusted. A person's cuts (made or confirmed by a person: causal_review_io.cuts_taken_as_made) are exempt from the
 segmenter's version, as everywhere else (the version scan exempts them too).
 The placeholder reach-assignment file a hold writes when reach assignment
 could not run (it carries ``assignment_failed`` and no version) is kept when
@@ -179,7 +179,8 @@ def current_start(processing_dir, video_id: str, wanted: str, declared: dict,
         _gt_why = None
     if _gt_why:
         return "segmentation", _gt_why
-    human_cuts = seg_doc.get("boundary_source") == "human"
+    from mousereach.review.causal_review_io import cuts_taken_as_made
+    human_cuts = cuts_taken_as_made(seg_doc)      # cuts a person made or confirmed: one definition for the whole tool
     for step, suffix, key, component in _STEP_OUTPUT:
         if RUN_STAGES.index(step) >= RUN_STAGES.index(wanted):
             break
@@ -224,7 +225,8 @@ def restored_hold_start(processing_dir, video_id: str, declared: dict, pose_scor
     folder = Path(processing_dir)
     from .review_gate import ASSIGNMENT_FAILED_KEY
     seg_doc = _read_json(folder / f"{video_id}_segments.json") or {}
-    human_cuts = seg_doc.get("boundary_source") == "human"
+    from mousereach.review.causal_review_io import cuts_taken_as_made
+    human_cuts = cuts_taken_as_made(seg_doc)
     for step, suffix, key, component in _STEP_OUTPUT:
         if RUN_STAGES.index(step) >= RUN_STAGES.index(start):
             break

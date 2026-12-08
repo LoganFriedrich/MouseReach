@@ -106,10 +106,11 @@ def describe_routing_reason(bundle: Path, stem: str) -> str:
 
 
 def _boundary_source_human(bundle: Path, stem: str) -> bool:
-    """True when a person set this bundle's segment cuts by hand."""
+    """True when a person set this bundle's segment cuts by hand or confirmed them (causal_review_io.cuts_taken_as_made)."""
     p = Path(bundle) / f"{stem}_segments.json"
     try:
-        return json.loads(p.read_text(encoding="utf-8")).get("boundary_source") == "human"
+        from .causal_review_io import cuts_taken_as_made
+        return cuts_taken_as_made(json.loads(p.read_text(encoding="utf-8")))
     except Exception as err:
         logger.warning('Could not read %s, so its boundaries count as not human-made: %s', p, err)
         return False

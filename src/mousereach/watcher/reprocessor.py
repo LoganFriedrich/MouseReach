@@ -1196,7 +1196,7 @@ class ReprocessingScanner:
     def _drop_human_seg_staleness(self, video_id: str, manifest_index,
                                   comparison):
         """Remove 'segmenter' from a comparison's stale set when the archived
-        segmentation is HUMAN-authored (boundary_source == 'human'). WHY: a
+        segmentation is a PERSON'S (made or confirmed: causal_review_io.cuts_taken_as_made). WHY: a
         human's cuts are facts about the video, not algorithm output -- no
         segmenter release can stale them, and the reprocess run preserves them
         rather than re-cutting. So the manifest keeps recording the segmenter
@@ -1219,7 +1219,8 @@ class ReprocessingScanner:
             if not seg.exists():
                 return comparison
             doc = json.loads(seg.read_text(encoding='utf-8'))
-            if doc.get('boundary_source') != 'human':
+            from mousereach.review.causal_review_io import cuts_taken_as_made
+            if not cuts_taken_as_made(doc):
                 return comparison
         except Exception:
             return comparison
@@ -1245,7 +1246,7 @@ class ReprocessingScanner:
             return False
 
     def _segments_human_fixed(self, video_id: str) -> bool:
-        """True if the archived segments file carries boundary_source == 'human'
+        """True if the archived segments file holds a person's cuts (cuts_taken_as_made)
         -- the fix-segmentation tool already corrected the boundaries, so an
         old segmentation_wrong record in the review describes a fixed problem
         and must not re-divert the video. Never raises; unreadable -> False."""
@@ -1256,8 +1257,8 @@ class ReprocessingScanner:
             seg = first_file(self.archive_dir, f"{video_id}_segments.json")
             if seg is None:
                 return False
-            return json.loads(seg.read_text(
-                encoding="utf-8")).get("boundary_source") == "human"
+            from mousereach.review.causal_review_io import cuts_taken_as_made
+            return cuts_taken_as_made(json.loads(seg.read_text(encoding="utf-8")))
         except Exception as err:
             logger.warning('%s: could not read its segments, so they count as not human-fixed: %s', video_id, err)
             return False

@@ -455,6 +455,10 @@ A periodic job copies the configured folders (backup.sync_dirs, or the built-in 
 
 ---
 
+## cuts a person made or confirmed are a person's everywhere
+
+Every place that decides "these cuts are a person's" asks one function, `review/causal_review_io.py: cuts_taken_as_made`: `boundary_source: "human"` (the fixer's mark) OR `cuts_confirmed` (a person's word that the cuts stand as they are). It is asked by the resume rules (`watcher/resume_point.py`: a person's cuts are exempt from the segmenter's version, so later outputs are not discarded merely because the segmenter version is old), the version scan and recording retirement (`reprocessor._drop_human_seg_staleness`, `collage_provenance._drop_human_seg_staleness`, `reprocessor._segments_human_fixed`), a failed run that holds a person's unfiled cuts (`orchestrator._unfiled_cuts_of_a_person`), the release check (`release_cli`), the triage view (`triage_status`), the segmentation step, the stager, the length and count checks and the review matching. What it deliberately does not cover: the re-cut records of the fixer's own saves (`cuts_set_at`, `cuts_replaced`, `resegmented.py`, `hand_cuts.py`), which read fields only the fixer writes.
+
 ## an existing output is kept when its version is at least the step's floor
 
 Whether a step's existing output is kept (a review

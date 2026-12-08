@@ -7979,7 +7979,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
 
     def _unfiled_cuts_of_a_person(self, video_id: str) -> Optional[Path]:
         """The segments file in the processing folder when it holds a PERSON'S
-        cuts (boundary_source 'human') that are not the cuts in the video's
+        cuts (made or confirmed by a person: cuts_taken_as_made) that are not the cuts in the video's
         filed folder; else None. Never raises (a doubt about a file that
         says 'human' counts as not filed).
 
@@ -7998,7 +7998,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
             if not local.is_file():
                 return None
             doc = json.loads(local.read_text(encoding="utf-8"))
-            if not isinstance(doc, dict) or doc.get("boundary_source") != "human":
+            from mousereach.review.causal_review_io import cuts_taken_as_made
+            if not isinstance(doc, dict) or not cuts_taken_as_made(doc):
                 return None
         except Exception:
             return None

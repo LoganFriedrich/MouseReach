@@ -221,7 +221,7 @@ _MANIFEST_CACHE: Dict[str, tuple] = {}
 
 def _drop_human_seg_staleness(stem: str, folder: Path, comparison: dict) -> dict:
     """The re-run scan's rule (watcher/reprocessor.py, same name): a person's
-    segmentation (``boundary_source == 'human'``) is not staled by a segmenter
+    segmentation (made or confirmed by a person: causal_review_io.cuts_taken_as_made) is not staled by a segmenter
     release -- the re-run keeps it rather than re-cutting, so the manifest keeps
     the segmenter version that first cut the video. Removes 'segmenter' from
     the stale set in that case. Never raises. Change it only together with
@@ -231,7 +231,8 @@ def _drop_human_seg_staleness(stem: str, folder: Path, comparison: dict) -> dict
         return comparison
     try:
         doc = json.loads((Path(folder) / f"{stem}_segments.json").read_text(encoding="utf-8"))
-        if doc.get("boundary_source") != "human":
+        from mousereach.review.causal_review_io import cuts_taken_as_made
+        if not cuts_taken_as_made(doc):
             return comparison
     except Exception:
         return comparison
