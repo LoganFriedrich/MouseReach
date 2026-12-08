@@ -16,6 +16,7 @@ if os.path.isdir(_fonts):
     os.environ.setdefault("QT_QPA_FONTDIR", _fonts)
 pytest.importorskip("qtpy")
 
+from qtpy.QtCore import Qt  # noqa: E402
 from qtpy.QtWidgets import (QApplication, QComboBox, QFormLayout, QLabel, QLineEdit,  # noqa: E402
                             QScrollArea, QVBoxLayout, QWidget)
 
@@ -81,6 +82,32 @@ def test_rich_text_keeps_its_tags(app):
     plain = QLabel(html)
     plain.setWordWrap(True)
     assert label.minimumSizeHint().width() < plain.minimumSizeHint().width() / 2
+
+
+def test_text_a_person_can_select_is_exactly_the_text_that_was_set(app):
+    """A copied folder path must be the exact path: no invisible characters."""
+    text = "Folder: " + PATH
+    label = panel_fit.WrapLabel("")
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    label.setText(text)
+    assert QLabel.text(label) == text                     # what Qt holds and shows
+    label.setSelection(0, len(text))
+    assert label.selectedText() == text                   # what a copy would give
+    assert panel_fit.ZWSP not in QLabel.text(label)
+    # the same label, made selectable after its text was set
+    other = panel_fit.WrapLabel(text)
+    assert panel_fit.ZWSP in QLabel.text(other)           # not selectable: may break
+    other.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    assert QLabel.text(other) == text
+    assert other.text() == text
+
+
+def test_a_selectable_label_with_a_long_path_does_not_widen_the_panel(app):
+    label = panel_fit.WrapLabel("")
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    label.setText(PATH)
+    assert label.minimumSizeHint().width() <= panel_fit.SELECTABLE_MIN_WIDTH
+    assert label.toolTip() == PATH                        # the whole path is the tip
 
 
 # ------------------------------------------------------------- drop-downs

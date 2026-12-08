@@ -241,7 +241,8 @@ Each tool opens in its own window and has its own ? guide.
             return n
         except Exception as e:
             logger.debug(f"queue count failed: {e}")
-            return -1
+            self._count_error = str(e)
+            return -2
 
     def _refresh_counts(self):
         """Count the queues. The counting reads every bundle folder of the
@@ -288,11 +289,19 @@ Each tool opens in its own window and has its own ? guide.
         """Put the counts read by _read_counts on the screen."""
         self._counting = False
         if "error" in data:
-            self._left_count.setText("(the queues could not be counted: %s)" % data["error"])
+            # Say so on each line, short; the reason is the tooltip.
+            for lbl in (self._triage_count, self._deep_count, self._left_count):
+                lbl.setText("count failed")
+                lbl.setToolTip(data["error"])
         else:
+            for lbl in (self._triage_count, self._deep_count, self._left_count):
+                lbl.setToolTip("")
             labels = {"Triage": self._triage_count, "Re-segmentation": self._deep_count}
             for name, n in data["counts"]:
-                if n < 0:
+                if n == -2:
+                    labels[name].setText(f"{name}: count failed")
+                    labels[name].setToolTip(getattr(self, "_count_error", ""))
+                elif n < 0:
                     labels[name].setText(f"{name}: (queue not configured -- NAS root unset)")
                 else:
                     labels[name].setText(f"{name}: {n} video(s) waiting")

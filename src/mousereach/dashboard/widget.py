@@ -1162,6 +1162,19 @@ class PipelineDashboard(QWidget):
         # line under the table (summary.py), not a second column.
         table.setColumnCount(2)
         table.setHorizontalHeaderLabels(["Where", result.column])
+        # What the numbers are, for the person who wonders: video counts, and
+        # whether they are held against the tracking sheets (the line under the
+        # table says how the sheets compare).
+        if result.against_sheets:
+            what = ("Videos found in each place. The line under the table says what "
+                    "the tracking sheets list.")
+        elif result.note:
+            what = ("Video counts, not counts against the tracking sheets: " +
+                    result.note_tooltip)
+        else:
+            what = ("Video counts, not counts against the tracking sheets (no tracking "
+                    "sheets are set up for this tool).")
+        table.horizontalHeaderItem(1).setToolTip(what)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         rows = result.shown_rows()

@@ -70,20 +70,55 @@ def with_break_points(text):
     return _RUN.sub(_break_run, text)
 
 
+# What a selectable label is allowed to ask for in width when its text holds a
+# long unbroken run (see WrapLabel).
+SELECTABLE_MIN_WIDTH = 120
+
+
 class WrapLabel(QLabel):
     """A label that wraps and can break inside a long path. ``text()`` returns
-    what was set, without the invisible break points."""
+    what was set, without the invisible break points.
+
+    A label whose text a person can select and copy gets NO break points: a
+    copied folder path must be the exact path, and the invisible characters
+    would travel with it. Such a label still does not widen the panel (its
+    minimum width is capped, so a long unbroken run is cut at the edge of the
+    label) and its tooltip says the whole text."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._set_text = super().text()
         self.setWordWrap(True)
-        if self._set_text:
-            super().setText(with_break_points(self._set_text))
+        self._apply_text()
+
+    def _selectable(self):
+        return bool(self.textInteractionFlags()
+                    & (Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard))
+
+    def _apply_text(self):
+        text = self._set_text
+        if not text:
+            return
+        if self._selectable():
+            super().setText(text)
+            if _RUN.search(text) and not self.toolTip():
+                self.setToolTip(text)
+        else:
+            super().setText(with_break_points(text))
 
     def setText(self, text):
         self._set_text = text if isinstance(text, str) else str(text)
-        super().setText(with_break_points(self._set_text))
+        self._apply_text()
+
+    def setTextInteractionFlags(self, flags):
+        super().setTextInteractionFlags(flags)
+        self._apply_text()
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        if self._selectable() and _RUN.search(self._set_text or ""):
+            hint.setWidth(min(hint.width(), SELECTABLE_MIN_WIDTH))
+        return hint
 
     def text(self):
         return self._set_text

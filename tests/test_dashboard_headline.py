@@ -48,6 +48,24 @@ def test_with_no_sheet_there_is_no_sheet_line(dash):
     assert d.summary_note.isHidden()
 
 
+def test_with_no_sheet_the_header_says_these_are_video_counts(dash):
+    d = _ready(dash)
+    tip = d.summary_table.horizontalHeaderItem(1).toolTip()
+    assert "video counts" in tip.lower() and "not counts against the tracking sheets" in tip
+
+
+def test_the_attention_text_copies_as_the_exact_text(dash):
+    from qtpy.QtWidgets import QLabel
+    d = _ready(dash)
+    d.problems_section.toggle.setChecked(True)
+    path = r"Y:\Some\Very\Long\Folder\Name\That\Goes\On\20250704_ABC0101_P1_extra_long.mkv"
+    text = "Held in " + path
+    d.attention_label.setText(text)
+    assert QLabel.text(d.attention_label) == text
+    d.attention_label.setSelection(0, len(text))
+    assert d.attention_label.selectedText() == text
+
+
 def test_with_the_sheets_known_one_short_line_says_what_they_list(dash, monkeypatch):
     from mousereach.dashboard import summary as sm
     on_sheet = [k for k in dash.files if k.endswith("_P1")][:2]
