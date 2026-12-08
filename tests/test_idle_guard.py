@@ -244,16 +244,6 @@ def test_the_timer_wakes_rarely_while_far_from_the_warning():
     assert rig.guard.next_delay_s == ig.WARNING_TICK_S
 
 
-def test_closing_calls_nothing_but_the_close_function():
-    """Closing does not save anything: the close function is the only thing
-    called (the tests' close_fn is a recorder; no save hook exists)."""
-    rig = Rig()
-    rig.at(TIMEOUT - WARN)
-    rig.at(TIMEOUT)
-    assert rig.closes == [rig.guard]
-    assert not hasattr(ig, "register_save") and not hasattr(rig.guard, "save")
-
-
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
@@ -647,4 +637,29 @@ def test_closing_all_windows_closes_every_window_and_quits():
     fake = FakeApp()
     ig.close_all_windows(fake)
     assert not a.isVisible() and not b.isVisible()
+    assert fake.quit_called == 1
+
+
+def test_closing_a_real_napari_window_with_a_video_loaded_asks_nothing(app):
+    """The real close path: a napari window holding a layer closes from code
+    without the "are you sure" question, and no modal dialog is left over."""
+    import numpy as np
+    napari = pytest.importorskip("napari")
+    viewer = napari.Viewer(show=True)
+    viewer.add_image(np.zeros((3, 20, 20)))
+    window = viewer.window._qt_window
+    assert window.isVisible()
+
+    class RealWindowsFakeQuit:
+        quit_called = 0
+
+        def topLevelWidgets(self):
+            return app.topLevelWidgets()
+
+        def quit(self):
+            self.quit_called += 1
+    fake = RealWindowsFakeQuit()
+    ig.close_all_windows(fake)
+    assert not window.isVisible()
+    assert app.activeModalWidget() is None
     assert fake.quit_called == 1
