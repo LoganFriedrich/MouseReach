@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QGroupBox, QScrollArea, QFrame, QComboBox, QSpinBox,
@@ -937,6 +938,7 @@ The notes box travels with the video.
     # reviewer sees the pellet's pre-reach state and can watch the reach happen.
     OPEN_LEAD = 25
 
+    @busy_during("loading a video")
     def _load_video(self, video_path: Path):
         """One-time setup: a lazy full-video layer + overlays + algo data.
 
@@ -2593,6 +2595,7 @@ The notes box travels with the video.
     # Save
     # ===================================================================
 
+    @busy_during("saving a review answer")
     def _save_segment_and_advance(self):
         """Save current segment's answers and advance."""
         record = self._collect_answers()
@@ -3056,6 +3059,7 @@ The notes box travels with the video.
         return [i for i, seg in enumerate(self._segment_list)
                 if seg.get("segment_num") in wanted]
 
+    @busy_during("building the review queue")
     def load_pending_queue(self, pending_dir: Path):
         """Enter the review queue on the highest-priority video that still needs
         review (skips flagged sessions and already-complete videos). The lab's
@@ -3136,6 +3140,7 @@ The notes box travels with the video.
         except Exception as e:
             show_error(f"Could not load next video ({nxt.name}): {e}")
 
+    @busy_during("saving a review")
     def _save_and_next_video(self):
         """Save this video's review, then load the next video in the queue.
 
@@ -3151,6 +3156,7 @@ The notes box travels with the video.
         # mode on a network share is a lock and corruption risk for no gain.
         self._load_next_video()
 
+    @busy_during("saving a review")
     def _save_review(self):
         """Save all accumulated review records to the per-video file + index."""
         if not self.video_path or not self._video_stem:

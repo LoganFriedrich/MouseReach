@@ -26,6 +26,7 @@ from typing import Optional, List, Dict, Tuple
 import json
 import cv2
 
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QFileDialog, QProgressBar, QGroupBox, QScrollArea,
@@ -773,6 +774,7 @@ class GroundTruthWidget(QWidget):
         if path:
             self._load_video(Path(path))
 
+    @busy_during("loading a video")
     def _load_video(self, video_path: Path, frame_range: Optional[Tuple[int, int]] = None):
         """Load video and initialize data.
 
@@ -2022,6 +2024,7 @@ class GroundTruthWidget(QWidget):
     # Save Functions
     # =========================================================================
 
+    @busy_during("saving ground truth")
     def _save_progress(self):
         """Save current progress to unified GT file."""
         if not self.gt or not self.video_path:
@@ -2031,6 +2034,7 @@ class GroundTruthWidget(QWidget):
         show_info(f"Progress saved to {path.name}")
         self.data_saved.emit(path)
 
+    @busy_during("saving ground truth")
     def _save_ground_truth(self):
         """Save as finalized ground truth.
 
@@ -2075,6 +2079,7 @@ class GroundTruthWidget(QWidget):
         """
         return self.video_path.parent
 
+    @busy_during("saving ground truth")
     def _save_to_algo_files(self):
         """Refused: the old Review Tool's save into the algorithm's files.
 
@@ -2101,7 +2106,7 @@ class GroundTruthWidget(QWidget):
         """
         try:
             from mousereach.analysis.data import trigger_database_update
-            import threading
+            from mousereach.ui.idle_guard import BusyThread
 
             def update_bg():
                 try:
@@ -2112,7 +2117,8 @@ class GroundTruthWidget(QWidget):
                     print(f"Database update skipped: {e}")
 
             # Run in background thread
-            thread = threading.Thread(target=update_bg, daemon=True)
+            thread = BusyThread(target=update_bg, daemon=True,
+                                reason="updating the analysis database")
             thread.start()
         except ImportError:
             pass  # Analysis module not available

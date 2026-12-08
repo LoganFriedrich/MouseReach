@@ -24,6 +24,7 @@ Usage in launch_all.py:
 from pathlib import Path
 from typing import Dict, Callable, Optional, List, Any
 import numpy as np
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtCore import QObject, Signal
 from mousereach.lazy_video import LazyVideoArray, smart_load_video
 
@@ -152,6 +153,7 @@ class MouseReachStateManager(QObject):
         print(f"[MouseReach] Active video: {path.name}")
         self.video_changed.emit(path)
 
+    @busy_during("loading a video")
     def load_video(self, path: Path, progress_callback=None):
         """
         Load a video ONCE and make it available to all widgets.

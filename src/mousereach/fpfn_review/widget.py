@@ -41,6 +41,7 @@ from typing import Any, Dict, List, Optional
 import napari
 import numpy as np
 from napari.layers import Image, Points, Shapes
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtCore import Qt, QTimer
 from qtpy.QtGui import QColor, QFont
 from qtpy.QtWidgets import (
@@ -702,6 +703,7 @@ class FPFNReviewWidget(QWidget):
             return
         self._load_video(Path(path))
 
+    @busy_during("loading a video")
     def _load_video(self, path: Path) -> None:
         # Tear down any existing video, DLC overlay, and marker layers from a
         # previous video, since they were built against the old image's dims.
