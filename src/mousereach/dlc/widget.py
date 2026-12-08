@@ -539,7 +539,8 @@ def main():
     print("Run DLC (DeepLabCut) on videos.")
     print()
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("DLC Processing")
 
 
 if __name__ == "__main__":

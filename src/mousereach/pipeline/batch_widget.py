@@ -621,7 +621,8 @@ def main():
     viewer = napari.Viewer(title="MouseReach - Run Pipeline")
     viewer.window.add_dock_widget(UnifiedPipelineWidget(viewer), name="Run Pipeline",
                                   area="right")
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Run Pipeline")
 
 
 if __name__ == "__main__":
