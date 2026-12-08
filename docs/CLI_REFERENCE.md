@@ -1959,9 +1959,12 @@ review gate run, and each video ends filed or in a queue again. Answers a
 person already gave stay with the pellets their frames fall in; an answer
 whose frames no longer fall in one stretch is kept on record and its pellet is
 asked again. With a watcher running on this machine the videos are queued for
-it; without one they are run now, by hand. Refused (and said): a video not in
-the triage queue, a crystallized one, one the watcher is working on, one open
-in a review window.
+it; without one they are run now, by hand. Refused (and said, per video, before
+anything is moved): a video not in the triage queue, a crystallized one, one
+the watcher is working on, one open in a review window, one whose cuts a person
+set or confirmed or whose reach, outcome or assignment file holds a person's
+mark, and any video on a machine that would refuse the run (its role, a stop
+request, the one-watcher lock).
 
 positional arguments:
   videos                video names
@@ -2430,14 +2433,25 @@ See docs/RECORDING_ISSUES.md.
 ### `mousereach-version-check`
 
 ```
-usage: mousereach-version-check [--mark] [--init]
+usage: mousereach-version-check [--mark] [--init] [--declare-segmenter]
 
 Compare each archived video's processing manifest with the declared current
 versions (pipeline_versions.json) and report which videos are out of date.
 
   --mark   Also mark outdated videos for reprocessing.
   --init   Create pipeline_versions.json from the installed code's versions.
+  --declare-segmenter   The deploy step for a new segmenter: declare in
+           pipeline_versions.json the segmenter version the installed code
+           stamps, and the older versions it keeps valid. Nothing else changes.
 ```
+
+`--declare-segmenter` is the one command that declares a new segmenter at a deploy
+(`pipeline/versions.py: declare_segmenter_version`, which calls
+`update_current_versions(..., compatible=...)`). Run it once after the code is
+deployed. The code does not wait for it: it counts its own segmenter version and
+2.2.3 / 2.2.4 as current whatever the file says, so a video cut by the new segmenter
+is never re-cut for a forgotten declaration; the declaration is what the drift check
+and the other nodes read.
 
 ### `mousereach-reconcile`
 
