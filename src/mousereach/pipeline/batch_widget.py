@@ -89,6 +89,7 @@ from qtpy.QtWidgets import (
 from qtpy.QtCore import QObject, Signal
 
 from mousereach.watcher.control_widget import WatcherControlWidget, status_headline
+from mousereach.ui.idle_guard import BusyThread
 
 logger = logging.getLogger(__name__)
 
@@ -408,8 +409,9 @@ class UnifiedPipelineWidget(WatcherControlWidget):
 
         self._chosen_log.append(f"Running {len(files)} chosen file(s)...")
         self.chosen_btn.setEnabled(False)
-        self._chosen_thread = threading.Thread(target=_work, daemon=True,
-                                               name="run-chosen-videos")
+        self._chosen_thread = BusyThread(target=_work, daemon=True,
+                                         name="run-chosen-videos",
+                                         reason="running chosen videos")
         self._chosen_thread.start()
 
     def _chosen_finished(self):

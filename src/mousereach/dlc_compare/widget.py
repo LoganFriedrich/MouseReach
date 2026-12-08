@@ -22,6 +22,7 @@ import napari
 import numpy as np
 import pandas as pd
 from napari.layers import Image, Points
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
     QGroupBox, QCheckBox, QRadioButton, QButtonGroup, QScrollArea,
@@ -394,6 +395,7 @@ class DLCCompareWidget(QWidget):
             return
         self._load_video(Path(path))
 
+    @busy_during("loading a video")
     def _load_video(self, path: Path):
         from mousereach.lazy_video import LazyVideoArray
 

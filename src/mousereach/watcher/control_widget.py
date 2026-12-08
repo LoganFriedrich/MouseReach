@@ -44,6 +44,7 @@ import json
 import logging
 import os
 import threading
+from mousereach.ui.idle_guard import BusyThread
 import time
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
@@ -877,9 +878,10 @@ class WatcherControlWidget(QWidget):
             self._orchestrator = make_orchestrator(cfg, db)
             self._run_error = None
             self._shutdown_event = threading.Event()
-            self._thread = threading.Thread(
+            self._thread = BusyThread(
                 target=self._run_orchestrator, args=(self._shutdown_event, lock),
                 daemon=True, name="watcher-daemon",
+                reason="the watcher started from this window",
             )
             self._thread.start()
             lock = None                    # the thread owns it now
@@ -972,7 +974,8 @@ class WatcherControlWidget(QWidget):
             finally:
                 singleton.release_watcher_lock(lock)
         try:
-            self._thread = threading.Thread(target=_once, daemon=True, name="watcher-runonce")
+            self._thread = BusyThread(target=_once, daemon=True, name="watcher-runonce",
+                                      reason="a pipeline run")
             self._thread.start()
         except Exception:
             from mousereach.watcher import singleton
@@ -1396,7 +1399,8 @@ class WatcherControlWidget(QWidget):
         def job():
             worker.done.emit(_run_backup_once(src, dst))
 
-        self._bkp_thread = threading.Thread(target=job, daemon=True, name="backup-run")
+        self._bkp_thread = BusyThread(target=job, daemon=True, name="backup-run",
+                                          reason="a backup")
         self._bkp_thread.start()
 
     def _on_backup_done(self, msg: str):

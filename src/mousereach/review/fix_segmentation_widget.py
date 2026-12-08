@@ -57,6 +57,7 @@ from .hand_cuts import (invalidate_stale_downstream, mark_as_hand_cuts,  # noqa:
                         release_after_hand_cuts, asked_again_note)
 
 
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
@@ -1087,6 +1088,7 @@ after a save that releases).
             self._gw_idx -= 1
             self._gw_load()
 
+    @busy_during("loading a video")
     def _load_video(self, bundle: Path, stem: str):
         """Decode-on-demand layer, added once (swapping layers crashes the
         renderer -- see the causal review tool, which learned this the hard way)."""
@@ -1470,6 +1472,7 @@ after a save that releases).
         self.status.setText("Back to the algorithm's cuts. Walk every boundary again.")
         self._refresh_candidates(); self._refresh_segments()
 
+    @busy_during("saving cuts")
     def _save(self):
         if not self.seg_path or not self.boundaries:
             return

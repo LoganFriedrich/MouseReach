@@ -249,6 +249,7 @@ from napari.utils.notifications import show_info, show_error
 from mousereach.config import Paths
 from mousereach.dashboard import attention_count
 from mousereach.dashboard import summary as summary_mod
+from mousereach.ui.idle_guard import BusyThread
 
 
 def _resolve_version_maps(video_ids):
@@ -800,7 +801,8 @@ class PipelineDashboard(QWidget):
                 worker.progress.emit(f"Scan error: {e}")
             worker.done.emit()
 
-        self._scan_thread = threading.Thread(target=job, daemon=True, name="folder-scan")
+        self._scan_thread = BusyThread(target=job, daemon=True, name="folder-scan",
+            reason="scanning the pipeline folders")
         self._scan_thread.start()
 
     def _start_attention_count(self):
@@ -819,7 +821,8 @@ class PipelineDashboard(QWidget):
         def job():
             worker.done.emit(attention_count.cheap_count(Paths.NAS_ROOT))
 
-        self._count_thread = threading.Thread(target=job, daemon=True, name="attention-count")
+        self._count_thread = BusyThread(target=job, daemon=True, name="attention-count",
+            reason="counting what needs attention")
         self._count_thread.start()
 
     def _on_attention_counted(self, count):
@@ -2051,7 +2054,8 @@ class PipelineDashboard(QWidget):
                 self._version_error = str(e)
             worker.done.emit()
 
-        self._version_thread = threading.Thread(target=job, daemon=True, name="version-check")
+        self._version_thread = BusyThread(target=job, daemon=True, name="version-check",
+            reason="checking versions")
         self._version_thread.start()
 
     def _on_versions_ready(self):
@@ -2102,7 +2106,8 @@ class PipelineDashboard(QWidget):
                 res = {"error": str(e)}
             worker.done.emit(res)
 
-        self._reproc_thread = threading.Thread(target=job, daemon=True, name="reprocess-scan")
+        self._reproc_thread = BusyThread(target=job, daemon=True, name="reprocess-scan",
+            reason="looking for videos to reprocess")
         self._reproc_thread.start()
 
     def _on_reprocess_done(self, res: dict):
@@ -2144,7 +2149,8 @@ class PipelineDashboard(QWidget):
                 res = {"error": str(e)}
             worker.done.emit(res)
 
-        self._retire_thread = threading.Thread(target=job, daemon=True, name="retire-dryrun")
+        self._retire_thread = BusyThread(target=job, daemon=True, name="retire-dryrun",
+            reason="previewing a retirement")
         self._retire_thread.start()
 
     def _on_retire_dryrun_done(self, res: dict):
@@ -2191,7 +2197,8 @@ class PipelineDashboard(QWidget):
                 r = {"error": str(e)}
             worker.done.emit(r)
 
-        self._retire_move_thread = threading.Thread(target=job, daemon=True, name="retire-move")
+        self._retire_move_thread = BusyThread(target=job, daemon=True, name="retire-move",
+            reason="retiring videos")
         self._retire_move_thread.start()
 
     def _on_retire_done(self, res: dict):
@@ -2229,7 +2236,8 @@ class PipelineDashboard(QWidget):
                 res = {"error": str(e)}
             worker.done.emit(res)
 
-        self._backfill_thread = threading.Thread(target=job, daemon=True, name="archive-backfill")
+        self._backfill_thread = BusyThread(target=job, daemon=True, name="archive-backfill",
+            reason="filing videos in the archive")
         self._backfill_thread.start()
 
     def _on_backfill_done(self, res: dict):
