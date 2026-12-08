@@ -386,7 +386,8 @@ def main():
     print("Crop 8-camera collage videos into individual mouse videos.")
     print()
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Video Prep")
 
 
 if __name__ == "__main__":

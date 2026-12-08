@@ -714,4 +714,5 @@ if __name__ == '__main__':
     viewer = napari.Viewer()
     widget = PillarGeometryAnnotatorWidget(viewer)
     viewer.window.add_dock_widget(widget, name='Pillar Geometry')
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Pillar Geometry")

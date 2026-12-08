@@ -1627,7 +1627,8 @@ def main(argv=None):
     dock = viewer.window.add_dock_widget(widget, name="Fix segmentation",
                                          area="right")
     fit_review_window(viewer, widget, dock)
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Fix Segmentation")
     return 0
 
 

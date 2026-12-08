@@ -751,7 +751,8 @@ def main():
     print("Space=play, 1-5=speed, N/P=segments")
     print()
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Feature Viewer")
 
 
 if __name__ == "__main__":

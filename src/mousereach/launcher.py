@@ -139,7 +139,8 @@ def _launch_setup_only():
         viewer.window.add_dock_widget(
             SetupWidget(viewer, on_saved=_saved), name="Setup", area="right"
         )
-        napari.run()
+        from mousereach.ui.idle_guard import run_app
+        run_app("Setup")
     except Exception as e:
         print(f"Could not open the Setup screen: {e}")
         print("Configure from a terminal instead:  mousereach-setup")
@@ -581,7 +582,8 @@ def launch(video_path=None, steps=None):
         else:
             print(f"\nWarning: Video not found: {video_path}")
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Tools")
 
 
 def main():

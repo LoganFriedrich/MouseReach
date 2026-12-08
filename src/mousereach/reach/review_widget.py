@@ -2248,7 +2248,8 @@ def main():
     print("  DEL         - Delete reach")
     print("  Ctrl+S      - Save progress")
     
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Reach Annotator")
 
 
 if __name__ == "__main__":

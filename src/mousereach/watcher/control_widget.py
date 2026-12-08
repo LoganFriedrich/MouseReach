@@ -1412,7 +1412,8 @@ def main():
     import napari
     viewer = napari.Viewer()
     viewer.window.add_dock_widget(WatcherControlWidget(viewer), name="Watcher Control", area="right")
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Watcher Control")
 
 
 if __name__ == "__main__":

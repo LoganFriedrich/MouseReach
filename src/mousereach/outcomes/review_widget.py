@@ -2026,7 +2026,8 @@ def main():
     print("  U           - Set Untouched")
     print("  Ctrl+S      - Save progress")
     
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Pellet Outcome Annotator")
 
 
 if __name__ == "__main__":

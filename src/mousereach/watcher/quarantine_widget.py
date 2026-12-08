@@ -168,7 +168,8 @@ def main():
     import napari
     viewer = napari.Viewer()
     viewer.window.add_dock_widget(QuarantineWidget(viewer), name="Quarantine", area="right")
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Quarantine")
 
 
 if __name__ == "__main__":

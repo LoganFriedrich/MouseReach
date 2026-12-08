@@ -437,7 +437,8 @@ def main():
     import napari
     viewer = napari.Viewer()
     viewer.window.add_dock_widget(ReviewQueuesWidget(viewer), name="Review Queues", area="right")
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Review Queues")
 
 
 if __name__ == "__main__":

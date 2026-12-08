@@ -251,7 +251,8 @@ def main():
     import napari
     viewer = napari.Viewer()
     viewer.window.add_dock_widget(SetupWidget(viewer), name="Setup", area="right")
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Setup")
 
 
 if __name__ == "__main__":

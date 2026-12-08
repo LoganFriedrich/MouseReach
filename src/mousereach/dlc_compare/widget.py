@@ -718,7 +718,8 @@ def main():
         if args.model_b and args.model_b.exists():
             QTimer.singleShot(900, lambda: widget._load_h5(args.model_b, 'b'))
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("DLC Model Comparison")
 
 
 if __name__ == "__main__":
