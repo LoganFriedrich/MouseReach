@@ -2023,7 +2023,11 @@ again). When the state source is the watcher database or the index rather than
 the folder scan, a worker thread of its own counts at each refresh. The recording-issue reason files are listed only when the section is
 opened, and then the title shows the panel's own number (the same three reads
 plus those files). Opening a section reads what it shows once; closing and
-reopening reads nothing more. Nothing was removed: the same buttons and tabs are
+reopening reads nothing more, except that the attention panel (which is read
+again every 5 minutes while its section is open) is read once on reopening when
+it is older than 5 minutes. The attention timer runs only while its section is
+open: closing the section stops it, opening it starts it again
+(`_sync_attention_timer`). Nothing was removed: the same buttons and tabs are
 in the second section.
 
 **Run pipeline** (beside the drop-downs) is the Run Pipeline tab's "Run the

@@ -318,3 +318,56 @@ def test_the_title_count_is_made_off_the_screens_thread_also_without_a_folder_sc
         d2.close()
         d2.deleteLater()
         _pump(t.app, 0.2)
+
+
+
+def test_the_attention_timer_stops_when_the_section_is_closed_and_restarts_when_opened(
+        dash, monkeypatch):
+    """The panel is kept fresh by a timer only while a person can see it: closed,
+    the timer is stopped and reads nothing; opened again, it runs again."""
+    t = dash
+    monkeypatch.setattr(t.w.PipelineDashboard, "ATTENTION_EVERY_MS", 60)
+    _pump(t.app, 0.7)
+    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d.summary_table.rowCount() > 0)
+    assert getattr(t.d, "_attention_timer", None) is None       # nothing before the first opening
+
+    t.d.problems_section.toggle.setChecked(True)
+    _pump(t.app, 0.1)
+    timer = t.d._attention_timer
+    assert timer.isActive() and timer.interval() == 60
+    reads_open = t.calls["read_items"]
+    _pump(t.app, 0.4)
+    assert t.calls["read_items"] > reads_open                    # open: it keeps the panel fresh
+
+    t.d.problems_section.toggle.setChecked(False)
+    _pump(t.app, 0.1)
+    assert not timer.isActive()                                  # closed: stopped ...
+    reads_closed = t.calls["read_items"]
+    _pump(t.app, 0.4)
+    assert t.calls["read_items"] == reads_closed                 # ... and reading nothing
+
+    t.d.problems_section.toggle.setChecked(True)
+    _pump(t.app, 0.1)
+    assert timer.isActive()                                      # opened again: running again
+    after_reopen = t.calls["read_items"]
+    _pump(t.app, 0.4)
+    assert t.calls["read_items"] > after_reopen
+    assert t.d._attention_timer is timer                         # the one timer, not a second
+
+
+def test_a_panel_that_went_stale_while_closed_is_read_once_when_opened_again(dash, monkeypatch):
+    t = dash
+    monkeypatch.setattr(t.w.PipelineDashboard, "ATTENTION_EVERY_MS", 300)
+    _pump(t.app, 0.7)
+    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d.summary_table.rowCount() > 0)
+    t.d.problems_section.toggle.setChecked(True)
+    _pump(t.app, 0.1)
+    t.d.problems_section.toggle.setChecked(False)
+    _pump(t.app, 0.5)                                    # longer than one period, closed
+    before = t.calls["read_items"]
+    t.d.problems_section.toggle.setChecked(True)         # no timer tick has happened yet
+    assert t.calls["read_items"] == before + 1
+    # Closed and opened again at once: nothing stale, nothing read.
+    t.d.problems_section.toggle.setChecked(False)
+    t.d.problems_section.toggle.setChecked(True)
+    assert t.calls["read_items"] == before + 1

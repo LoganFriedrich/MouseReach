@@ -840,6 +840,9 @@ class PipelineDashboard(QWidget):
 
     # Items shown in the red panel before "... and N more".
     ATTENTION_SHOWN = 8
+    # How often the open panel is read again (the timer runs only while the
+    # section is open: _sync_attention_timer).
+    ATTENTION_EVERY_MS = 5 * 60 * 1000
 
     def _update_attention(self):
         """Fill the red panel from the watchers' lists (watcher/attention.py)."""
@@ -861,6 +864,8 @@ class PipelineDashboard(QWidget):
         urgent = [i for i in items if i.get("needs_person")]
         waiting = [i for i in items if not i.get("needs_person")]
         self._attention_items = urgent
+        import time as _time
+        self._attention_read_at = _time.monotonic()
         _show_attention_count(self, len(urgent))
         # The Resolve button shows when an item can be resolved from here
         # (watcher/attention_actions.py): a review-queue folder that needs a
@@ -1050,7 +1055,9 @@ class PipelineDashboard(QWidget):
         self._main_layout = main_layout
 
     def _sections_changed(self):
-        """An open section takes the spare room; closed ones leave it at the bottom."""
+        """An open section takes the spare room; closed ones leave it at the bottom.
+        The attention timer follows its section (open: running; closed: stopped)."""
+        self._sync_attention_timer()
         lay = self._main_layout
         details_at = lay.indexOf(self.details_section)
         problems_at = lay.indexOf(self.problems_section)
@@ -1212,11 +1219,33 @@ class PipelineDashboard(QWidget):
         return panel
 
     def _on_problems_opened(self):
-        """First opening: read the lists, and keep them fresh while open."""
+        """First opening: read the lists. The timer that keeps them fresh is
+        made here and runs only while the section is open
+        (_sync_attention_timer)."""
         self._attention_timer = QTimer(self)
         self._attention_timer.timeout.connect(self._update_attention)
-        self._attention_timer.start(5 * 60 * 1000)
         self._update_attention()
+        self._sync_attention_timer()
+
+    def _sync_attention_timer(self):
+        """The attention timer runs while its section is open and not while it
+        is closed: a closed section is not seen, so nothing is read for it.
+        Opened again after a while, the panel is read at once when it is older
+        than one period (it was not kept fresh while closed), then the timer
+        runs again."""
+        timer = getattr(self, "_attention_timer", None)
+        if timer is None:
+            return
+        if not self.problems_section.is_open():
+            timer.stop()
+            return
+        if timer.isActive():
+            return
+        import time as _time
+        age_ms = (_time.monotonic() - getattr(self, "_attention_read_at", 0.0)) * 1000.0
+        timer.start(self.ATTENTION_EVERY_MS)
+        if age_ms >= self.ATTENTION_EVERY_MS:
+            self._update_attention()
 
     def _build_details_tabs(self) -> QWidget:
         """The per-video table and the tools that act on a video, as the
