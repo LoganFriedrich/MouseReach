@@ -184,19 +184,23 @@ def get_current_versions(nas_root: Path = None, strict: bool = False) -> dict:
 def compatible_versions_of(declared: dict, component: str) -> set:
     """The versions of ``component`` whose outputs count as current beside the
     declared one: the declaration's ``compatible_versions`` list, plus what the
-    running code itself guarantees (the segmenter: the versions of the segmenter
-    it replaced, segmentation.core.engine.COMPATIBLE_SEGMENTER_VERSIONS).
+    running code itself guarantees (the segmenter: its own version and the
+    versions of the segmenter it replaced,
+    segmentation.core.engine.COMPATIBLE_SEGMENTER_VERSIONS).
 
     WHY the code adds its own: a video already segmented -- held in a queue,
     waiting for hand scores, or filed -- must not be re-cut or re-run because
     the segmenter's version moved, and that must not depend on someone editing
-    the declaration before the new code runs (the other order re-cuts every
-    returning video and voids the answers on it). Never raises."""
+    the declaration before the new code runs, or at all (the other order
+    re-cuts every returning video and voids the answers on it): with the
+    declaration still naming the old segmenter, a file cut by this code is
+    current. Never raises."""
     out = {str(v) for v in (((declared or {}).get('compatible_versions') or {}).get(component) or [])}
     if component == 'segmenter':
         try:
-            from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS
+            from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS, segmenter_version
             out |= {str(v) for v in COMPATIBLE_SEGMENTER_VERSIONS}
+            out.add(str(segmenter_version()))
         except Exception:
             pass
     return out
@@ -258,6 +262,24 @@ def update_current_versions(updates: dict, nas_root: Path = None,
 
     logger.info(f"Updated pipeline_versions.json: {updates}")
     return data
+
+
+def declare_segmenter_version(nas_root: Path = None, notes: str = None) -> dict:
+    """The deploy step for a new segmenter: declare, in pipeline_versions.json, the
+    segmenter version the running code stamps and the older versions the code
+    guarantees compatible (segmentation.core.engine), and nothing else.
+
+    One explicit command (``mousereach-version-check --declare-segmenter``) over
+    update_current_versions. The code does not depend on it (compatible_versions_of
+    counts its own version current), but the declaration is what the drift check,
+    the version scan and every other node read, so it is declared at the deploy.
+    Returns the declaration written; raises when it cannot be written."""
+    from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS, segmenter_version
+    version = str(segmenter_version())
+    return update_current_versions(
+        {'segmenter': version}, nas_root=nas_root,
+        notes=notes or ("segmenter %s declared at deploy" % version),
+        compatible={'segmenter': [v for v in COMPATIBLE_SEGMENTER_VERSIONS if str(v) != version]})
 
 
 def initialize_versions(nas_root: Path = None) -> dict:
