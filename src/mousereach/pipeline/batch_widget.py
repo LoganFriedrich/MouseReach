@@ -82,9 +82,13 @@ import logging
 import threading
 
 from qtpy.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QGroupBox,
-    QTableWidget, QTextEdit, QHeaderView,
+    QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QGroupBox,
+    QTableWidget, QTextEdit, QHeaderView
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
 
 from qtpy.QtCore import QObject, Signal
 
@@ -299,9 +303,10 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         header.setStyleSheet("font-size: 14px; padding: 5px;")
         root.addWidget(header)
 
-        intro = QLabel(RUN_PIPELINE_INTRO)
-        intro.setWordWrap(True)
-        root.addWidget(intro)
+        # One short line; the rest of what the paragraph said is behind "?".
+        root.addWidget(short_note(
+            "Runs one pass of this machine's watcher on everything waiting here, "
+            "then stops.", RUN_PIPELINE_INTRO, "Run the pipeline by hand"))
 
         self._status_label = QLabel("Status: unknown")
         self._status_label.setStyleSheet("font-weight: bold;")
@@ -342,9 +347,9 @@ class UnifiedPipelineWidget(WatcherControlWidget):
 
         prio = QGroupBox("Do one animal's videos first")
         pl = QVBoxLayout(prio)
-        pi = QLabel(PRIORITY_INTRO)
-        pi.setWordWrap(True)
-        pl.addWidget(pi)
+        pl.addWidget(short_note(
+            "Type the animal (e.g. ABC0101) and press \"Put first\".",
+            PRIORITY_INTRO, "Do one animal's videos first"))
         prow = QHBoxLayout()
         self.priority_edit = QLineEdit()
         self.priority_edit.setPlaceholderText("animal, e.g. ABC0101")
@@ -386,15 +391,14 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self.rerun_btn.setToolTip(RERUN_NOTE)
         self.rerun_btn.clicked.connect(self._pick_and_rerun)
         root.addWidget(self.rerun_btn)
-        rerun_note = QLabel(RERUN_NOTE)
-        rerun_note.setWordWrap(True)
-        rerun_note.setStyleSheet("color: #888;")
-        root.addWidget(rerun_note)
+        root.addWidget(short_note(
+            "Takes videos waiting in the triage queue back and runs them again "
+            "from the segmentation step.", RERUN_NOTE, RERUN_BUTTON_TEXT))
 
-        selection = QLabel(SELECTION_NOTE)
-        selection.setWordWrap(True)
-        selection.setStyleSheet("color: #888;")
-        root.addWidget(selection)
+        root.addWidget(short_note(
+            "\"Run the pipeline now\" runs everything waiting; \"Run chosen "
+            "videos...\" runs the files you pick.", SELECTION_NOTE,
+            "Which button to use"))
 
         stats = QGroupBox("Videos on this machine, by state")
         sl = QVBoxLayout(stats)

@@ -35,9 +35,14 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
-    QGroupBox, QFileDialog, QComboBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
+    QGroupBox, QFileDialog
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
+from mousereach.ui.panel_fit import show_choice_in_full, group_note as _group_note
 from napari.utils.notifications import show_info, show_error
 
 logger = logging.getLogger(__name__)
@@ -57,13 +62,12 @@ class SetupWidget(QWidget):
     def _build_ui(self):
         root = QVBoxLayout(self)
 
-        intro = QLabel(
+        root.addWidget(short_note(
+            "Tell MouseReach where its folders live (one-time setup per machine).",
             "Tell MouseReach where its folders live. This is a one-time setup per "
             "machine. 'Detect' fills these in automatically if this computer is a "
-            "known lab machine; otherwise enter them by hand."
-        )
-        intro.setWordWrap(True)
-        root.addWidget(intro)
+            "known lab machine; otherwise enter them by hand.",
+            "Setup"))
 
         detect_btn = QPushButton("Detect automatically")
         detect_btn.clicked.connect(self._detect)
@@ -85,8 +89,10 @@ class SetupWidget(QWidget):
         self._role.addItem("Processing machine -- analyses posed videos, takes reviews "
                            "back, files (no graphics card needed)", "processing_server")
         rl.addWidget(self._role)
+        # The drop-down cuts a long entry off; the chosen one is said in full.
+        show_choice_in_full(self._role, rl)
+        rl.addWidget(QLabel("DeepLabCut model config.yaml (machines that pose):"))
         dl = QHBoxLayout()
-        dl.addWidget(QLabel("DeepLabCut model config.yaml (machines that pose):"))
         self._dlc = QLineEdit()
         self._dlc.setPlaceholderText(r"e.g. C:\MyLab\DLC_model\config.yaml")
         dbrowse = QPushButton("Browse...")
@@ -97,8 +103,14 @@ class SetupWidget(QWidget):
         root.addWidget(rgrp)
 
         # Processing root (required)
-        pgrp = QGroupBox("Processing root  (required -- local fast disk for working files)")
-        pl = QHBoxLayout(pgrp)
+        # A group title cannot wrap: the part in brackets is a wrapped line
+        # inside the group (ui/panel_fit.py).
+        pgrp = QGroupBox("Processing root")
+        pbox = QVBoxLayout(pgrp)
+        pbox.addWidget(_group_note(
+            "(required -- local fast disk for working files)"))
+        pl = QHBoxLayout()
+        pbox.addLayout(pl)
         self._proc = QLineEdit()
         self._proc.setPlaceholderText(r"e.g. C:\MyLab\MouseReach_Pipeline")
         pbrowse = QPushButton("Browse...")
@@ -108,10 +120,14 @@ class SetupWidget(QWidget):
         root.addWidget(pgrp)
 
         # Shared pipeline folder (optional)
-        ngrp = QGroupBox("Pipeline folder  (the folder holding Unanalyzed, Processing, "
-                         "Analyzed and pipeline_versions.json; required on a single "
-                         "machine, where it is created for you)")
-        nl = QHBoxLayout(ngrp)
+        ngrp = QGroupBox("Pipeline folder")
+        nbox = QVBoxLayout(ngrp)
+        nbox.addWidget(_group_note(
+            "(the folder holding Unanalyzed, Processing, Analyzed and "
+            "pipeline_versions.json; required on a single machine, where it is "
+            "created for you)"))
+        nl = QHBoxLayout()
+        nbox.addLayout(nl)
         self._nas = QLineEdit()
         self._nas.setPlaceholderText(r"e.g. Z:\MouseReach_Pipeline  (leave blank if none)")
         nbrowse = QPushButton("Browse...")

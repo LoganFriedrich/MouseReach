@@ -20,9 +20,14 @@ import logging
 from pathlib import Path
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
-    QComboBox, QFileDialog, QGroupBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
+    QFileDialog, QGroupBox
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
+from mousereach.ui.panel_fit import show_choice_in_full
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +60,9 @@ class ResultsExportWidget(QWidget):
         root = QVBoxLayout(self)
         head = QLabel("<b>Export results</b>")
         root.addWidget(head)
-        intro = QLabel(INTRO)
-        intro.setWordWrap(True)
-        root.addWidget(intro)
+        root.addWidget(short_note(
+            "Writes the filed results as one spreadsheet, one row per item of the "
+            "level you choose.", INTRO, "Export results"))
 
         g = QGroupBox("What to export")
         gl = QVBoxLayout(g)
@@ -66,6 +71,8 @@ class ResultsExportWidget(QWidget):
             self.level.addItem(text, key)
         gl.addWidget(QLabel("Level (one row per):"))
         gl.addWidget(self.level)
+        # The drop-down cuts a long entry off; the chosen one is said in full.
+        show_choice_in_full(self.level, gl)
         gl.addWidget(QLabel("Filed-results folder:"))
         row = QHBoxLayout()
         self.root_edit = QLineEdit()
@@ -85,6 +92,7 @@ class ResultsExportWidget(QWidget):
         self.fmt.addItem("Excel (.xlsx, with a sheet of column meanings)", "xlsx")
         self.fmt.addItem("CSV (.csv)", "csv")
         gl.addWidget(self.fmt)
+        show_choice_in_full(self.fmt, gl)
         root.addWidget(g)
 
         self.export_btn = QPushButton("Export...")

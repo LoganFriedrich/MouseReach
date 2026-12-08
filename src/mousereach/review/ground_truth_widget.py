@@ -27,12 +27,15 @@ import json
 import cv2
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QFileDialog, QProgressBar, QGroupBox, QScrollArea,
-    QDialog, QTextBrowser, QComboBox, QSpinBox, QFrame,
+    QDialog, QTextBrowser, QSpinBox, QFrame,
     QSizePolicy, QCheckBox, QButtonGroup, QRadioButton,
     QMessageBox, QSplitter
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
 from qtpy.QtCore import Qt, Signal, QTimer
 from qtpy.QtGui import QFont, QColor
 
@@ -297,9 +300,12 @@ class GroundTruthWidget(QWidget):
         play_row.addWidget(self.stop_btn)
 
         play_row.addStretch()
+        header_layout.addLayout(play_row)
 
-        # Speed buttons
-        play_row.addWidget(QLabel("Speed:"))
+        # Speed buttons (their own row: all in one row with play/stop was wider
+        # than the side panel)
+        speed_row = QHBoxLayout()
+        speed_row.addWidget(QLabel("Speed:"))
         self.speed_buttons = {}
         for speed in [0.25, 0.5, 1, 2, 4, 8, 16]:
             if speed < 1:
@@ -311,9 +317,10 @@ class GroundTruthWidget(QWidget):
             btn.setMaximumWidth(35)
             btn.clicked.connect(lambda _, s=speed: self._set_speed(s))
             self.speed_buttons[speed] = btn
-            play_row.addWidget(btn)
+            speed_row.addWidget(btn)
         self.speed_buttons[1].setChecked(True)
-        header_layout.addLayout(play_row)
+        speed_row.addStretch()
+        header_layout.addLayout(speed_row)
 
         # Frame step row: segment nav + frame jumps
         step_row = QHBoxLayout()
@@ -352,20 +359,22 @@ class GroundTruthWidget(QWidget):
         goto_row.addWidget(goto_btn)
 
         goto_row.addStretch()
+        header_layout.addLayout(goto_row)
 
-        # J/K hand visible navigation
-        goto_row.addWidget(QLabel("Hand visible:"))
+        # J/K hand visible navigation (own row, with the screenshot button)
+        hand_row = QHBoxLayout()
+        hand_row.addWidget(QLabel("Hand visible:"))
         prev_hand_btn = QPushButton("< K")
         prev_hand_btn.clicked.connect(self._jump_to_prev_hand)
         prev_hand_btn.setMaximumWidth(35)
         prev_hand_btn.setToolTip("Jump to previous frame where hand is visible (K)")
-        goto_row.addWidget(prev_hand_btn)
+        hand_row.addWidget(prev_hand_btn)
 
         next_hand_btn = QPushButton("J >")
         next_hand_btn.clicked.connect(self._jump_to_next_hand)
         next_hand_btn.setMaximumWidth(35)
         next_hand_btn.setToolTip("Jump to next frame where hand is visible (J)")
-        goto_row.addWidget(next_hand_btn)
+        hand_row.addWidget(next_hand_btn)
 
         # v4.0.0: screenshot button. Captures the napari canvas at the
         # current frame and opens a Save As dialog rooted at the
@@ -374,9 +383,10 @@ class GroundTruthWidget(QWidget):
         screenshot_btn = QPushButton("Screenshot")
         screenshot_btn.clicked.connect(self._save_screenshot)
         screenshot_btn.setToolTip("Capture canvas; auto-name with absolute frame")
-        goto_row.addWidget(screenshot_btn)
+        hand_row.addStretch()
+        hand_row.addWidget(screenshot_btn)
 
-        header_layout.addLayout(goto_row)
+        header_layout.addLayout(hand_row)
 
         # Event navigation row: reach, segment bounds, interaction
         event_row = QHBoxLayout()
@@ -395,36 +405,6 @@ class GroundTruthWidget(QWidget):
         seg_end_btn.setToolTip("Jump to current segment end frame")
         event_row.addWidget(seg_end_btn)
 
-        event_row.addWidget(QLabel("  "))  # spacer
-
-        # Reach navigation
-        event_row.addWidget(QLabel("Reach:"))
-        prev_reach_btn = QPushButton("< Prev")
-        prev_reach_btn.clicked.connect(self._jump_to_prev_reach)
-        prev_reach_btn.setMaximumWidth(50)
-        prev_reach_btn.setToolTip("Jump to previous reach start")
-        event_row.addWidget(prev_reach_btn)
-
-        reach_start_btn = QPushButton("Start")
-        reach_start_btn.clicked.connect(self._jump_to_reach_start)
-        reach_start_btn.setMaximumWidth(45)
-        reach_start_btn.setToolTip("Jump to current reach start frame")
-        event_row.addWidget(reach_start_btn)
-
-        reach_end_btn = QPushButton("End")
-        reach_end_btn.clicked.connect(self._jump_to_reach_end)
-        reach_end_btn.setMaximumWidth(40)
-        reach_end_btn.setToolTip("Jump to current reach end frame")
-        event_row.addWidget(reach_end_btn)
-
-        next_reach_btn = QPushButton("Next >")
-        next_reach_btn.clicked.connect(self._jump_to_next_reach)
-        next_reach_btn.setMaximumWidth(50)
-        next_reach_btn.setToolTip("Jump to next reach start")
-        event_row.addWidget(next_reach_btn)
-
-        event_row.addWidget(QLabel("  "))  # spacer
-
         # Interaction jump
         interaction_btn = QPushButton("Interaction (I)")
         interaction_btn.clicked.connect(self._jump_to_interaction)
@@ -434,6 +414,37 @@ class GroundTruthWidget(QWidget):
 
         event_row.addStretch()
         header_layout.addLayout(event_row)
+
+        # Reach navigation (own row: segment bounds and reach buttons side by
+        # side were wider than the side panel)
+        reach_row = QHBoxLayout()
+        reach_row.addWidget(QLabel("Reach:"))
+        prev_reach_btn = QPushButton("< Prev")
+        prev_reach_btn.clicked.connect(self._jump_to_prev_reach)
+        prev_reach_btn.setMaximumWidth(50)
+        prev_reach_btn.setToolTip("Jump to previous reach start")
+        reach_row.addWidget(prev_reach_btn)
+
+        reach_start_btn = QPushButton("Start")
+        reach_start_btn.clicked.connect(self._jump_to_reach_start)
+        reach_start_btn.setMaximumWidth(45)
+        reach_start_btn.setToolTip("Jump to current reach start frame")
+        reach_row.addWidget(reach_start_btn)
+
+        reach_end_btn = QPushButton("End")
+        reach_end_btn.clicked.connect(self._jump_to_reach_end)
+        reach_end_btn.setMaximumWidth(40)
+        reach_end_btn.setToolTip("Jump to current reach end frame")
+        reach_row.addWidget(reach_end_btn)
+
+        next_reach_btn = QPushButton("Next >")
+        next_reach_btn.clicked.connect(self._jump_to_next_reach)
+        next_reach_btn.setMaximumWidth(50)
+        next_reach_btn.setToolTip("Jump to next reach start")
+        reach_row.addWidget(next_reach_btn)
+
+        reach_row.addStretch()
+        header_layout.addLayout(reach_row)
 
         # Layer visibility toggles
         vis_row = QHBoxLayout()
@@ -454,6 +465,7 @@ class GroundTruthWidget(QWidget):
         vis_row.addWidget(self.show_pillar_check)
 
         vis_row.addStretch()
+        header_layout.addLayout(vis_row)
 
         # Prominent "Add Reach" button - always visible in header
         self.add_reach_here_btn = QPushButton("+ Add Reach Here (A)")
@@ -463,9 +475,10 @@ class GroundTruthWidget(QWidget):
         )
         self.add_reach_here_btn.setToolTip("Add a new reach starting at current frame (shortcut: A)")
         self.add_reach_here_btn.clicked.connect(self._add_reach)
-        vis_row.addWidget(self.add_reach_here_btn)
-
-        header_layout.addLayout(vis_row)
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.add_reach_here_btn)
+        add_row.addStretch()
+        header_layout.addLayout(add_row)
 
         parent_layout.addWidget(header)
 

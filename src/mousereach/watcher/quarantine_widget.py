@@ -24,9 +24,13 @@ from pathlib import Path
 from typing import List, Optional
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
-    QTableWidget, QTableWidgetItem, QHeaderView,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
+from mousereach.ui.panel_fit import show_choice_in_full
 from qtpy.QtCore import Qt
 
 from napari.utils.notifications import show_info, show_error
@@ -48,15 +52,15 @@ class QuarantineWidget(QWidget):
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        intro = QLabel(
+        root.addWidget(short_note(
+            "Files held back because their name could not be read. Fix the name "
+            "in the last column, then Release.",
             "Files held back because their name could not be read (bad animal IDs, "
             "a single video in the collage folder, etc.). Fix the name in the last "
             "column, choose where it goes, and Release it back into the pipeline. "
             "A name the chosen intake cannot read is refused (nothing moves) and "
-            "the message says what is wrong."
-        )
-        intro.setWordWrap(True)
-        root.addWidget(intro)
+            "the message says what is wrong.",
+            "Quarantine"))
 
         self._count = QLabel("")
         self._count.setStyleSheet("font-weight:bold;")
@@ -70,12 +74,16 @@ class QuarantineWidget(QWidget):
         self._table.setSelectionBehavior(QTableWidget.SelectRows)
         root.addWidget(self._table)
 
-        controls = QHBoxLayout()
-        controls.addWidget(QLabel("Release to:"))
+        # Two rows, so the panel need not be wide enough for all of them side by side.
+        dest_row = QHBoxLayout()
+        dest_row.addWidget(QLabel("Release to:"))
         self._dest = QComboBox()
         self._dest.addItem("Collage intake (8-camera videos)", "multi")
         self._dest.addItem("Single-animal intake (one mouse)", "single")
-        controls.addWidget(self._dest)
+        dest_row.addWidget(self._dest, 1)
+        root.addLayout(dest_row)
+        show_choice_in_full(self._dest, root)
+        controls = QHBoxLayout()
         controls.addStretch()
         refresh_btn = QPushButton("Refresh")
         refresh_btn.clicked.connect(self._refresh)

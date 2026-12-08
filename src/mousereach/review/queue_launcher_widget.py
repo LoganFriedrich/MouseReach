@@ -30,9 +30,14 @@ from pathlib import Path
 from typing import List, Optional
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QGroupBox,
-    QMessageBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGroupBox,
+    QMessageBox
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
+from mousereach.ui.panel_fit import group_note as _group_note
 from qtpy.QtCore import QTimer
 
 from napari.utils.notifications import show_info, show_error
@@ -107,18 +112,19 @@ Each tool opens in its own window and has its own ? guide.
             pass
         root.addLayout(head)
 
-        intro = QLabel(
+        root.addWidget(short_note(
+            "Clear the pipeline's human-review queues. Each opens in its own window.",
             "Clear the pipeline's human-review queues. Each opens in its own "
             "window. Resolving a triage video (or clearing a re-segmentation video) "
-            "finishes it. " + TAKEN_BACK_HOW
-        )
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color:#888;")
-        root.addWidget(intro)
+            "finishes it. " + TAKEN_BACK_HOW,
+            "Review Queues"))
 
         # --- Triage ---
-        tri = QGroupBox("Triage queue  (per-element questions)")
+        # A group title cannot wrap, so the part in brackets is a wrapped line
+        # inside the group (ui/panel_fit.py).
+        tri = QGroupBox("Triage queue")
         tl = QVBoxLayout(tri)
+        tl.addWidget(_group_note("(per-element questions)"))
         self._triage_count = QLabel("(counting...)")
         self._triage_count.setStyleSheet("font-weight:bold;")
         tl.addWidget(self._triage_count)
@@ -129,8 +135,9 @@ Each tool opens in its own window and has its own ? guide.
         root.addWidget(tri)
 
         # --- Deep review ---
-        deep = QGroupBox("Re-segmentation queue  (bad cuts / escalated)")
+        deep = QGroupBox("Re-segmentation queue")
         dl = QVBoxLayout(deep)
+        dl.addWidget(_group_note("(bad cuts / escalated)"))
         self._deep_count = QLabel("(counting...)")
         self._deep_count.setStyleSheet("font-weight:bold;")
         dl.addWidget(self._deep_count)
@@ -157,7 +164,11 @@ Each tool opens in its own window and has its own ? guide.
         self._release_info.setWordWrap(True)
         self._release_info.setStyleSheet("color:#888;")
         dl.addWidget(self._release_info)
-        self._release_btn = QPushButton("Release finished videos -> back into pipeline")
+        # The caption is short (a button cannot wrap); what it does is said in
+        # full in the line above it and in the tooltip.
+        dl.addWidget(_group_note(
+            "Release finished videos: sends them back into the pipeline."))
+        self._release_btn = QPushButton("Release finished videos")
         self._release_btn.setStyleSheet("background:#0f5a2e; color:white; font-weight:bold;")
         self._release_btn.setToolTip(
             "Removes every FINISHED video from this queue and sends it back "
@@ -177,9 +188,9 @@ Each tool opens in its own window and has its own ? guide.
         root.addWidget(deep)
 
         # --- Folders left for a person ---
-        left = QGroupBox("Folders left for a person  (not a live bundle; a person's "
-                         "work inside)")
+        left = QGroupBox("Folders left for a person")
         ll = QVBoxLayout(left)
+        ll.addWidget(_group_note("(not a live bundle; a person's work inside)"))
         self._left_count = QLabel("(counting...)")
         self._left_count.setWordWrap(True)
         ll.addWidget(self._left_count)
@@ -317,12 +328,10 @@ Each tool opens in its own window and has its own ? guide.
                         f"every cut in the segmentation fixer")
         self._release_info.setText("; ".join(bits) + ".")
         if n:
-            self._release_btn.setText(
-                f"Release {n} finished video(s) -> back into pipeline")
+            self._release_btn.setText(f"Release {n} finished video(s)")
             self._release_btn.setEnabled(True)
         else:
-            self._release_btn.setText(
-                "Release finished videos -> back into pipeline (none right now)")
+            self._release_btn.setText("Release finished videos (none right now)")
             self._release_btn.setEnabled(False)
 
     def _release_finished_clicked(self):

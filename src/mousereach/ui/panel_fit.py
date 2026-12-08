@@ -128,6 +128,27 @@ class FitCombo(QComboBox):
         super().showPopup()
 
 
+def short_note(short, full, title="More", style="color: #888;"):
+    """One short grey line with a "?" button beside it that opens the rest.
+
+    A tab that opens on a paragraph of explanation above its controls buries
+    the controls; the line says what the tab is, the "?" (and the line's tooltip)
+    say everything the paragraph said. Returns the row widget; the label is
+    ``row.line``."""
+    from qtpy.QtWidgets import QHBoxLayout
+    from mousereach.ui.utils import create_help_button
+    row = QWidget()
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(0, 0, 0, 0)
+    line = WrapLabel(short)
+    line.setStyleSheet(style)
+    line.setToolTip(full)
+    lay.addWidget(line, 1)
+    lay.addWidget(create_help_button(full, title), 0)
+    row.line = line
+    return row
+
+
 def group_note(text):
     """A grey wrapped line for the inside of a group box. WHY: a group's title
     cannot wrap, so the part of a long title in brackets goes here and the
