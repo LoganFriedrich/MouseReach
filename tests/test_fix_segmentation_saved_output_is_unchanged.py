@@ -4,7 +4,7 @@ WHY: the panel's text and layout were cut down to what a person needs to act
 on (the three answer buttons, the video, the cuts); nothing about saving,
 routing or what counts as a person's answer was to change. This test drives
 the real panel through a fixed run of answers with the three buttons pinned
-at the top (the only answer controls the panel has) and compares what Save
+at the top (Yes, Here, None; the only answer controls the panel has) and compares what Save
 writes with the files the tool wrote for the same run BEFORE the change
 (tests/golden_fix_segmentation, made from the unchanged code).
 
@@ -37,14 +37,14 @@ def _run(tmp_path, monkeypatch):
         elif not panel._uncalled():
             break
         elif a == "yes":
-            press("Yes, correct")
+            press("Yes")
         elif a == "remove":
-            press("No boundary here")
+            press("None")
         else:
             viewer.step[0] = int(a.split(":")[1])
-            press("Move it to the current frame")
+            press("Here")
     while panel._uncalled():
-        press("Yes, correct")
+        press("Yes")
     press("Save these cuts")
     return panel
 

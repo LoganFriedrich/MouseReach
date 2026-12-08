@@ -61,7 +61,7 @@ from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QGroupBox, QMessageBox,
-    QCheckBox, QSpinBox, QRadioButton, QButtonGroup, QGridLayout,
+    QCheckBox, QSpinBox, QGridLayout, QFrame, QSizePolicy,
 )
 
 from .small_screen import (CollapsibleSection, fit_review_window,
@@ -103,6 +103,38 @@ def segments_from(boundaries: List[int], total_frames: int) -> List[tuple]:
 # guided walk counts it as wrong and asks for the real frame.
 GUIDED_TOLERANCE_FRAMES = 10
 
+# THE question the panel asks at every boundary, word for word: the pinned box
+# at the top shows it and the quick guide quotes it. This is the only place its
+# wording lives.
+BOUNDARY_QUESTION = ("Boundary {n} of {m}, frame {frame}. "
+                     "Is the wall on the slit middle here?")
+
+# The three answers, one word each: what each one means is its tooltip and the
+# "?" help. Yes = the boundary is right where it is; Here = move it to the
+# frame the video is on; None = there is no boundary here.
+ANSWER_YES = "Yes"
+ANSWER_HERE = "Here"
+ANSWER_NONE = "None"
+
+# Small, dim text for what must not compete with the answer buttons.
+DIM = "color: #999; font-size: 11px; border: none;"
+
+
+def _block(name: str) -> "QFrame":
+    """A framed block of the panel (the question and its answers; the play and
+    step controls; Save and Skip): visibly apart from the others."""
+    f = QFrame()
+    f.setObjectName(name)
+    f.setStyleSheet("QFrame#%s { border: 1px solid #555; border-radius: 6px; }" % name)
+    lay = QVBoxLayout(f)
+    lay.setContentsMargins(8, 6, 8, 6)
+    return f
+
+
+# What the panel says when some of a video's cuts already have a person's
+# answer ("18 of 21 already set by a person"): one short phrase.
+CARRIED_CALLS_LINE = "%d of %d already set by a person"
+
 
 def move_segment_start(boundaries: List[int], seg_idx: int, frame: int) -> List[int]:
     """New boundary list with segment ``seg_idx`` (0-based) STARTING at
@@ -127,6 +159,16 @@ def move_segment_end(boundaries: List[int], seg_idx: int, frame: int) -> List[in
     return sorted(b)
 
 
+def _say(window, short: str, full: str = "") -> None:
+    """Put ``short`` on the panel's status line; the long account, if any, is
+    that line's tooltip (and a save's is also in the "?" help). No sentence on
+    the panel is longer than the question."""
+    window.status.setText(short)
+    set_tip = getattr(window.status, "setToolTip", None)
+    if set_tip is not None:
+        set_tip(full)
+
+
 def _refresh_queue_line(window) -> None:
     """Show how many videos are left in the re-segmentation queue.
 
@@ -141,7 +183,7 @@ def _refresh_queue_line(window) -> None:
     names = None if queue is None else [Path(b).name for b in queue]
     group = getattr(window, "_group", None)
     show_queue_line(window, names, RESEG_QUEUE,
-                    ("%s only" % group) if group else None)
+                    ("%s only" % group) if group else None, brief=True)
 
 
 class FixSegmentationWidget(QWidget):
@@ -172,6 +214,11 @@ class FixSegmentationWidget(QWidget):
         # an entry here; Save refuses while any cut has none (hand_cuts.BOUNDARY_CALLS_KEY).
         self._calls: Dict[int, dict] = {}
         self._removed_calls: List[dict] = []
+        # The full reason this video is here, and the queue's own note: shown
+        # only behind the "?" (and as the reason line's tooltip).
+        self._why_full: str = ""
+        self._queue_note: str = ""
+        self._last_save: str = ""
 
         from qtpy.QtCore import QTimer
         self.is_playing = False
@@ -186,83 +233,98 @@ class FixSegmentationWidget(QWidget):
     # ---------------------------------------------------------------- ui
 
     QUICK_GUIDE = """
-This tool fixes ONE thing: where a video's segment boundaries are. A
-boundary is the first frame after the scoring area jumps (the tray finishing
-an advance). Boundary 1 ends the pre-roll (the pre-pellet setup footage) and
-begins segment 1 / pellet 1; boundary N ends segment N-1 and begins segment
-N. The DLC points are drawn on the video -- watch the scoring-area points
-jump to see where a boundary really is. The WHOLE video is loaded, pre-roll
-and post-roll included: step backwards from boundary 1 to watch the pre-roll
-end.
+This tool fixes ONE thing: where a video's segment boundaries are -- nothing
+else. A boundary is the frame where the centre of the dark wall between two
+scoring areas sits on the middle of the slit. The pellet to the right of that
+line owns the stretch up to the next boundary.
 
-THE QUICK WAY -- the box pinned at the top ("This boundary"):
-it always shows the current boundary as "Boundary N of M at frame X. Is
-this where the tray finished moving?" with three buttons:
-* "Yes, correct" -- records Yes and loads the next boundary.
-* "Move it to the current frame" -- step the video to the first frame
-  after the tray finished moving, then press it: the boundary moves there
-  and the next one loads.
-* "No boundary here" -- the segmenter invented it: it is removed and later
-  segments renumber.
-"Save these cuts" is pinned at the bottom. Everything between scrolls.
-The two optional sections ("Manual cut editing", "Segments these cuts
-produce") start folded: click their titles to open them.
+Boundary 1 ends the pre-roll (the pre-pellet setup footage) and begins
+segment 1 / pellet 1; boundary N ends segment N-1 and begins segment N. The
+DLC points are drawn on the video -- watch the wall and the scoring-area points
+cross the slit to see where a boundary really is. The WHOLE video is loaded,
+pre-roll and post-roll included: step backwards from boundary 1 to watch the
+pre-roll end.
 
-THE WORKFLOW IN DETAIL -- one question per boundary (the Guided walk box):
+THE WORK -- the block pinned at the top always shows the current boundary as
+"{question}"
+with three big buttons. The video is parked on that boundary.
+* "Yes" -- the boundary is right where it is: records Yes and loads the next
+  boundary.
+* "Here" -- the boundary is on the frame the video is on now. Put the video on
+  the frame where the centre of the wall is on the slit middle (step the video,
+  or open "More" and click a candidate frame or type a frame in "Go to frame"
+  and press Go), then press it: the boundary moves there and the next one
+  loads.
+* "None" -- no wall crosses the slit middle anywhere near: the segmenter
+  invented the boundary. It is removed and later segments renumber.
+Answer every boundary, then press "Save these cuts" (pinned at the bottom).
+The walk goes on to the next boundary nobody has answered; "Back a boundary"
+revisits the previous one.
 
-* The walk parks the video on each boundary in turn and asks: "Is this the
-  boundary?" (is this frame the first one after the jump, within 10 frames).
-  The header states explicitly which pellet is BEFORE this boundary and
-  which is AFTER it -- check the footage on both sides matches that claim.
-* Yes is pre-selected -- just press Confirm when it is right.
-* If it is elsewhere: click a candidate chip (jumps there AND uses it as the
-  answer), or scrub to the right frame and press "Use current frame", or
-  type the frame number.
-* If there is NO tray advance anywhere near here, press "No advance here --
-  remove this boundary". Every later segment renumbers automatically.
-* Press "Confirm -> next boundary". The walk goes on to the next boundary
-  nobody has answered. Repeat to the end, then "Save these cuts". Saving
-  stamps the boundaries as human-made; the pipeline keeps them on the re-run.
+Hover the question to see which pellet is BEFORE and which is AFTER the
+boundary (check that the footage on both sides matches), what the segmenter
+said about this cut, and whether a person already answered it. The small line
+under the buttons says where the walk stands, for example "18 of 21 already
+set by a person" (those answers are kept; the walk starts at boundary 1). The
+line "The segmenter left this cut to you" marks a cut it could not decide.
 
-EVERY BOUNDARY MUST BE ANSWERED BEFORE SAVING: "Save these cuts" refuses,
-and says which frames are left, until every boundary has been accepted
-(Confirm), moved, removed, or added by you. A cut you add by hand counts as
-answered. A video saved before this rule with boundaries left unanswered is
-listed here again; the boundaries already answered keep their answer and
-the walk starts at boundary 1. "Back to the algorithm's cuts" clears every
-answer.
+THE SMALL LINES AT THE TOP: the video's name and length, how many videos are
+left in this queue (hover it for the split by project), and, in a few words,
+why the video is here. Hover that last line, or read the section "WHY THIS
+VIDEO IS HERE" at the end of this guide, for the full reason and why it cannot
+leave yet. The small line under Save and Skip says what the last action did
+(saved, skipped, no video file); hover it, or read "THE LAST SAVE" at the end
+of this guide, for the whole account.
 
-IF A BOUNDARY WAS MISSED (a segment looks double-length in the table, or
-you saw an extra jump): add it with "Add a cut at the current frame" in the
-manual controls below -- it counts as answered by you.
+"MORE" (closed by default; it closes again for every video) holds the rest:
+* The candidate frames: the tray advances the segmenter itself proposed near
+  this boundary, labelled by frame. Clicking one jumps the video there; hover
+  it to see how many of the four corner trackers proposed it and the agreement
+  score. Press "Here" to use it.
+* "Go to frame": type a frame number and press Go.
+* "Back to the algorithm's cuts" throws away every answer and change on this
+  video; the line beside it counts the cuts now and the algorithm's own.
+* The cut table: every timepoint the corner trackers proposed ('yes' rows are
+  the current cuts; click a row to jump there) with "Use this candidate",
+  "Drop this cut" and "Add a cut at the current frame". Use it when a cut is
+  MISSING or EXTRA (e.g. a segment-number offset): the three answer buttons
+  only move existing cuts. A cut you add counts as answered by you.
+* The segment table: what the current boundaries produce. A tray advance
+  comes about every 30 seconds; a segment far from that (a red row) is where a
+  cut is missing or wrong.
+If you never need them, Yes at every boundary + Save is the whole job.
 
-EVERYTHING BELOW THE QUESTION IS OPTIONAL. The candidate table and the
-add/drop-cut buttons are manual controls; the segment table just shows what
-the current boundaries produce -- red rows hint at a missing boundary. If
-you never need them, Confirm at every boundary + Save is the whole job.
+EVERY BOUNDARY MUST BE ANSWERED BEFORE SAVING: "Save these cuts" refuses, and
+says which frames are left, until every boundary has been accepted (Yes),
+moved (Here), removed (None), or added by you. A video saved before this rule with
+boundaries left unanswered is listed here again; the boundaries already
+answered keep their answer and the walk starts at boundary 1. Saving stamps
+the boundaries as human-made; the pipeline keeps them on the re-run.
+
+IF A BOUNDARY WAS MISSED (a segment looks double-length in the segment table,
+or you saw an extra crossing): add it with "Add a cut at the current frame" in
+"More".
 
 NAVIGATION (identical to the other review tools, plus segment jumps):
-Play/Rev/Stop with speed buttons; step buttons for 1/10/100 frames; <seg and
-seg> jump ONE SEGMENT LENGTH (this video's median boundary spacing) -- the
-fast way to chase an offset that shifted every later segment; "Go to" jumps
-to a typed frame. Keyboard: Space = play/pause, b = reverse, arrows = 1
-frame, Shift-arrows = 10, Ctrl-arrows = 100, Alt-arrows = 1 segment,
-keys 1-6 = speed. The keys work while the video has the keyboard -- click
-the video first. Anything typed while you are working in this panel stays in
-the panel and never runs a key.
+Play/Rev/Stop with speed buttons; step buttons for 1/10/100 frames; the seg
+buttons jump ONE SEGMENT LENGTH (this video's median boundary spacing) -- the
+fast way to chase an offset that shifted every later segment. Keyboard:
+Space = play/pause, b = reverse, arrows = 1 frame, Shift-arrows = 10,
+Ctrl-arrows = 100, Alt-arrows = 1 segment, keys 1-6 = speed. The keys work
+while the video has the keyboard -- click the video first. Anything typed
+while you are working in this panel stays in the panel and never runs a key.
 
 WHICH VIDEOS ARE LISTED: every video in the queue that cannot leave until a
 person sets or confirms its cuts, and nobody has since it arrived -- whatever
 sent it (bad cuts, a flagged session, a quality hold), and also a video whose
-cuts were fixed on an earlier visit and that was sent back. The orange line
-under the video name says why it was sent and why it cannot leave yet. If
-the cuts already look right, answer Yes at every boundary and Save: confirming
-them is the step the queue is waiting for.
+cuts were fixed on an earlier visit and that was sent back. If the cuts
+already look right, answer Yes at every boundary and Save: confirming them is
+the step the queue is waiting for.
 
 A VIDEO WITH NO CUTS AT ALL: when the segmenter failed with an error, the
 video arrives with no segments file. It is listed after the others, with the
 note "The segmenter could not run on this video". Add every cut by hand with
-"Add a cut at the current frame" at each tray advance, then Save: that writes
+"Add a cut at the current frame" at each wall crossing, then Save: that writes
 its first segments file. If neither its pose file nor its video can be read,
 its length is unknown and Save says so and writes nothing.
 
@@ -286,47 +348,108 @@ press "Run the pipeline now" on the Run Pipeline tab (the status line says so
 after a save that releases).
 
 "Skip this video" moves on without saving anything.
-"""
+""".replace("{question}", BOUNDARY_QUESTION.format(n="N", m="M", frame="X"))
 
     def _build_ui(self):
-        # Small-screen layout (review/small_screen.py): everything but the
-        # Save/Skip row and the status line sits in a scroll area, so the
-        # panel never needs more height or width than the screen gives it;
-        # the Save row stays pinned at the bottom, always in reach.
+        # Four things, top to bottom, and nothing else on screen:
+        #   a small dim strip (the video, how many are left, why it is here,
+        #   the "?"); block 1, the question with its three answer buttons;
+        #   block 2, the play and step controls (and "Back a boundary", and
+        #   "More", folded); block 3, Save and Skip.
+        # Every other control sits in ONE folded section, "More"; every
+        # explanation is behind the "?" (or a tooltip). The answer buttons carry
+        # one word each and are the biggest thing on the panel: the person
+        # should never have to look for them among text.
+        # Small-screen layout (review/small_screen.py): block 2 and More sit in
+        # a scroll area; blocks 1 and 3 and the strip are pinned, always in reach.
         layout = scrollable_body(self)
         outer = self.layout()
         self._scroll_body = layout.parentWidget()
 
-        # One quiet line at the very top: how many videos are left in this
-        # queue, by project (queue_count.py). Hidden until the queue is listed.
-        self._queue_line = make_queue_line_label(CHECKED_TOOLTIP)
-        outer.insertWidget(0, self._queue_line)
-
+        # --- the small dim strip at the very top ---------------------------
+        strip = QWidget()
+        sv = QVBoxLayout(strip)
+        sv.setContentsMargins(4, 2, 4, 0)
+        sv.setSpacing(0)
         head_row = QHBoxLayout()
         self.header = QLabel("No video loaded")
-        self.header.setStyleSheet("font-weight: bold; font-size: 13px;")
+        self.header.setStyleSheet(DIM)
         self.header.setWordWrap(True)
         head_row.addWidget(self.header, 1)
         from mousereach.review.help_button import attach_help
-        attach_help(head_row, "Re-segmentation", self.QUICK_GUIDE, self)
-        layout.addLayout(head_row)
-
-        intro = QLabel(
-            "Fix WHERE this video's segment cuts are -- nothing else. Answer "
-            "the three questions per segment, Confirm, repeat, then 'Save "
-            "these cuts'. Everything below the questions is optional manual "
-            "control. Click the ? for the full guide.")
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color: #888;")
-        layout.addWidget(intro)
-
+        # The text is read each time "?" is pressed: it carries this video's
+        # own reason for being here (_help_text).
+        attach_help(head_row, "Re-segmentation", self._help_text, self)
+        sv.addLayout(head_row)
+        # How many videos are left in this queue (queue_count.py): hidden
+        # until the queue is listed; its tooltip has the split by project.
+        self._queue_line = make_queue_line_label(CHECKED_TOOLTIP)
+        self._queue_line.setStyleSheet(DIM)
+        self._queue_line.setWordWrap(True)
+        sv.addWidget(self._queue_line)
+        # Why the video is here: one short plain line; the full reason is its
+        # tooltip and sits behind the "?".
         self.why = QLabel("")
         self.why.setWordWrap(True)
-        self.why.setStyleSheet("color: #e08020;")
-        layout.addWidget(self.why)
+        self.why.setStyleSheet(DIM)
+        sv.addWidget(self.why)
+        outer.insertWidget(0, strip)
 
-        # --- video navigation: SAME controls and keys as the causal/triage
-        # review tool, so operators never re-learn navigation between tools.
+        # --- block 1: the question and the three answers, PINNED ------------
+        # Outside the scroll area, so the question and its answer buttons are
+        # always on screen together, whatever is scrolled below. The three
+        # buttons are the whole of the answer: each records the person's call
+        # on the cut (self._call) and loads the next boundary.
+        quick = _block("answer_block")
+        qv = quick.layout()
+        self.gw_plain = QLabel("")
+        self.gw_plain.setWordWrap(True)
+        self.gw_plain.setStyleSheet("font-weight: bold; font-size: 13px; border: none;")
+        qv.addWidget(self.gw_plain)
+        qrow = QHBoxLayout()
+        qrow.setSpacing(8)
+        for caption, slot, colour, tip in (
+                (ANSWER_YES, self._gw_quick_yes, "#2d5016",
+                 "Yes: the centre of the wall is on the slit middle at this "
+                 "frame (within %d frames). Records Yes and goes to the next "
+                 "boundary." % GUIDED_TOLERANCE_FRAMES),
+                (ANSWER_HERE, self._gw_quick_move, "#28507a",
+                 "Here: the centre of the wall is on the slit middle at the "
+                 "frame the video is on now. Step the video to that frame, "
+                 "then press this: the boundary moves to the current frame and "
+                 "the next boundary loads."),
+                (ANSWER_NONE, self._gw_remove_boundary, "#7a2020",
+                 "None: no wall crosses the slit middle anywhere near this "
+                 "frame, so the segmenter invented this boundary. Removing it "
+                 "merges the two segments it separated, and every later "
+                 "segment renumbers.")):
+            b = QPushButton(caption)
+            b.setToolTip(tip)
+            b.setMinimumHeight(60)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            b.setStyleSheet("font-size: 20px; font-weight: bold; color: white; "
+                            "background: %s; border-radius: 6px;" % colour)
+            b.clicked.connect(slot)
+            qrow.addWidget(b)
+        qv.addLayout(qrow)
+        # Where it matters, in a short phrase each (small, under the buttons):
+        # the segmenter left this cut to you; and where the walk stands.
+        self.gw_mark = QLabel("")
+        self.gw_mark.setWordWrap(True)
+        self.gw_mark.setStyleSheet(DIM + " color: #e08020;")
+        self.gw_mark.setVisible(False)
+        qv.addWidget(self.gw_mark)
+        self.gw_status = QLabel("")
+        self.gw_status.setWordWrap(True)
+        self.gw_status.setStyleSheet(DIM + " color: #e08020;")
+        qv.addWidget(self.gw_status)
+        outer.insertWidget(1, quick)
+
+        # --- block 2: play and step controls -------------------------------
+        # SAME controls and keys as the causal/triage review tool, so
+        # operators never re-learn navigation between tools.
+        nav_block = _block("nav_block")
+        nv = nav_block.layout()
         play_row = QHBoxLayout()
         self._play_rev_btn = QPushButton("Rev")
         self._play_rev_btn.setToolTip("Play backwards (keyboard: b)")
@@ -344,6 +467,10 @@ after a save that releases).
         self._stop_btn.clicked.connect(self._stop_play)
         play_row.addWidget(self._stop_btn)
         play_row.addStretch()
+        nv.addLayout(play_row)
+        # The speed choices on their own row: beside Rev/Play/Stop they were
+        # wider than a small screen's panel.
+        play_row = QHBoxLayout()
         play_row.addWidget(QLabel("Speed:"))
         self._speed_buttons = {}
         for speed in [0.25, 0.5, 1, 2, 4, 8]:
@@ -356,7 +483,8 @@ after a save that releases).
             self._speed_buttons[speed] = b
             play_row.addWidget(b)
         self._speed_buttons[1].setChecked(True)
-        layout.addLayout(play_row)
+        play_row.addStretch()
+        nv.addLayout(play_row)
 
         step_row = QHBoxLayout()
         segb = QPushButton("<seg")
@@ -383,180 +511,80 @@ after a save that releases).
         segf.clicked.connect(lambda: self._jump_frames(self._segment_length()))
         step_row.addWidget(segf)
         step_row.addStretch()
-        layout.addLayout(step_row)
-        # Frame/time readout and Go-to on their own row: on one row with the
-        # step buttons they were wider than a small screen's panel.
+        nv.addLayout(step_row)
+        # Frame/time readout on its own row (it did not fit beside the step
+        # buttons on a small screen).
         step_row = QHBoxLayout()
         self._frame_label = QLabel("Frame: -- / --")
         step_row.addWidget(self._frame_label)
         self._time_label = QLabel("Time: --:--")
         step_row.addWidget(self._time_label)
         step_row.addStretch()
-        step_row.addWidget(QLabel("Go to:"))
+        nv.addLayout(step_row)
+
+        bb = QPushButton("< Back a boundary")
+        bb.setToolTip("Revisit the previous boundary.")
+        bb.clicked.connect(self._gw_back)
+        nav = QHBoxLayout()
+        nav.addWidget(bb)
+        nav.addStretch()
+        nv.addLayout(nav)
+        layout.addWidget(nav_block)
+
+        # --- "More": every other control, folded away ----------------------
+        # Closed by default and closed again for every video (_load_bundle):
+        # its state is not remembered. Nothing in it changes behaviour while
+        # it is closed. Explanations are in the quick guide (the "?").
+        more = CollapsibleSection("More")
+        self.more_section = more
+        mv = QVBoxLayout()
+        mv.setContentsMargins(4, 0, 0, 0)
+        more.content.setLayout(mv)
+
+        # The segmenter's candidate frames near the current boundary: jump
+        # buttons, labelled by frame; the numbers go to the tooltip. They sit
+        # in a grid (CHIP_COLUMNS across) so five never make the panel wider
+        # than a small screen allows.
+        mv.addWidget(QLabel("Candidate frames"))
+        self.gw_cands = QGridLayout()
+        self.gw_cands.setHorizontalSpacing(4)
+        self.gw_cands.setVerticalSpacing(2)
+        mv.addLayout(self.gw_cands)
+
+        goto_row = QHBoxLayout()
+        goto_row.addWidget(QLabel("Go to frame:"))
         self._goto_spin = QSpinBox()
         self._goto_spin.setRange(0, 10_000_000)
         self._goto_spin.setToolTip("Type a frame number and press Go")
-        step_row.addWidget(self._goto_spin)
+        goto_row.addWidget(self._goto_spin)
         gb = QPushButton("Go")
         gb.setMaximumWidth(36)
         gb.setToolTip("Jump the video to the typed frame")
         gb.clicked.connect(lambda: self._goto(int(self._goto_spin.value())))
-        step_row.addWidget(gb)
-        layout.addLayout(step_row)
+        goto_row.addWidget(gb)
+        goto_row.addStretch()
+        mv.addLayout(goto_row)
 
+        reset_row = QHBoxLayout()
+        rb = QPushButton("Back to the algorithm's cuts")
+        rb.setToolTip("Throw away every change on this video and restore the "
+                      "algorithm's original cuts.")
+        rb.clicked.connect(self._reset)
+        reset_row.addWidget(rb)
+        reset_row.addStretch()
+        mv.addLayout(reset_row)
+        self.count_label = QLabel("")
+        self.count_label.setStyleSheet("font-weight: bold;")
+        self.count_label.setWordWrap(True)
+        mv.addWidget(self.count_label)
 
-        # --- guided walk: one question per BOUNDARY ------------------------
-        gw_box = QGroupBox("Guided walk (one boundary at a time)")
-        gv = QVBoxLayout()
-        gw_box.setLayout(gv)
-
-        self.gw_header = QLabel("")
-        self.gw_header.setStyleSheet("font-weight: bold;")
-        self.gw_header.setWordWrap(True)
-        gv.addWidget(self.gw_header)
-
-        # The question on its own line, the answer controls under it (side
-        # by side they did not fit a small screen's panel).
-        self.gw_q = QLabel("")
-        self.gw_q.setWordWrap(True)
-        gv.addWidget(self.gw_q)
-        r = QHBoxLayout()
-        self.gw_yes = QRadioButton("Yes")
-        self.gw_yes.setChecked(True)
-        self.gw_yes.setToolTip("This frame IS the boundary (the first frame "
-                               "after the jump, within 10 frames).")
-        self.gw_no = QRadioButton("No, it is at frame:")
-        self.gw_no.setToolTip(
-            "The jump is elsewhere. Give the first frame AFTER it -- via a "
-            "candidate chip, the playhead, or typing.")
-        g = QButtonGroup(self)
-        g.addButton(self.gw_yes); g.addButton(self.gw_no)
-        r.addWidget(self.gw_yes)
-        r.addWidget(self.gw_no)
-        self.gw_spin = QSpinBox()
-        self.gw_spin.setRange(0, 10_000_000)
-        self.gw_spin.setEnabled(False)
-        self.gw_no.toggled.connect(self.gw_spin.setEnabled)
-        # Choosing "No" means a frame gets typed next: give the box the
-        # keyboard so the number lands there, not on the video's keys
-        # (review/keyboard.py). clicked runs after toggled has enabled the box.
-        self.gw_no.clicked.connect(
-            lambda: (self.gw_spin.setFocus(), self.gw_spin.selectAll()))
-        r.addWidget(self.gw_spin)
-        b = QPushButton("Use current frame")
-        b.setToolTip("Copy the playhead's frame into the box. Pick the first "
-                     "frame AFTER the scoring-area jump.")
-        b.clicked.connect(lambda: self._gw_use_playhead(self.gw_spin, self.gw_no))
-        r.addWidget(b)
-        gv.addLayout(r)
-
-        note = QLabel("A boundary is the FIRST frame AFTER the scoring-area "
-                      "jump (the tray has finished advancing). Step backwards "
-                      "to watch the jump happen.")
-        note.setStyleSheet("color: #888;")
-        note.setWordWrap(True)
-        gv.addWidget(note)
-
-        # Nearby candidate tray advances the segmenter itself proposed --
-        # click one to jump the playhead there AND fill it in as the answer.
-        # The chips sit in a grid (CHIP_COLUMNS across) under their label:
-        # five in one row were wider than a small screen's panel.
-        gv.addWidget(QLabel("Segmenter's nearby candidates:"))
-        self.gw_cands = QGridLayout()
-        self.gw_cands.setHorizontalSpacing(4)
-        self.gw_cands.setVerticalSpacing(2)
-        gv.addLayout(self.gw_cands)
-
-        nav = QHBoxLayout()
-        bb = QPushButton("< Back a boundary")
-        bb.setToolTip("Revisit the previous boundary.")
-        bb.clicked.connect(self._gw_back)
-        nav.addWidget(bb)
-        nav.addStretch()
-        cb = QPushButton("Confirm -> next boundary")
-        cb.setStyleSheet("font-weight: bold;")
-        cb.setToolTip("Record the answer (moving the boundary if you said "
-                      "No) and load the next one.")
-        cb.clicked.connect(self._gw_confirm)
-        nav.addWidget(cb)
-        gv.addLayout(nav)
-        # The remove button on its own row: with Back and Confirm beside it
-        # the row was wider than a small screen's panel.
-        nav = QHBoxLayout()
-        rmb = QPushButton("No advance here -- remove this boundary")
-        rmb.setStyleSheet("background: #5a1616; color: white;")
-        rmb.setToolTip(
-            "There is no tray advance anywhere near this frame: the "
-            "segmenter invented this boundary. Removing it merges the two "
-            "segments it separated, and every later segment renumbers.")
-        rmb.clicked.connect(self._gw_remove_boundary)
-        nav.addWidget(rmb)
-        nav.addStretch()
-        gv.addLayout(nav)
-
-        self.gw_status = QLabel("")
-        self.gw_status.setWordWrap(True)
-        self.gw_status.setStyleSheet("color: #e08020;")
-        layout.addWidget(gw_box)
-
-        # --- the current boundary's question, PINNED at the top -----------
-        # Outside the scroll area, so the question and its answer buttons are
-        # always on screen together, whatever is scrolled below. The three
-        # buttons are shortcuts over the guided walk's own answers (same
-        # records, same moves); the full controls stay in the box below for
-        # typing a frame or picking a candidate.
-        quick = QGroupBox("This boundary")
-        qv = QVBoxLayout()
-        qv.setContentsMargins(6, 4, 6, 4)
-        quick.setLayout(qv)
-        self.gw_plain = QLabel("")
-        self.gw_plain.setWordWrap(True)
-        self.gw_plain.setStyleSheet("font-weight: bold; font-size: 13px;")
-        qv.addWidget(self.gw_plain)
-        qrow = QHBoxLayout()
-        yb = QPushButton("Yes, correct")
-        yb.setStyleSheet("font-weight: bold; background: #2d5016; color: white;")
-        yb.setToolTip("The tray finished moving at this frame (within %d "
-                      "frames). Records Yes and goes to the next boundary."
-                      % GUIDED_TOLERANCE_FRAMES)
-        yb.clicked.connect(self._gw_quick_yes)
-        qrow.addWidget(yb)
-        mb = QPushButton("Move it to the current frame")
-        mb.setToolTip("Step the video to the first frame AFTER the tray "
-                      "finished moving, then press this: the boundary moves "
-                      "to that frame and the next boundary loads.")
-        mb.clicked.connect(self._gw_quick_move)
-        qrow.addWidget(mb)
-        nb = QPushButton("No boundary here")
-        nb.setStyleSheet("background: #5a1616; color: white;")
-        nb.setToolTip(
-            "There is no tray advance anywhere near this frame: the "
-            "segmenter invented this boundary. Removing it merges the two "
-            "segments it separated, and every later segment renumbers.")
-        nb.clicked.connect(self._gw_remove_boundary)
-        qrow.addWidget(nb)
-        qrow.addStretch()
-        qv.addLayout(qrow)
-        qv.addWidget(self.gw_status)
-        outer.insertWidget(0, quick)
-
-        # --- candidates ---------------------------------------------------
-        # Optional, so it folds away (closed by default): on a small screen the
-        # guided walk and the video come first. Click its title to open it.
-        cand_box = CollapsibleSection("Manual cut editing (OPTIONAL)")
-        self.cand_section = cand_box
-        cv = QVBoxLayout()
-        cv.setContentsMargins(4, 0, 0, 0)
-        cand_box.content.setLayout(cv)
-        sub = QLabel("For fixes the questions above cannot express.")
-        sub.setStyleSheet("color: #888;")
-        cv.addWidget(sub)
-        cv.addWidget(QLabel(
-            "Every timepoint the corner trackers proposed; 'yes' rows are the "
-            "current cuts. Click a row to jump the video there. Use this when "
-            "a cut is MISSING or EXTRA (e.g. a segment-number offset) -- the "
-            "questions above only move existing cuts."))
+        # The cut table and the add/drop-cut buttons, for fixes the three
+        # answer buttons cannot express (a MISSING or EXTRA cut).
+        mv.addWidget(QLabel("Cuts"))
         self.cand_table = QTableWidget(0, 5)
+        self.cand_table.setToolTip(
+            "Every timepoint the corner trackers proposed; 'yes' rows are the "
+            "current cuts. Click a row to jump the video there.")
         self.cand_table.setHorizontalHeaderLabels(
             ["cut?", "frame", "time", "corners agreeing", "agreement"])
         self.cand_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -564,7 +592,7 @@ after a save that releases).
         self.cand_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.cand_table.itemSelectionChanged.connect(self._jump_to_selected)
         self.cand_table.setMinimumHeight(180)
-        cv.addWidget(self.cand_table)
+        mv.addWidget(self.cand_table)
 
         # Two rows of buttons: one row was wider than a small screen's panel.
         row = QHBoxLayout()
@@ -588,32 +616,15 @@ after a save that releases).
         row2.addWidget(self.only_unused)
         row.addStretch()
         row2.addStretch()
-        cv.addLayout(row)
-        cv.addLayout(row2)
-        layout.addWidget(cand_box)
+        mv.addLayout(row)
+        mv.addLayout(row2)
 
-        # --- resulting segments -------------------------------------------
-        # Read-only, so it folds away too (closed by default).
-        seg_box = CollapsibleSection("Segments these cuts produce (READ-ONLY)")
-        self.seg_section = seg_box
-        sv = QVBoxLayout()
-        sv.setContentsMargins(4, 0, 0, 0)
-        seg_box.content.setLayout(sv)
-        sub = QLabel("A check -- nothing to fill in.")
-        sub.setStyleSheet("color: #888;")
-        sv.addWidget(sub)
-        sv.addWidget(QLabel(
-            "A tray advance comes about every 30 seconds. A segment far from "
-            "that is where a cut is missing or wrong."))
-        legend = QLabel(
-            "What a boundary means: boundary 1 is the START of segment 1 (= "
-            "pellet 1) and the end of the pre-pellet setup frames; boundary 2 "
-            "is the end of segment 1 and the start of segment 2; and so on -- "
-            "each cut sits on the first frame AFTER a scoring-area jump.")
-        legend.setStyleSheet("color: #888;")
-        legend.setWordWrap(True)
-        sv.addWidget(legend)
+        # What the current cuts produce: a check, nothing to fill in.
+        mv.addWidget(QLabel("Segments these cuts produce"))
         self.seg_table = QTableWidget(0, 4)
+        self.seg_table.setToolTip(
+            "A tray advance comes about every 30 seconds. A segment far from "
+            "that is where a cut is missing or wrong (red rows).")
         self.seg_table.setHorizontalHeaderLabels(
             ["segment", "starts at frame", "length (s)", ""])
         self.seg_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -621,23 +632,17 @@ after a save that releases).
         self.seg_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.seg_table.itemSelectionChanged.connect(self._jump_to_segment)
         self.seg_table.setMinimumHeight(180)
-        sv.addWidget(self.seg_table)
-        layout.addWidget(seg_box)
+        mv.addWidget(self.seg_table)
+        layout.addWidget(more)
         layout.addStretch()
 
         # Every label in the scrolling part wraps to the panel's width.
         wrap_all_labels(self._scroll_body)
 
-        # --- actions (pinned under the scroll area) -----------------------
-        self.count_label = QLabel("")
-        self.count_label.setStyleSheet("font-weight: bold;")
-        self.count_label.setWordWrap(True)
-        outer.addWidget(self.count_label)
+        # --- block 3: Save and Skip (pinned under the scroll area) ----------
+        act_block = _block("save_block")
         act = QHBoxLayout()
         for text, slot, style, tip in (
-                ("Back to the algorithm's cuts", self._reset, "",
-                 "Throw away every change on this video and restore the "
-                 "algorithm's original cuts."),
                 ("Save these cuts", self._save, "font-weight: bold;",
                  "Write the cuts (stamped human-made, kept by the pipeline) "
                  "and load the next video. A video sent here for its cuts is "
@@ -648,14 +653,20 @@ after a save that releases).
                  "the queue.")):
             b = QPushButton(text)
             b.setToolTip(tip)
+            b.setMinimumHeight(32)
             b.clicked.connect(slot)
             b.setStyleSheet(style)
             act.addWidget(b)
         act.addStretch()
-        outer.addLayout(act)
+        act_block.layout().addLayout(act)
+        outer.addWidget(act_block)
 
+        # What the last action did (saved, skipped, a video that could not be
+        # opened): empty, so out of the way, until there is something to say;
+        # one short line, the long account is its tooltip.
         self.status = QLabel("")
         self.status.setWordWrap(True)
+        self.status.setStyleSheet(DIM)
         outer.addWidget(self.status)
 
     # ------------------------------------------------------------- queue
@@ -748,7 +759,9 @@ after a save that releases).
         self._queue = [b for b, _ in self._queue]
         _refresh_queue_line(self)
         among = (" %s" % group) if group else ""
-        self.status.setText(
+        # Said in the "?" help, not on the panel (the queue line already
+        # counts the videos left).
+        self._queue_note = (
             "%d%s video(s) need their cuts checked. %d of them have no candidate "
             "timepoints at all (the segmenter bailed out) and have to be marked "
             "by hand -- those are last." % (len(self._queue), among, n_blind))
@@ -767,6 +780,8 @@ after a save that releases).
         else:
             self.header.setText("Queue finished.")
             self.why.setText("")
+            self.why.setToolTip("")
+            self._why_full = ""
 
     def _load_bundle(self, bundle: Path):
         stem = bundle.name
@@ -780,8 +795,9 @@ after a save that releases).
         if not review_claims.claim(bundle):
             self._queue = [b for b in self._queue if Path(b) != Path(bundle)]
             _refresh_queue_line(self)
-            self.status.setText("Skipped %s: another review window has it open (%s)."
-                                % (stem, review_claims.holder(bundle) or "unknown"))
+            _say(self, "Skipped: another review window has it open.",
+                 "Skipped %s: another review window has it open (%s)."
+                 % (stem, review_claims.holder(bundle) or "unknown"))
             if self._queue:
                 self._load_bundle(self._queue[0])
             else:
@@ -841,7 +857,18 @@ after a save that releases).
             told = ""
         if told:
             note = (note + "   |   " + told) if note else told
-        self.why.setText(note)
+        # On the panel only one short plain line; the whole reason is its
+        # tooltip and part of the "?" help (_help_text).
+        try:
+            from .resegmented import why_here_short
+            short = why_here_short(bundle, stem, self.seg, self._uncut)
+        except Exception as err:
+            logger.warning("Could not word why %s is in the queue: %s", stem, err)
+            short = "Here because: its cuts need a person to set or confirm them"
+        self._why_full = note
+        self.why.setText(short)
+        self.why.setToolTip(note)
+        self.more_section.set_expanded(False)
 
         self._load_video(bundle, stem)
         self._refresh_candidates()
@@ -863,10 +890,8 @@ after a save that releases).
         self._gw_idx = 0
         self._gw_load()
         if self._calls:
-            self.gw_status.setText(
-                "%d of %d boundaries were already accepted or moved by a person "
-                "and keep that answer; the walk starts at boundary 1."
-                % (len(self._calls), len(self.boundaries)))
+            self.gw_status.setText(CARRIED_CALLS_LINE
+                                   % (len(self._calls), len(self.boundaries)))
 
     def closeEvent(self, event):
         """Closing the window lets its video go (review_claims)."""
@@ -912,14 +937,14 @@ after a save that releases).
 
     def _gw_load(self):
         """Show the question for the current boundary and park the playhead
-        ON it, so stepping backwards shows the jump (and, for boundary 1,
-        the pre-roll) immediately."""
+        ON it, so stepping backwards shows the wall cross the slit (and, for
+        boundary 1, the pre-roll) immediately."""
         b = sorted(self.boundaries)
         if not b:
-            self.gw_header.setText("No boundaries to walk (no cuts yet) -- "
-                                   "use the manual controls below.")
             self.gw_plain.setText("No boundaries yet -- add cuts with "
-                                  "'Manual cut editing' below.")
+                                  "'Add a cut at the current frame' under More.")
+            self.gw_plain.setToolTip("")
+            self.gw_mark.setVisible(False)
             return
         self._gw_idx = max(0, min(self._gw_idx, len(b) - 1))
         i = self._gw_idx
@@ -930,34 +955,30 @@ after a save that releases).
             else "pellet %d (segment %d)" % (num - 1, num - 1)
         right = "the POST-ROLL (no pellet -- session over)" if i == n - 1 \
             else "pellet %d (segment %d)" % (num, num)
-        self.gw_header.setText(
-            "Boundary %d of %d -- the algorithm put it at frame %d.\n"
-            "BEFORE this boundary (earlier frames): %s.\n"
-            "AFTER this boundary (later frames): %s."
-            % (num, n, frame, left, right))
-        self.gw_plain.setText(
-            "Boundary %d of %d at frame %d. Is this where the tray finished "
-            "moving?" % (num, n, frame))
-        self.gw_q.setText(
-            "Is this the boundary? (is frame %d the first frame after the "
-            "scoring-area jump, within %d frames)"
-            % (frame, GUIDED_TOLERANCE_FRAMES))
+        self.gw_plain.setText(BOUNDARY_QUESTION.format(n=num, m=n, frame=frame))
+        # Hover text: what the panel used to print under the question.
+        tip = ("BEFORE this boundary (earlier frames): %s.\n"
+               "AFTER this boundary (later frames): %s." % (left, right))
+        mark = ""
         try:
-            from .resegmented import boundary_note
+            from .resegmented import boundary_marks, boundary_note
             said = boundary_note(self.seg, frame)
+            m = boundary_marks(self.seg).get(frame)
+            if m is not None and not m["decided"]:
+                mark = "The segmenter left this cut to you"
         except Exception:
             said = ""
         if said:
-            self.gw_header.setText(self.gw_header.text() + "\n" + said)
+            tip += "\n" + said
         done = self._calls.get(frame)
         if done:
-            self.gw_q.setText(self.gw_q.text() + "\n(Already %s by %s -- confirming "
-                              "again is fine.)" % (done.get("action"), done.get("by")))
-        self.gw_yes.setChecked(True)
-        self.gw_spin.setValue(frame)
+            tip += "\nAlready %s by %s -- answering again is fine." % (
+                done.get("action"), done.get("by"))
+        self.gw_plain.setToolTip(tip)
+        self.gw_mark.setText(mark)
+        self.gw_mark.setVisible(bool(mark))
         self.gw_status.setText("")
-        self._gw_fill_candidate_row(self.gw_cands, frame,
-                                    self.gw_spin, self.gw_no, is_end=False)
+        self._gw_fill_candidate_row(self.gw_cands, frame)
         self._goto(frame)
 
     def _gw_candidates_near(self, frame: int, limit: int = 5) -> List[dict]:
@@ -971,17 +992,15 @@ after a save that releases).
         cands.sort(key=lambda c: abs(int(c["frame"]) - frame))
         return cands[:limit]
 
-    def _gw_fill_candidate_row(self, row: QGridLayout, boundary_frame: int,
-                               spin: QSpinBox, checkbox: QCheckBox,
-                               is_end: bool):
-        """Rebuild one question's candidate chips. Clicking a chip jumps the
-        playhead to the frame it implies for THIS question (cut frame for a
-        start, cut-1 for an end) and fills it in as the answer -- same
-        pick-from-what-the-algo-saw flow as the review tool's reach picker.
+    def _gw_fill_candidate_row(self, row: QGridLayout, boundary_frame: int):
+        """Rebuild the candidate frame buttons under More. Each is labelled by
+        its frame only (how many corner trackers proposed it, and how well
+        they agree, is its tooltip); clicking one jumps the playhead there,
+        and "Here" then uses it.
 
-        The chips fill a grid CHIP_COLUMNS wide (its label sits above it), so
-        the row never makes the panel wider than a small screen allows."""
-        # drop previous chips
+        The buttons fill a grid CHIP_COLUMNS wide, so the row never makes the
+        panel wider than a small screen allows."""
+        # drop previous buttons
         while row.count():
             item = row.takeAt(0)
             w = item.widget()
@@ -995,36 +1014,29 @@ after a save that releases).
             return
         for i, c in enumerate(cands):
             cut = int(c["frame"])
-            answer = cut - 1 if is_end else cut
-            btn = QPushButton("f=%d  (%d/4, %.2f)" % (
-                answer, int(c.get("n_proposers") or 0),
-                float(c.get("consensus_score") or 0.0)))
+            btn = QPushButton("f=%d" % cut)
             btn.setToolTip(
-                "Tray advance the segmenter saw at frame %d (proposed by %s). "
-                "Click: jump there and use it as the answer." % (
-                    cut, ", ".join(c.get("proposers") or []) or "?"))
-            btn.clicked.connect(
-                lambda _=False, f=answer: self._gw_pick_candidate(
-                    f, spin, checkbox))
+                "Tray advance the segmenter saw at frame %d (proposed by %s; "
+                "%d of 4 corners agree, agreement %.2f). Click: jump there, "
+                "then press Here to use it." % (
+                    cut, ", ".join(c.get("proposers") or []) or "?",
+                    int(c.get("n_proposers") or 0),
+                    float(c.get("consensus_score") or 0.0)))
+            btn.clicked.connect(lambda _=False, f=cut: self._goto(f))
             row.addWidget(btn, i // CHIP_COLUMNS, i % CHIP_COLUMNS)
 
-    def _gw_pick_candidate(self, frame: int, spin: QSpinBox, checkbox: QCheckBox):
-        self._goto(frame)
-        checkbox.setChecked(True)
-        spin.setValue(int(frame))
-
-    def _gw_use_playhead(self, spin, checkbox):
+    def _playhead_frame(self) -> Optional[int]:
+        """The frame the video is on now, or None when it cannot be read."""
         try:
-            f = int(self.viewer.dims.current_step[0])
+            return int(self.viewer.dims.current_step[0])
         except Exception:
-            return
-        checkbox.setChecked(True)
-        spin.setValue(f)
+            return None
 
-    def _gw_confirm(self):
-        """Record this boundary's answer (moving it if denied), then go to the
-        next boundary nobody has called. The answer is kept under the cut's
-        frame (its frame after a move), never its position."""
+    def _gw_confirm(self, move_to: Optional[int] = None):
+        """Record this boundary's answer, then go to the next boundary nobody
+        has called: accepted as it stands, or (``move_to`` given) moved to that
+        frame. The answer is kept under the cut's frame (its frame after a
+        move), never its position."""
         b = sorted(self.boundaries)
         if not b:
             return
@@ -1032,12 +1044,11 @@ after a save that releases).
         frame = int(b[i])
         note = ""
         now_at = frame
-        if self.gw_no.isChecked():
-            f = int(self.gw_spin.value())
+        if move_to is not None:
+            f = int(move_to)
             if f != frame and f in b:
                 self.gw_status.setText(
-                    "Frame %d is already another boundary. Pick another frame, or "
-                    "use 'No advance here -- remove this boundary'." % f)
+                    "Frame %d is already another boundary: pick another frame." % f)
                 return
             self._calls.pop(frame, None)
             b[i] = f
@@ -1059,28 +1070,25 @@ after a save that releases).
         else:
             self.gw_status.setText(
                 ("%s  " % note if note else "")
-                + "Walk finished (%d/%d boundaries accepted or moved). Check the "
-                  "segment table for double-length rows (a missed boundary), "
-                  "then 'Save these cuts'." % (total - len(left), total))
+                + "All %d boundaries answered. Press 'Save these cuts'." % total)
 
     def _gw_quick_yes(self):
-        """Pinned 'Yes, correct': the guided walk's Yes + Confirm."""
+        """Pinned 'Yes': the boundary is right as it stands."""
         if not self.boundaries:
             return
-        self.gw_yes.setChecked(True)
         self._gw_confirm()
 
     def _gw_quick_move(self):
-        """Pinned 'Move it to the current frame': the guided walk's
-        'Use current frame' + Confirm (records No, moved to the playhead)."""
+        """Pinned 'Here': the boundary moves to the
+        frame the video is on."""
         if not self.boundaries:
             return
-        self._gw_use_playhead(self.gw_spin, self.gw_no)
-        if not self.gw_no.isChecked():
+        f = self._playhead_frame()
+        if f is None:
             self.gw_status.setText("Could not read the current frame -- "
                                    "nothing was changed.")
             return
-        self._gw_confirm()
+        self._gw_confirm(f)
 
     def _gw_remove_boundary(self):
         """The segmenter invented this boundary: remove the cut entirely."""
@@ -1094,8 +1102,7 @@ after a save that releases).
         self.boundaries = b
         self._refresh_candidates(); self._refresh_segments()
         self.gw_status.setText(
-            "Boundary at frame %d removed -- the two segments it separated "
-            "are now one, and later segments renumbered." % frame)
+            "Boundary at frame %d removed; later segments renumber." % frame)
         if self.boundaries:
             self._gw_idx = self._first_uncalled_idx(after=i - 1 if i > 0 else None)
             self._gw_load()
@@ -1104,6 +1111,22 @@ after a save that releases).
         if self._gw_idx > 0:
             self._gw_idx -= 1
             self._gw_load()
+
+    def _help_text(self) -> str:
+        """The quick guide, then this video's own reason for being here and
+        how many videos wait: what the panel itself no longer prints."""
+        parts = [self.QUICK_GUIDE.strip()]
+        full = getattr(self, "_why_full", "")
+        if full:
+            parts.append("WHY THIS VIDEO IS HERE (%s):\n%s" % (
+                self.video_stem, full.replace("   |   ", "\n\n")))
+        note = getattr(self, "_queue_note", "")
+        if note:
+            parts.append("THE QUEUE: " + note)
+        last = getattr(self, "_last_save", "")
+        if last:
+            parts.append("THE LAST SAVE: " + last.strip())
+        return "\n\n".join(parts)
 
     def _load_video(self, bundle: Path, stem: str):
         """Decode-on-demand layer, added once (swapping layers crashes the
@@ -1139,8 +1162,9 @@ after a save that releases).
             except Exception:
                 pass
         if not mp4.is_file():
-            self.status.setText("No video file found for %s -- cuts can still be "
-                                "edited from the candidate list." % stem)
+            _say(self, "No video file found.",
+                 "No video file found for %s -- cuts can still be edited from "
+                 "the candidate list under More." % stem)
             return
         try:
             cap = cv2.VideoCapture(str(mp4))
@@ -1155,8 +1179,9 @@ after a save that releases).
             self.n_frames = self.n_frames or n
             self._goto_spin.setRange(0, max(0, self.n_frames - 1))
         except Exception as e:
-            self.status.setText("Could not open the video (%s); the candidate "
-                                "list still works." % e)
+            _say(self, "Could not open the video.",
+                 "Could not open the video (%s); the candidate list under More "
+                 "still works." % e)
         self._add_dlc_overlay(bundle, stem, mp4)
         self._bind_nav_keys()
         try:
@@ -1166,8 +1191,8 @@ after a save that releases).
 
     def _add_dlc_overlay(self, bundle: Path, stem: str, mp4: Path):
         """Draw the DLC tracking points on the video -- the scoring-area
-        points jumping IS how a human sees a segment boundary, so re-seg is
-        blind without them. Pose found like the mp4: bundle -> manifest ->
+        points crossing the slit IS how a human sees a segment boundary, so
+        re-seg is blind without them. Pose found like the mp4: bundle -> manifest ->
         next to the canonical video."""
         import numpy as np
         try:
@@ -1185,9 +1210,9 @@ after a save that releases).
             if pose is None:
                 pose = next(iter(mp4.parent.glob("%sDLC*.h5" % stem)), None)
             if pose is None:
-                self.status.setText(
-                    "No DLC pose file found -- video loads without tracking "
-                    "points (boundary checking is much harder without them).")
+                _say(self, "No pose file found: no tracking points.",
+                     "No DLC pose file found -- video loads without tracking "
+                     "points (boundary checking is much harder without them).")
                 return
             df = pd.read_hdf(pose)
             df.columns = ['_'.join(str(c) for c in col[1:]) for col in df.columns]
@@ -1231,8 +1256,8 @@ after a save that releases).
                       'translation': [0, -7, 0]},
             )
         except Exception as e:
-            self.status.setText("DLC points could not be drawn (%s); the "
-                                "video still works." % e)
+            _say(self, "Tracking points could not be drawn.",
+                 "DLC points could not be drawn (%s); the video still works." % e)
 
     # -- playback: byte-for-byte the causal review tool's machinery, so the
     # two tools can never feel different to drive.
@@ -1454,11 +1479,11 @@ after a save that releases).
             return
         f = int(c["frame"])
         if self._is_cut(f):
-            self.status.setText("Frame %d is already a cut." % f)
+            _say(self, "Frame %d is already a cut." % f)
             return
         self.boundaries = sorted(self.boundaries + [f])
         self._call(f, "added")
-        self.status.setText("Added a cut at frame %d." % f)
+        _say(self, "Added a cut at frame %d." % f)
         self._refresh_candidates(); self._refresh_segments()
 
     def _drop_selected(self):
@@ -1468,12 +1493,12 @@ after a save that releases).
         f = int(c["frame"])
         near = [b for b in self.boundaries if abs(b - f) <= SAME_BOUNDARY_FRAMES]
         if not near:
-            self.status.setText("Frame %d is not a cut." % f)
+            _say(self, "Frame %d is not a cut." % f)
             return
         for b in near:
             self.boundaries.remove(b)
             self._uncall(b)
-        self.status.setText("Removed the cut near frame %d." % f)
+        _say(self, "Removed the cut near frame %d." % f)
         self._refresh_candidates(); self._refresh_segments()
 
     def _add_here(self):
@@ -1482,11 +1507,11 @@ after a save that releases).
         except Exception:
             return
         if self._is_cut(f):
-            self.status.setText("There is already a cut at frame %d." % f)
+            _say(self, "There is already a cut at frame %d." % f)
             return
         self.boundaries = sorted(self.boundaries + [f])
         self._call(f, "added")
-        self.status.setText("Added a cut at frame %d (not one the algorithm "
+        _say(self, "Added a cut at frame %d (not one the algorithm "
                             "proposed)." % f)
         self._refresh_candidates(); self._refresh_segments()
 
@@ -1497,7 +1522,8 @@ after a save that releases).
         self._removed_calls = []
         self._gw_idx = 0
         self._gw_load()
-        self.status.setText("Back to the algorithm's cuts. Walk every boundary again.")
+        _say(self, "Back to the algorithm's cuts.",
+             "Back to the algorithm's cuts. Walk every boundary again.")
         self._refresh_candidates(); self._refresh_segments()
 
     def _save(self):
@@ -1526,8 +1552,7 @@ after a save that releases).
             QMessageBox.warning(
                 self, "Not every boundary checked",
                 "%d of %d boundaries have not been accepted or moved yet (frames %s).\n\n"
-                "Walk each one: press Confirm if it is right, or move it, or remove "
-                "it. Nothing was saved." % (len(left), len(self.boundaries), shown))
+                "Answer each one: Yes, Here or None. Nothing was saved." % (len(left), len(self.boundaries), shown))
             self._gw_idx = self._first_uncalled_idx()
             self._gw_load()
             return
@@ -1595,19 +1620,21 @@ after a save that releases).
 
         n_added = len([b for b in self.boundaries if b not in self.original_boundaries])
         n_removed = len([b for b in self.original_boundaries if b not in self.boundaries])
-        self.status.setText(
-            "Saved %d cuts for %s (%d added, %d removed). Original archived."
-            % (len(self.boundaries), self.video_stem, n_added, n_removed)
-            + ("  %d downstream file(s) computed from the old cuts were "
-               "archived and removed; they are computed again when the video "
-               "is next run."
-               % len(removed) if removed else ""))
+        saved = ("Saved %d cuts for %s (%d added, %d removed). Original archived."
+                 % (len(self.boundaries), self.video_stem, n_added, n_removed)
+                 + ("  %d downstream file(s) computed from the old cuts were "
+                    "archived and removed; they are computed again when the video "
+                    "is next run."
+                    % len(removed) if removed else ""))
 
         # Release the bundle if this fix answers why it was queued
         # (hand_cuts.release_after_hand_cuts gates it on the routing reason).
-        self.status.setText(self.status.text()
-                            + release_after_hand_cuts(Path(self.seg_path).parent,
-                                                      self.video_stem))
+        saved += release_after_hand_cuts(Path(self.seg_path).parent,
+                                         self.video_stem)
+        # One short line on the panel; what the save did, and how the video
+        # gets back into the pipeline, is its tooltip and sits behind the "?".
+        self._last_save = saved
+        _say(self, "Saved %d cuts." % len(self.boundaries), saved)
 
         self._next_video()
 

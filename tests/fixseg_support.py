@@ -16,6 +16,7 @@ from qtpy.QtCore import QPoint  # noqa: E402
 from qtpy.QtWidgets import (QAbstractButton, QApplication, QGroupBox,  # noqa: E402
                             QLabel, QSpinBox, QWidget)
 
+_APP = None
 STEM = "20990101_ABC9901_P1"
 ENTERED = "2099-01-02T09:00:00"
 SAVED_EARLIER = "2098-12-01T13:09:52.504936"
@@ -92,8 +93,18 @@ def build_panel(root, monkeypatch, **kw):
     def _no_lab_policy(*a, **k):
         raise RuntimeError("tests never read the lab's policy")
     monkeypatch.setattr(wp, "load_lab_policy", _no_lab_policy)
+    # The panel looks for a video's file under the finished-work tree when the
+    # bundle has none: point that (and the review root) at empty folders here,
+    # never at this machine's real ones.
+    from mousereach.config import Paths
+    for name in ("ANALYZED_OUTPUT", "REVIEW_ROOT"):
+        folder = Path(root) / ("empty_" + name.lower())
+        folder.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(Paths, name, folder, raising=False)
     make_bundle(root, **kw)
-    app = QApplication.instance() or QApplication([])
+    global _APP     # kept: Qt deletes the panel when its application is collected
+    _APP = QApplication.instance() or QApplication([])
+    app = _APP
     viewer = Viewer()
     panel = fsw.FixSegmentationWidget(viewer, Path(root) / "Review" / "deep_review")
     return app, viewer, panel
@@ -150,3 +161,32 @@ def tree_text(root):
             out[p.relative_to(root).as_posix()] = (
                 p.read_bytes().decode("utf-8").replace("\r\n", "\n"))
     return out
+
+
+
+
+
+def use_real_font():
+    """The offscreen platform has no fonts at all, so every text is about twice
+    as wide as on a screen. Load the machine's own UI font when it has one
+    (Windows); returns False when none is found, and the width checks skip."""
+    global _APP
+    from qtpy.QtGui import QFont, QFontDatabase
+    _APP = QApplication.instance() or QApplication([])
+    for path in (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"):
+        if os.path.isfile(path):
+            families = QFontDatabase.applicationFontFamilies(
+                QFontDatabase.addApplicationFont(path))
+            if families:
+                _APP.setFont(QFont(families[0], 9))
+                return True
+    return False
+
+
+def help_text(panel):
+    """What the "?" dialog shows for the panel as it is now: plain text, white
+    space collapsed."""
+    from qtpy.QtWidgets import QTextBrowser
+    from mousereach.review.help_button import HelpDialog
+    dlg = HelpDialog("Re-segmentation", panel._help_text())
+    return " ".join(dlg.findChild(QTextBrowser).toPlainText().split())
