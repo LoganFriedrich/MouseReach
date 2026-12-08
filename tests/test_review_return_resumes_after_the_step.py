@@ -28,6 +28,8 @@ SCORER = "DLC_resnet50_TestModelshuffle1_100"
 POSE = f"{VID}{SCORER}.h5"
 VERSIONS = {"segmenter": "2.0", "reach_detector": "3.0", "outcome_detector": "4.0",
             "assignment": "1.0", "kinematic_extractor": "5.0", "dlc_scorer": SCORER}
+# each algorithm step is held to its one number (pipeline.versions): these invented versions are their own numbers
+DECLARATION = {"versions": VERSIONS, "minimum_versions": {k: VERSIONS[k] for k in ("segmenter", "reach_detector", "outcome_detector", "assignment")}}
 OUTPUTS = {"_segments.json": ("segmenter_version", "2.0"),
            "_reaches.json": ("detector_version", "3.0"),
            "_pellet_outcomes.json": ("detector_version", "4.0"),
@@ -82,7 +84,7 @@ def rig(tmp_path, monkeypatch):
 
     nas = tmp_path / "nas"
     nas.mkdir()
-    (nas / "pipeline_versions.json").write_text(json.dumps({"versions": VERSIONS}),
+    (nas / "pipeline_versions.json").write_text(json.dumps(DECLARATION),
                                                 encoding="utf-8")
     monkeypatch.setattr(Paths, "NAS_ROOT", nas, raising=False)
     review = tmp_path / "Review"
@@ -224,7 +226,7 @@ def test_the_placeholder_is_kept_only_when_resuming_at_the_checks(tmp_path):
         {"video_id": VID, "reaches": [], ASSIGNMENT_FAILED_KEY: "x"}), encoding="utf-8")
     (tmp_path / f"{VID}_processing_manifest.json").write_text(json.dumps(
         {"dlc_model": {"dlc_scorer": SCORER}}), encoding="utf-8")
-    declared = {"versions": VERSIONS}
+    declared = DECLARATION
     assert rp.current_start(tmp_path, VID, "checks", declared, SCORER) == ("checks", "")
     assert rp.current_start(tmp_path, VID, "assignment", declared, SCORER)[0] == "assignment"
 
@@ -364,5 +366,5 @@ def test_a_persons_cuts_are_exempt_from_the_segmenter_version(tmp_path):
         json.dumps({"segmenter_version": "1.0", "boundary_source": "human"}), encoding="utf-8")
     (tmp_path / f"{VID}_processing_manifest.json").write_text(
         json.dumps({"dlc_model": {"dlc_scorer": SCORER}}), encoding="utf-8")
-    start, _ = rp.current_start(tmp_path, VID, "checks", {"versions": VERSIONS}, SCORER)
+    start, _ = rp.current_start(tmp_path, VID, "checks", DECLARATION, SCORER)
     assert start == "checks"

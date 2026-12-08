@@ -52,16 +52,18 @@ def rc_paths():
 
 
 def declare(nas, versions, compat=None):
-    doc = {"versions": versions}
+    # each algorithm step is held to its one number (pipeline.versions): these invented versions are their own numbers
+    doc = {"versions": versions, "minimum_versions": {"segmenter": versions.get("segmenter", "2.0"), "reach_detector": "1.0", "outcome_detector": "1.0", "assignment": "1.0"}}
     if compat:
         doc["compatible_versions"] = compat
+        doc["minimum_versions"].pop("segmenter", None)          # no number of its own: the compatible older version lowers the code's
     (nas / "pipeline_versions.json").write_text(json.dumps(doc))
 
 
 def put_analyzed(stem, seg="2.0", scorer="NEW", folder=None, video=True, **manifest_extra):
     folder = folder or get_archive_destination(stem)
     folder.mkdir(parents=True, exist_ok=True)
-    manifest = {"pipeline_versions": {"segmenter": seg},
+    manifest = {"pipeline_versions": {"segmenter": seg, "reach_detector": "1.0", "outcome_detector": "1.0", "assignment": "1.0"},
                 "dlc_model": {"dlc_scorer": scorer},
                 "created_at": "2026-01-01T00:00:00", **manifest_extra}
     (folder / f"{stem}_processing_manifest.json").write_text(json.dumps(manifest))

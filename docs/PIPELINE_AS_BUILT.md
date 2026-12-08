@@ -459,22 +459,24 @@ A periodic job copies the configured folders (backup.sync_dirs, or the built-in 
 
 Every place that decides "these cuts are a person's" asks one function, `review/causal_review_io.py: cuts_taken_as_made`: `boundary_source: "human"` (the fixer's mark) OR `cuts_confirmed` (a person's word that the cuts stand as they are). It is asked by the resume rules (`watcher/resume_point.py`: a person's cuts are exempt from the segmenter's version, so later outputs are not discarded merely because the segmenter version is old), the version scan and recording retirement (`reprocessor._drop_human_seg_staleness`, `collage_provenance._drop_human_seg_staleness`, `reprocessor._segments_human_fixed`), a failed run that holds a person's unfiled cuts (`orchestrator._unfiled_cuts_of_a_person`), the release check (`release_cli`), the triage view (`triage_status`), the segmentation step, the stager, the length and count checks and the review matching. What it deliberately does not cover: the re-cut records of the fixer's own saves (`cuts_set_at`, `cuts_replaced`, `resegmented.py`, `hand_cuts.py`), which read fields only the fixer writes.
 
-## an existing output is kept when its version is at least the step's floor
+## an existing output is kept when its version is at least the step's number
 
-Whether a step's existing output is kept (a review
-return, a restored hold, the resume point of a run, the version scan's view of an
-unfiled video) is decided by one function, `pipeline/versions.py: version_acceptable`:
-an output is kept when the version that made it is AT LEAST the step's floor and is not
-rejected; only an older, rejected or unreadable one is redone. It is not compared with
-the declared current version, so code newer than the declaration file knows is always
-accepted. The floor is `minimum_versions` beside `versions` in `pipeline_versions.json`
-(`{"segmenter": "2.2.3"}`); where a step has none, it is the oldest version the earlier
-rules accepted for it (the declared version, any `compatible_versions` entry, and for
-the segmenter 2.2.3), and it never rises by itself when the code's version does.
-`rejected_versions` (`{"segmenter": ["3.0.1"]}`, normally empty) names a version known to
-give wrong results: its outputs are redone although they are above the floor. Versions
-compare as versions (3.0.0 > 2.2.10 > 2.2.4; "-dev" counts by its number; an unreadable
-one is older than the floor). A filed video stays final: nothing here re-runs it.
+Whether a step's existing output is kept (a review return, a restored hold, the resume point of a run, the version scan's view of an unfiled video, the manifest
+comparison every scan, the reconcile report, the version index and the dashboard read) is decided by one function, `pipeline/versions.py: version_acceptable`: ONE
+number per step. An output whose version is at least that number is kept; an older one, or one with no readable version, is redone. It is not compared with the
+declared current version, so code newer than the declaration file knows is always accepted and a forgotten declaration re-runs nothing. There is no list of versions to
+reject.
+
+The number is `minimum_versions` beside `versions` in `pipeline_versions.json` (`{"segmenter": "2.2.3"}`). Where a step has none it is a fixed number in the code
+(`DEFAULT_MINIMUM_VERSIONS`: segmenter 2.2.3, reach detector 8.1.0, outcome detector 6.1.0, assignment 2.1.0 -- the oldest version the earlier rules accepted),
+lowered by any older version the declaration lists under `compatible_versions` for the step. It does not rise when the declared current version is bumped: older outputs
+are redone only after `minimum_versions` is edited. A step the declaration names no version for is held to its number all the same, and an output with no readable
+version is older than it. Versions compare as versions (3.0.0 > 2.2.10 > 2.2.4); a suffix such as "-dev" or "-trial" counts by its numeric part; "9" and "2.2.4garbage"
+are not versions. The kinematic extractor is not one of these steps: its output is recalculated, never reused, and `compare_manifest_to_current` keeps its exact
+comparison with the declared extractor version (a filed video's kinematics are recalculated when it moves). A person's cuts (made or confirmed) are exempt from the
+segmenter's number. A filed video stays final: nothing here re-runs it. Every other place that reads the manifest comparison (`reprocessor` scan and two-way door,
+`reconcile`, `version_index.status_maps`, `dashboard/version_currency`, `collage_provenance`, `reprocess_to_current` skip-if-current) gets the same answer; a
+failed filed re-run's fingerprint (`reprocessor.failed_rerun_stamp`) includes `minimum_versions`, so raising a number makes the scan offer it again.
 
 ## the tray-chain segmenter is a trial; a video it leaves to a person goes to re-segmentation whole
 
@@ -4163,7 +4165,7 @@ work and extra ways to fail a cleared video.
    even if it had been filed before.
 4. **An earlier output is reused only when it is current.** Before reusing the outputs of the steps
    before the resume point, the watcher checks each one's recorded algorithm version against
-   `pipeline_versions.json` (its `compatible_versions` count as current), and the pose the outputs
+   the one number of its step (`minimum_versions` in `pipeline_versions.json`, else the fixed number of the code; an output at or above it is reused whatever version is declared), and the pose the outputs
    were made from (the processing manifest that travels with the bundle) against the pose file
    this run uses and the declared pose model. The run starts at the earliest step whose output is
    missing, out of date or unreadable; a different pose means starting at segmentation. If the
@@ -4409,13 +4411,13 @@ be held again. A night of held videos cost hours of analysis after every restart
   sent it run again. The rule below is for every other restored hold.
 - That run reuses an algorithm output only while it is ACCEPTABLE: it exists, was made from the pose
   this run uses and the pose model declared now, and carries a version at or above its step's
-  floor and not on the step's rejected list (`pipeline.versions.version_acceptable`, the rule
+  number of its step (`pipeline.versions.version_acceptable`, the rule
   below). It is not compared with the declared or the running code's version: code newer than
   the declaration knows is accepted. The run starts at the first output that is not acceptable and runs every
   step after it; a person's cuts are exempt from the segmenter's version, as everywhere else. The
   processing log shows it as a `pipeline` / `resumed` row, for example "held for hand scores before
   a restart: its analysis is reused; the checks run again" or "... runs again from 'reach' --
-  reach_detector output is version X, the running code makes Y".
+  reach_detector output is version X, below what is accepted (8.1.0)".
 - When the attention list cannot be read, nothing is restored and held videos are analysed again
   in full, as before (a warning in the watcher log says so).
 

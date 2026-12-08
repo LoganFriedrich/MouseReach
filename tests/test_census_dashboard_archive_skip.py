@@ -89,13 +89,15 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(cr_io, "resolve_review_path",
                         lambda stem, primary_dir=None: None)
     (nas / "pipeline_versions.json").write_text(
-        json.dumps({"versions": {"dlc_scorer": "NEW", "segmenter": "2.0"}}))
+        json.dumps({"versions": {"dlc_scorer": "NEW", "segmenter": "2.0"},
+                    # every algorithm step is held to its one number: made-up versions need made-up numbers
+                    "minimum_versions": {"segmenter": "2.0", "reach_detector": "1.0", "outcome_detector": "1.0", "assignment": "1.0"}}))
     return type("Env", (), {"tmp": tmp_path, **dirs})
 
 
 def _manifest(folder, stem, seg="2.0", scorer="NEW"):
     return _write(folder / f"{stem}_processing_manifest.json", json.dumps({
-        "pipeline_versions": {"segmenter": seg},
+        "pipeline_versions": {"segmenter": seg, "reach_detector": "1.0", "outcome_detector": "1.0", "assignment": "1.0"},
         "dlc_model": {"dlc_scorer": scorer}}))
 
 

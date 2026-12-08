@@ -180,53 +180,59 @@ def get_current_versions(nas_root: Path = None, strict: bool = False) -> dict:
     return data
 
 
-# The segmenter versions the code itself keeps valid (the current segmenter's, and the one before it).
-SEGMENTER_VERSIONS_KEPT = ("2.2.3", "2.2.4")
-
-
-def compatible_versions_of(declared: dict, component: str) -> set:
-    """The versions of ``component`` a declaration (or the code) names EXPLICITLY as acceptable beside the current one: the declaration's ``compatible_versions`` list,
-    plus the segmenter versions the code guarantees (SEGMENTER_VERSIONS_KEPT). Never raises.
-
-    Whether an existing output is acceptable is NOT decided from this list alone: see version_acceptable (a floor, not an exact match)."""
-    out = {str(v) for v in (((declared or {}).get('compatible_versions') or {}).get(component) or [])}
-    if component == 'segmenter':
-        out |= set(SEGMENTER_VERSIONS_KEPT)
-    return out
-
-
 # ---------------------------------------------------------------------------
-# Is a step's existing output acceptable? A floor, not an exact match.
+# Is a step's existing output acceptable? One number per step.
 # ---------------------------------------------------------------------------
 # THE RULE (every step's version check asks version_acceptable: the resume rules,
 # a review return, a restored hold, the version scan's view of an unfiled video
 # and the manifest comparison): an output is accepted when the version that made
-# it is AT LEAST the step's floor and is not on the step's rejected list; only an
-# older (or rejected, or unreadable) output is redone. No match with the declared
-# current version is needed, so code newer than the declaration file knows is
-# always accepted and a forgotten declaration re-runs nothing.
-#   floor    "minimum_versions": {"segmenter": "2.2.3"} beside "versions" in
-#            pipeline_versions.json. Where none is declared for a step: the oldest
-#            version the earlier rules accepted for it -- the declared current
-#            version, any "compatible_versions" entry, and for the segmenter the
-#            versions the code guarantees. It never rises by itself when the code's
-#            version rises.
-#   rejected "rejected_versions": {"segmenter": ["3.0.1"]}: a version known to give
-#            wrong results; its outputs are redone although they are above the floor.
+# it is AT LEAST the step's number; only an older one, or one with no readable
+# version at all, is redone. No match with the declared current version is needed,
+# so code newer than the declaration file knows is always accepted and a forgotten
+# declaration re-runs nothing. There is no list of versions to reject: nothing
+# defective can be newer than the chosen number in the real pipeline, because
+# algorithm work stays in the sandbox until it is approved.
+#   the number  "minimum_versions": {"segmenter": "2.2.3"} beside "versions" in
+#               pipeline_versions.json. Where a step has none: the oldest version
+#               the rules before this one accepted for it, a fixed number in the
+#               code (DEFAULT_MINIMUM_VERSIONS), lowered by any older version the
+#               declaration lists under "compatible_versions". It does NOT rise
+#               when the declared current version (or the code's) is bumped: only
+#               an edit of "minimum_versions" makes older outputs be redone.
 # Versions are compared as versions (3.0.0 > 2.2.10 > 2.2.4), by their numeric part
-# ("2.17.0-dev" is 2.17.0); one that cannot be read is older than every floor.
-# This only decides what is reused: a filed video stays final, nothing here re-runs it.
+# ("2.17.0-dev" is 2.17.0). A version that cannot be read, or none, is older than
+# every number.
+# The four algorithm steps follow this rule. The kinematic extractor is not one of
+# them: its output is recalculated, never reused, and a filed video's kinematics are
+# recalculated when the declared extractor version moves (compare_manifest_to_current
+# keeps the exact comparison for it). A filed video stays final: nothing here
+# re-runs it.
+
+# The number of each algorithm step where the declaration gives none: the version
+# the code stamped when this rule was made (the segmenter's: the oldest the rules
+# before accepted, 2.2.3).
+DEFAULT_MINIMUM_VERSIONS = {
+    "segmenter": "2.2.3",
+    "reach_detector": "8.1.0",
+    "outcome_detector": "6.1.0",
+    "assignment": "2.1.0",
+}
 
 _VERSION_RX = None
 
 
 def parse_version(value):
-    """The numeric part of a version as a tuple of ints ("v2.17.0-dev" -> (2, 17, 0)), or None when it has none."""
+    """A version as a tuple of ints ("v2.17.0-dev" -> (2, 17, 0)), or None when it is not one.
+
+    A version is dotted numbers with at least two parts, an optional leading "v" and an optional suffix after "-" or "+" ("-dev", "-trial", "+build5"); the suffix
+    does not count in a comparison. "9", "2.2.4garbage", "2.2." and the like are not versions."""
     global _VERSION_RX
     import re
     if _VERSION_RX is None:
-        _VERSION_RX = re.compile(r'^\s*[vV]?(\d+(?:\.\d+)*)')
-    m = _VERSION_RX.match(str(value if value is not None else ''))
+        _VERSION_RX = re.compile(r'^\s*[vV]?(\d+(?:\.\d+)+)(?:[-+][0-9A-Za-z][0-9A-Za-z.+-]*)?\s*$')
+    if not isinstance(value, str):
+        return None
+    m = _VERSION_RX.match(value)
     return tuple(int(x) for x in m.group(1).split('.')) if m else None
 
 
@@ -241,22 +247,19 @@ def compare_versions(a, b):
 
 
 def floor_of(declared: dict, component: str):
-    """The floor of ``component`` as a version string, or None when there is none to be had (nothing declared). See THE RULE above."""
+    """The number of ``component`` as a version string, or None when it has none (a step that is not an algorithm step and has no ``minimum_versions`` entry). See THE
+    RULE above."""
     declared = declared or {}
     own = (declared.get('minimum_versions') or {}).get(component)
     if own is not None and parse_version(own) is not None:
         return str(own)
-    candidates = [((declared.get('versions') or {}).get(component))]
-    candidates += list(((declared.get('compatible_versions') or {}).get(component)) or [])
-    if component == 'segmenter':
-        candidates += list(SEGMENTER_VERSIONS_KEPT)
-    readable = [str(c) for c in candidates if c is not None and parse_version(c) is not None]
-    if not readable:
+    default = DEFAULT_MINIMUM_VERSIONS.get(component)
+    if default is None:
         return None
-    oldest = readable[0]
-    for c in readable[1:]:
-        if compare_versions(c, oldest) == -1:
-            oldest = c
+    oldest = default
+    for c in ((declared.get('compatible_versions') or {}).get(component)) or []:
+        if parse_version(c) is not None and compare_versions(c, oldest) == -1:
+            oldest = str(c)
     return oldest
 
 
@@ -264,13 +267,10 @@ def version_acceptable(declared: dict, component: str, have) -> bool:
     """May an output made by version ``have`` of ``component`` be kept? (THE RULE above.) Never raises."""
     try:
         if parse_version(have) is None:
-            return False                                  # unreadable: older than the floor
-        for bad in (((declared or {}).get('rejected_versions') or {}).get(component)) or []:
-            if compare_versions(have, bad) == 0 or str(have) == str(bad):
-                return False
+            return False                                  # unreadable or missing: older than every number
         floor = floor_of(declared, component)
         if floor is None:
-            return True                                   # nothing declared to hold it to
+            return True                                   # no number for this step: being a version is all there is to ask
         return compare_versions(have, floor) in (0, 1)
     except Exception:
         return False
@@ -424,27 +424,40 @@ def compare_manifest_to_current(manifest: dict, current: dict) -> dict:
     # cannot be certified as current at every step.
     from mousereach.pipeline.manifest import TRACKED_STAGES, NOT_A_VERSION
 
-    # A version at or above the stage's floor does NOT stale a video (version_acceptable).
+    # The four algorithm steps: a version at or above the step's number does NOT
+    # stale a video (version_acceptable), whatever version the declaration names
+    # for the step or whether it names one at all; an older or unreadable one does.
     # WHY: a version bump whose output is identical for non-pathological
     # videos (a bugfix that only changes broken cases, with the few affected
     # videos re-marked by hand) must not mark the whole corpus outdated. That
     # exact accident happened twice -- two declaration edits with no
     # algorithm change behind them marked a large part of the corpus stale -- and
     # 'outdated' was a one-way door, so no corrective declaration could undo
-    # it. Declare compatibility in pipeline_versions.json beside 'versions':
-    #   "compatible_versions": {"segmenter": ["2.2.3"]}
+    # it. Raise "minimum_versions" in pipeline_versions.json to have older outputs
+    # redone: {"minimum_versions": {"segmenter": "2.2.4"}}.
+    # The kinematic extractor is judged as it always was: its output is
+    # recalculated, so a filed video whose extractor is not the declared one (or
+    # one listed under compatible_versions) has its kinematics recalculated.
+    compat = current.get('compatible_versions', {}) or {}
     for stage in TRACKED_STAGES:
         current_v = current_versions.get(stage, '')
-        if not current_v:
-            continue  # nothing declared for this stage; nothing to enforce
         manifest_v = manifest_versions.get(stage, '')
+        if stage not in DEFAULT_MINIMUM_VERSIONS and not current_v:
+            continue  # nothing declared for this stage and no number of its own; nothing to enforce
         if manifest_v in NOT_A_VERSION:
             result['is_current'] = False
             result['unrecorded_components'].append(stage)
-        elif manifest_v != current_v or not version_acceptable(current, stage, manifest_v):     # (a rejected version is stale even when it is the declared one)
-            if version_acceptable(current, stage, manifest_v):
-                result['compat_used'].append(stage)       # kept although it is not the declared version (at or above the floor)
-                continue
+        elif stage not in DEFAULT_MINIMUM_VERSIONS:
+            if manifest_v != current_v:
+                if str(manifest_v) in {str(v) for v in (compat.get(stage) or [])}:
+                    result['compat_used'].append(stage)
+                    continue
+                result['is_current'] = False
+                result['stale_components'].append(stage)
+        elif version_acceptable(current, stage, manifest_v):
+            if current_v and manifest_v != current_v:
+                result['compat_used'].append(stage)       # kept although it is not the declared version (at or above the number)
+        else:
             result['is_current'] = False
             result['stale_components'].append(stage)
 

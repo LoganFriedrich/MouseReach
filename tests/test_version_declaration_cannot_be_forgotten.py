@@ -1,10 +1,10 @@
-"""An output is kept when its version is AT LEAST the step's floor and not rejected; only an older (or rejected, or unreadable) one is redone.
+"""An output is kept when its version is AT LEAST the step's number; only an older one, or one with no readable version, is redone.
 
 The rule (pipeline.versions.version_acceptable, asked by the resume rules, a review return, a restored hold and the manifest comparison of the version scan): no match
-with the declared current version is needed, so code newer than the declaration file knows is always accepted and a declaration left at the old segmenter version re-cuts
-nothing. The floor is declared beside the current versions (``minimum_versions``); where none is, it is the oldest version the earlier rules accepted for the step (for the
-segmenter 2.2.3) and it never rises by itself when the code's version does. ``rejected_versions`` names a version whose outputs are redone though they are above the floor.
-Versions compare as versions. A filed video stays final: nothing here re-runs it. Declaring the version with ``mousereach-version-check --declare-segmenter`` is housekeeping.
+with the declared current version is needed, so code newer than the declaration file knows is always accepted and a declaration left behind re-cuts nothing. The number
+is declared beside the current versions (``minimum_versions``); where none is, it is the oldest version the earlier rules accepted for the step (for the segmenter
+2.2.3), a fixed number of the code that does not rise when the declared version or the code's does. There is no list of rejected versions. Versions compare as versions.
+A filed video stays final: nothing here re-runs it. (The number itself is tested in test_step_version_floor.py.)
 
 Built under tmp_path with invented ids.
 """
@@ -21,9 +21,9 @@ from mousereach.watcher.resume_point import current_start, restored_hold_start
 
 from test_segmenter_switch_versions import _folder, _filed, DB, nas, SCORER, STEM, OTHER, DECLARED  # noqa: F401
 
-# the declaration as it stands before anyone edits it: the old segmenter, one compatible version
+# the declaration as it stands, and one edited later to name a newer segmenter than any video was cut by (nothing else said)
 STALE = {"versions": dict(DECLARED, segmenter="2.2.4"), "compatible_versions": {"segmenter": ["2.2.3"]}}
-NEW = {"versions": dict(DECLARED)}                       # the declaration after: 3.0.0, nothing else said
+NEW = {"versions": dict(DECLARED, segmenter="3.0.0")}
 
 
 # ---------------------------------------------------------------- versions compare as versions
@@ -59,19 +59,13 @@ def test_a_declared_floor_wins_and_the_floor_does_not_rise_with_the_code(monkeyp
     assert versions.floor_of(NEW, "segmenter") == "2.2.3" and versions.floor_of(declared, "segmenter") == "2.2.4"
 
 
-def test_a_rejected_version_is_redone_though_it_is_above_the_floor():
-    declared = dict(NEW, rejected_versions={"segmenter": ["3.0.1"]})
-    assert versions.version_acceptable(declared, "segmenter", "3.0.0") and versions.version_acceptable(declared, "segmenter", "3.0.2")
-    assert not versions.version_acceptable(declared, "segmenter", "3.0.1") and not versions.version_acceptable(declared, "segmenter", "v3.0.1-dev")
-
-
 def test_an_existing_compatible_versions_entry_is_still_read():
     declared = {"versions": {"reach_detector": "8.1.0"}, "compatible_versions": {"reach_detector": ["7.5.0"]}}
     assert versions.version_acceptable(declared, "reach_detector", "7.5.0")
 
 
-def test_nothing_declared_for_a_step_holds_it_to_nothing_but_being_a_version():
-    assert versions.version_acceptable({}, "reach_detector", "1.0.0") and not versions.version_acceptable({}, "reach_detector", "")
+def test_a_step_with_no_number_at_all_is_held_to_nothing_but_being_a_version():
+    assert versions.version_acceptable({}, "kinematic_extractor", "1.0.0") and not versions.version_acceptable({}, "kinematic_extractor", "")
 
 
 # ---------------------------------------------------------------- the resume rules
@@ -85,7 +79,7 @@ def test_a_3_0_0_video_returning_from_review_is_not_re_cut_and_keeps_its_answers
     (d / ("%s_causal_review.json" % STEM)).write_text(json.dumps(review), encoding="utf-8")
     before = seg.read_bytes()
     assert current_start(d, STEM, "checks", STALE, SCORER)[0] == "checks"                  # no step is re-run, least of all the segmenter
-    assert restored_hold_start(d, STEM, STALE, SCORER, versions.code_stamped_versions())[0] == "checks"
+    assert restored_hold_start(d, STEM, STALE, SCORER)[0] == "checks"
     assert seg.read_bytes() == before
     cur = crio.segments_from_segmentation(json.loads(seg.read_text(encoding="utf-8")))
     assert crio.answered_segments(review, cur) == {1}                                       # and the answer is still the pellet's
@@ -95,7 +89,7 @@ def test_a_3_0_0_video_returning_from_review_is_not_re_cut_and_keeps_its_answers
 def test_a_queued_video_cut_by_any_version_from_the_floor_up_is_not_re_cut_after_the_declaration_says_3_0_0(tmp_path, cut_by):
     d = _folder(tmp_path, cut_by)
     assert current_start(d, STEM, "checks", NEW, SCORER)[0] == "checks"
-    assert restored_hold_start(d, STEM, NEW, SCORER, versions.code_stamped_versions())[0] == "checks"
+    assert restored_hold_start(d, STEM, NEW, SCORER)[0] == "checks"
 
 
 @pytest.mark.parametrize("cut_by", ["2.2.2", "2.1.3", "", "garbage"])
@@ -103,14 +97,6 @@ def test_an_output_older_than_the_floor_or_unreadable_is_redone(tmp_path, cut_by
     d = _folder(tmp_path, cut_by)
     start, why = current_start(d, STEM, "checks", NEW, SCORER)
     assert start == "segmentation" and "below what is accepted" in why
-
-
-def test_a_rejected_newer_version_is_redone(tmp_path):
-    declared = dict(NEW, rejected_versions={"segmenter": ["3.0.0"]})
-    assert current_start(_folder(tmp_path, "3.0.0"), STEM, "checks", declared, SCORER)[0] == "segmentation"
-    ok = tmp_path / "ok"
-    ok.mkdir()
-    assert current_start(_folder(ok, "3.0.1"), STEM, "checks", declared, SCORER)[0] == "checks"
 
 
 def test_a_later_step_on_a_newer_version_than_declared_is_kept_and_an_older_one_redone(tmp_path):
@@ -130,16 +116,12 @@ def test_the_manifest_comparison_follows_the_same_floor():
     assert cmp("3.0.0")["is_current"] and cmp("3.0.0")["compat_used"] == ["segmenter"]      # newer than the declaration knows
     assert cmp("2.2.4", NEW)["is_current"] and cmp("2.2.3", NEW)["is_current"]               # older than the declaration, at the floor
     assert cmp("2.2.2", NEW)["stale_components"] == ["segmenter"]                            # below it
-    assert cmp("3.0.0", dict(NEW, rejected_versions={"segmenter": ["3.0.0"]}))["stale_components"] == ["segmenter"]
     assert cmp("3.0.0", NEW, reach_detector="8.0.0")["stale_components"] == ["reach_detector"]
 
 
 @pytest.mark.parametrize("seg_version", ["2.1.3", "2.2.3", "2.2.4", "3.0.0", "3.4.1", "garbage"])
-@pytest.mark.parametrize("rejected", [False, True])
-def test_a_filed_video_on_any_version_is_left_untouched(nas, seg_version, rejected):
+def test_a_filed_video_on_any_version_is_left_untouched(nas, seg_version):
     root, cohort = nas
-    if rejected:
-        (root / "pipeline_versions.json").write_text(json.dumps(dict(NEW, rejected_versions={"segmenter": [seg_version]})), encoding="utf-8")
     _filed(cohort, STEM, seg_version)
     db = DB({STEM: "archived", OTHER: "triage"})
     before = dict(db.rows)

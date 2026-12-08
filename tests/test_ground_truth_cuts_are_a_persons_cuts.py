@@ -133,7 +133,7 @@ def test_never_in_the_filed_tree(tmp_path):
 def test_a_review_return_starts_at_segmentation_when_ground_truth_cuts_are_due(tmp_path):
     from mousereach.watcher.resume_point import current_start
     _write(tmp_path / f"{V}_processing_manifest.json", {"dlc_model": {"dlc_scorer": "S"}})
-    _write(tmp_path / f"{V}_segments.json", {"boundaries": ALGO, "video_name": V})
+    _write(tmp_path / f"{V}_segments.json", {"boundaries": ALGO, "video_name": V, "segmenter_version": "2.2.4"})      # an output with no version is redone: it carries one
     declared = {"versions": {"dlc_scorer": "S"}}
     assert current_start(tmp_path, V, "checks", declared, "S")[0] != "segmentation"
     _write(tmp_path / f"{V}_unified_ground_truth.json", _gt(GT))

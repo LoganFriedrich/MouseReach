@@ -55,7 +55,7 @@ def test_a_returning_or_restored_video_with_a_persons_cuts_keeps_its_later_outpu
     d = _processing(tmp_path, kind)
     want = "checks" if kind in PERSONS else "segmentation"
     assert current_start(d, STEM, "checks", DECL, SCORER)[0] == want
-    assert restored_hold_start(d, STEM, DECL, SCORER, {})[0] == want
+    assert restored_hold_start(d, STEM, DECL, SCORER)[0] == want
 
 
 # ---------------------------------------------------------------- the version scan and recording retirement

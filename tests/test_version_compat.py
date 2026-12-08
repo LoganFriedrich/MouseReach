@@ -8,7 +8,8 @@ from mousereach.pipeline.versions import compare_manifest_to_current
 
 
 def _manifest(seg_version):
-    return {"pipeline_versions": {"segmenter": seg_version}, "dlc_model": {}}
+    # the other algorithm steps are recorded too: every step is held to its number
+    return {"pipeline_versions": {"segmenter": seg_version, "reach_detector": "8.1.0", "outcome_detector": "6.1.0", "assignment": "2.1.0"}, "dlc_model": {}}
 
 
 def test_compatible_version_is_current():

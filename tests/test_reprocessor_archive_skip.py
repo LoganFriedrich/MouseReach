@@ -42,7 +42,9 @@ STALE = {"segmenter": "1.0.0", "reach_detector": "1.0.0",
          "kinematic_extractor": "1.0.0"}
 CURRENT = {"versions": {"dlc_scorer": NEW, "segmenter": "1.0.0",
                         "reach_detector": "1.0.0", "outcome_detector": "1.0.0",
-                        "assignment": "1.0.0", "kinematic_extractor": "1.0.0"}}
+                        "assignment": "1.0.0", "kinematic_extractor": "1.0.0"},
+           # each algorithm step is held to its one number (pipeline.versions): these invented versions are their own numbers
+           "minimum_versions": {"segmenter": "1.0.0", "reach_detector": "1.0.0", "outcome_detector": "1.0.0", "assignment": "1.0.0"}}
 
 
 # --------------------------------------------------------------- tree helpers

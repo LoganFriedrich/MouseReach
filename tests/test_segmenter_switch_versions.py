@@ -29,12 +29,6 @@ def test_the_running_code_stamps_the_current_segmenters_version_and_the_declarat
     assert versions.code_stamped_versions()["segmenter"] == "2.2.4"
 
 
-def test_the_code_keeps_the_older_segmenter_versions_even_before_the_declaration_says_so():
-    assert versions.compatible_versions_of({"versions": DECLARED}, "segmenter") >= {"2.2.3", "2.2.4"}
-    assert versions.compatible_versions_of({"versions": DECLARED}, "reach_detector") == set()
-    assert versions.compatible_versions_of({"compatible_versions": {"reach_detector": ["8.0.0"]}}, "reach_detector") == {"8.0.0"}
-
-
 def test_a_trial_cut_and_an_older_cut_both_count_as_current(tmp_path):
     man = {"pipeline_versions": dict(OLD, segmenter="3.0.0"), "dlc_model": {"dlc_scorer": SCORER}}
     r = versions.compare_manifest_to_current(man, {"versions": DECLARED})
@@ -63,7 +57,7 @@ def test_a_triage_return_with_the_old_cuts_resumes_at_the_checks_and_keeps_them(
     d = _folder(tmp_path, "2.2.4")
     declared = {"versions": DECLARED}                          # no compatible_versions in the file at all
     assert current_start(d, STEM, "checks", declared, SCORER)[0] == "checks"
-    assert restored_hold_start(d, STEM, declared, SCORER, versions.code_stamped_versions())[0] == "checks"
+    assert restored_hold_start(d, STEM, declared, SCORER)[0] == "checks"
     # and 2.2.3 the same; an unknown older version is re-cut, as before
     d3 = _folder(tmp_path / "x", "2.2.3") if (tmp_path / "x").mkdir() is None else None
     assert current_start(d3, STEM, "checks", declared, SCORER)[0] == "checks"

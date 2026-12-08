@@ -60,7 +60,9 @@ def archive(tmp_path, monkeypatch):
     cohort = nas / "Analyzed" / "Project_A" / "ABC01"
     cohort.mkdir(parents=True)
     (nas / "pipeline_versions.json").write_text(json.dumps({
-        "versions": dict(CURRENT, dlc_scorer=SCORER)}), encoding="utf-8")
+        "versions": dict(CURRENT, dlc_scorer=SCORER),
+        # each algorithm step is held to its one number: these invented versions need invented numbers (the extractor has none)
+        "minimum_versions": {k: v for k, v in CURRENT.items() if k != "kinematic_extractor"}}), encoding="utf-8")
     import mousereach.pipeline.version_index as vi
     monkeypatch.setattr(vi, "VersionIndex", lambda *a, **k: SimpleNamespace(
         upsert_from_manifest=lambda *a, **k: None))

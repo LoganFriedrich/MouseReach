@@ -140,8 +140,8 @@ def earliest_stale_stage(stale_components) -> str:
 
 def failed_rerun_stamp(current: dict, review_entry=None, gt_entry=None) -> str:
     """What a filed video's failed re-run was attempted against, as one short
-    fingerprint: the declared versions (pipeline_versions.json 'versions' and
-    'compatible_versions'), the saved review the scan would apply (path,
+    fingerprint: the declared versions (pipeline_versions.json 'versions',
+    'compatible_versions' and 'minimum_versions'), the saved review the scan would apply (path,
     whole-second modified time, size) and the ground truth filed beside it
     (name, whole-second modified time).
 
@@ -172,6 +172,10 @@ def failed_rerun_stamp(current: dict, review_entry=None, gt_entry=None) -> str:
         "review": _entry(review_entry, 3),
         "ground_truth": _entry(gt_entry, 2),
     }
+    if current.get("minimum_versions"):
+        # the number of each step (pipeline.versions): raising one redoes outputs, so it is part of what a failed re-run was attempted against. Left out when
+        # there is none, so a declaration without one keeps the fingerprint it always had.
+        payload["minimum_versions"] = current["minimum_versions"]
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str)
                           .encode("utf-8")).hexdigest()[:16]
 

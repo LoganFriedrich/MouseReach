@@ -9658,13 +9658,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
         segmentation (nothing is reused)."""
         from mousereach.watcher.resume_point import restored_hold_start
         try:
-            from mousereach.pipeline.versions import (code_stamped_versions,
-                                                      get_current_versions)
+            from mousereach.pipeline.versions import get_current_versions
             from mousereach.watcher import repose
             declared = get_current_versions(Paths.NAS_ROOT) if Paths.NAS_ROOT else {}
             scorer = repose.scorer_of(Path(dlc_path)) if dlc_path else ""
             start, why = restored_hold_start(self.processing_dir, video_id, declared,
-                                             scorer, code_stamped_versions())
+                                             scorer)
         except Exception as e:
             start, why = "segmentation", f"could not check its outputs ({e})"
         msg = (f"held for hand scores before a restart: "

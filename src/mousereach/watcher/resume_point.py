@@ -82,7 +82,7 @@ import logging
 from pathlib import Path
 from typing import Optional, Tuple
 
-from mousereach.pipeline.versions import version_acceptable
+from mousereach.pipeline.versions import floor_of, version_acceptable
 
 logger = logging.getLogger(__name__)
 
@@ -196,54 +196,27 @@ def current_start(processing_dir, video_id: str, wanted: str, declared: dict,
             # causal-reach answers in the review file replace it. Remaking it
             # would re-run the very step that sent the video (the rule above).
             continue
-        want_v = versions.get(component) or ""
-        if not want_v:
-            continue                         # nothing declared: nothing to enforce
         have_v = str(doc.get(key) or (doc.get("diagnostics") or {}).get(key) or "")
+        # The one number of the step (pipeline.versions.version_acceptable). An
+        # output with no readable version is older than it, whether or not the
+        # declaration names a version for the step.
         if not version_acceptable(declared, component, have_v):
-            return step, f"{component} output is version {have_v or 'unrecorded'}, below what is accepted (declared {want_v})"
+            return step, (f"{component} output is version {have_v or 'unrecorded'}, below what is accepted "
+                          f"({floor_of(declared, component) or 'a readable version'})")
     return wanted, ""
 
 
-def restored_hold_start(processing_dir, video_id: str, declared: dict, pose_scorer: str,
-                        code_versions: dict) -> Tuple[str, str]:
+def restored_hold_start(processing_dir, video_id: str, declared: dict, pose_scorer: str) -> Tuple[str, str]:
     """``(start, why)`` for a video held for its hand scores whose hold was
     restored after a watcher restart: 'checks' when every algorithm output it
     has may be reused, else the first step whose output may not.
 
-    An output is reused only when it passes current_start (it exists, was
-    made from the pose this run uses and the pose model declared now, and
-    carries a version at or above its step's floor) AND passes the same floor
-    check against what the running code makes (``code_versions``). The rule is
-    one floor, not an exact match (pipeline.versions.version_acceptable): code
-    newer than the declaration file knows is accepted, an output older than the
-    floor or on the rejected list is redone. A person's cuts
-    are exempt from the segmenter's version, as everywhere else."""
-    start, why = current_start(processing_dir, video_id, "checks", declared, pose_scorer)
-    if start == "segmentation":
-        return start, why
-    folder = Path(processing_dir)
-    from .review_gate import ASSIGNMENT_FAILED_KEY
-    seg_doc = _read_json(folder / f"{video_id}_segments.json") or {}
-    from mousereach.review.causal_review_io import cuts_taken_as_made
-    human_cuts = cuts_taken_as_made(seg_doc)
-    for step, suffix, key, component in _STEP_OUTPUT:
-        if RUN_STAGES.index(step) >= RUN_STAGES.index(start):
-            break
-        doc = _read_json(folder / f"{video_id}{suffix}")
-        if doc is None:
-            return step, f"{video_id}{suffix} is missing or unreadable"
-        if step == "segmentation" and human_cuts:
-            continue
-        if step == "assignment" and ASSIGNMENT_FAILED_KEY in doc:
-            continue
-        want_v = str((code_versions or {}).get(component) or "")
-        if not want_v:
-            continue                         # this code stamps no version: nothing to enforce
-        have_v = str(doc.get(key) or (doc.get("diagnostics") or {}).get(key) or "")
-        # The same floor rule as in current_start: an output at or above the
-        # floor is work the lab keeps, whatever version the declaration names.
-        if not version_acceptable(declared, component, have_v):
-            return step, (f"{component} output is version {have_v or 'unrecorded'}, "
-                          f"below what is accepted (the running code makes {want_v})")
-    return start, why
+    An output is reused only when it passes current_start: it exists, was made
+    from the pose this run uses and the pose model declared now, and carries a
+    version at or above the one number of its step (pipeline.versions
+    .version_acceptable). Code newer than the declaration file knows is
+    accepted, an output older than the number is redone. The version the
+    running code stamps is not asked a second time: one rule, one number per
+    step. A person's cuts (made or confirmed) are exempt from the segmenter's
+    version, as everywhere else."""
+    return current_start(processing_dir, video_id, "checks", declared, pose_scorer)
