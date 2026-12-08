@@ -941,8 +941,7 @@ after a save that releases).
         boundary 1, the pre-roll) immediately."""
         b = sorted(self.boundaries)
         if not b:
-            self.gw_plain.setText("No boundaries yet -- add cuts with "
-                                  "'Add a cut at the current frame' under More.")
+            self.gw_plain.setText("No boundaries. Add cuts under More.")
             self.gw_plain.setToolTip("")
             self.gw_mark.setVisible(False)
             return
@@ -1068,9 +1067,9 @@ after a save that releases).
             if note:
                 self.gw_status.setText(note)
         else:
-            self.gw_status.setText(
-                ("%s  " % note if note else "")
-                + "All %d boundaries answered. Press 'Save these cuts'." % total)
+            # One short phrase (the move's own note is not repeated: the
+            # cut table and the segment table under More show every cut).
+            self.gw_status.setText("All %d boundaries answered." % total)
 
     def _gw_quick_yes(self):
         """Pinned 'Yes': the boundary is right as it stands."""
@@ -1631,10 +1630,14 @@ after a save that releases).
         # (hand_cuts.release_after_hand_cuts gates it on the routing reason).
         saved += release_after_hand_cuts(Path(self.seg_path).parent,
                                          self.video_stem)
-        # One short line on the panel; what the save did, and how the video
+        # One short line on the panel -- did the video leave the queue (the
+        # clear marker is there) or not; what the save did, and how the video
         # gets back into the pipeline, is its tooltip and sits behind the "?".
+        released = (Path(self.seg_path).parent
+                    / ("%s_deep_review_cleared.json" % self.video_stem)).exists()
         self._last_save = saved
-        _say(self, "Saved %d cuts." % len(self.boundaries), saved)
+        _say(self, "Saved %d cuts. %s." % (
+            len(self.boundaries), "Released" if released else "Not released"), saved)
 
         self._next_video()
 

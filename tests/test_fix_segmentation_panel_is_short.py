@@ -75,6 +75,7 @@ def test_the_queue_line_and_frame_readout_are_still_there(panel):
     seen = fx.visible_texts(panel)
     assert "1 video left" in seen
     assert "Re-segmentation queue: 1 video left in the queue (ABC 1)" in panel._queue_line.toolTip()
+    assert "not got to yet" in panel._queue_line.toolTip()      # what it counts is still said
     assert any(t.startswith("Frame:") for t in seen)
     assert any(t.startswith("Time:") for t in seen)
 
@@ -144,7 +145,7 @@ def test_the_panel_is_three_separate_blocks(panel):
 
 # ------------------------------------------------------------ the question
 
-def test_the_question_is_worded_in_one_place_and_reads_as_the_lead_decided(panel):
+def test_the_question_is_worded_in_one_place(panel):
     assert fsw.BOUNDARY_QUESTION.format(n=1, m=21, frame=201) == QUESTION_1_OF_21
     assert panel.gw_plain.text() == QUESTION_1_OF_21
     src = Path(fsw.__file__).read_text(encoding="utf-8")
@@ -162,7 +163,7 @@ def test_the_old_wording_is_gone_from_the_tool_and_its_help(panel):
         assert old not in help_, old
 
 
-def test_the_help_defines_a_boundary_in_the_labs_words(panel):
+def test_the_help_defines_a_boundary_as_the_wall_centred_on_the_slit_middle(panel):
     help_ = fx.help_text(panel)
     assert ("A boundary is the frame where the centre of the dark wall between two "
             "scoring areas sits on the middle of the slit. The pellet to the right "
@@ -207,6 +208,9 @@ def test_the_reason_line_for_each_way_a_video_gets_here(tmp_path):
             (b / ("%s_segments.json" % fx.STEM)).read_text())
         return resegmented.why_here_short(b, fx.STEM, seg, uncut=bool(kw.get("uncut")))
     assert line("a", uncut=True) == "Here because: the segmenter could not cut this video"
+    # It ran but found nothing: its cuts are an even grid. Not so once a person has set them.
+    assert line("g", candidates=False, human=False) == "Here because: the segmenter could not find its cuts"
+    assert line("h", candidates=False, human=True) == "Here because: not every boundary was confirmed by a person"
     assert line("b") == "Here because: not every boundary was confirmed by a person"
     assert line("c", reason="qc_needs_review") == "Here because: the quality check flagged it"
     assert line("d", reason="triage escalation") == "Here because: the segmenter was not sure of its cuts"
@@ -322,7 +326,7 @@ def test_the_last_answer_says_what_is_left_to_do(tmp_path, monkeypatch):
     fx.button(p, "Yes").click()
     fx.button(p, "Yes").click()
     assert p._uncalled() == []
-    assert p.gw_status.text() == "All 2 boundaries answered. Press 'Save these cuts'."
+    assert p.gw_status.text() == "All 2 boundaries answered."
 
 
 def test_back_a_boundary_goes_to_the_one_before(tmp_path, monkeypatch):
@@ -377,18 +381,22 @@ def test_a_candidate_reaches_its_frame_in_a_real_napari_viewer(tmp_path, monkeyp
 # ------------------------------------------------------------ width
 
 def test_no_text_makes_the_panel_wider_than_its_smallest_allowed_width(tmp_path, monkeypatch):
-    if not fx.use_real_font():
+    before = fx.use_real_font()
+    if before is None:
         pytest.skip("no UI font on this machine: offscreen text is about twice as wide")
-    from mousereach.review.small_screen import PANEL_MIN_CAP_PX
-    app, viewer, p = fx.build_panel(tmp_path, monkeypatch, calls_for=18)
-    for lbl in p._scroll_body.findChildren(QLabel):
-        assert lbl.wordWrap(), lbl.text()
-    assert p._queue_line.wordWrap()
-    assert p._scroll_body.minimumSizeHint().width() <= PANEL_MIN_CAP_PX
-    p.resize(PANEL_MIN_CAP_PX, 900)
-    p.show()
-    app.processEvents()
-    assert p._scroll_area.horizontalScrollBar().maximum() == 0
+    try:
+        from mousereach.review.small_screen import PANEL_MIN_CAP_PX
+        app, viewer, p = fx.build_panel(tmp_path, monkeypatch, calls_for=18)
+        for lbl in p._scroll_body.findChildren(QLabel):
+            assert lbl.wordWrap(), lbl.text()
+        assert p._queue_line.wordWrap()
+        assert p._scroll_body.minimumSizeHint().width() <= PANEL_MIN_CAP_PX
+        p.resize(PANEL_MIN_CAP_PX, 900)
+        p.show()
+        app.processEvents()
+        assert p._scroll_area.horizontalScrollBar().maximum() == 0
+    finally:
+        fx._APP.setFont(before)
 
 
 # ------------------------------------------------------------ the shared help button
@@ -424,9 +432,59 @@ def test_a_save_leaves_one_short_line_and_the_whole_account_behind_the_question_
     fx.button(p, "Yes").click()
     fx.button(p, "Yes").click()
     fx.button(p, "Save these cuts").click()
-    assert p.status.text() == "Saved 2 cuts."
+    assert p.status.text() == "Saved 2 cuts. Released."
     assert len(p.status.text()) <= len(QUESTION_1_OF_21)
     assert "Original archived." in p.status.toolTip()
     help_ = fx.help_text(p)
     assert "THE LAST SAVE: Saved 2 cuts for %s (0 added, 0 removed). Original archived." % fx.STEM in help_
-    assert "Run the pipeline now" in help_ or "Released" in help_ or "NOT" in help_
+    assert "Released back to the pipeline" in help_ or "Run the pipeline now" in help_
+
+
+def test_a_save_that_does_not_let_the_video_leave_says_so_in_two_words(tmp_path, monkeypatch):
+    app, viewer, p = fx.build_panel(tmp_path, monkeypatch, n_cuts=2, human=False,
+                                    reason="flagged session")
+    fx.button(p, "Yes").click()
+    fx.button(p, "Yes").click()
+    fx.button(p, "Save these cuts").click()
+    assert p.status.text() == "Saved 2 cuts. Not released."
+    assert "NOT auto-released" in p.status.toolTip()
+    assert not (tmp_path / "Review" / "deep_review" / fx.STEM
+                / ("%s_deep_review_cleared.json" % fx.STEM)).exists()
+
+
+def test_no_text_on_the_panel_is_longer_than_the_question_in_any_state(tmp_path, monkeypatch):
+    # Every message the walk and a save can leave on the panel, one after the
+    # other, on a video with no cuts at all and on one with cuts.
+    def check(p):
+        limit = max(len(p.gw_plain.text()), len(QUESTION_1_OF_21))
+        for t in fx.visible_texts(p):
+            if t.startswith(("Frame:", "Time:")):
+                continue
+            assert len(t) <= limit and "\n" not in t, t
+    app, viewer, p = fx.build_panel(tmp_path / "a", monkeypatch, n_cuts=3, human=False,
+                                    reason="segmentation: cuts wrong")
+    check(p)
+    viewer.step[0] = 201
+    fx.button(p, "Here").click()                       # moves onto the frame it is on
+    check(p)
+    viewer.step[0] = 2001
+    fx.button(p, "Here").click()                       # onto another boundary or a free frame
+    check(p)
+    viewer.step[0] = 2500
+    fx.button(p, "Here").click()                       # the last answer
+    assert p.gw_status.text() == "All 3 boundaries answered."
+    check(p)
+    fx.button(p, "Save these cuts").click()
+    check(p)
+    app, viewer, p = fx.build_panel(tmp_path / "b", monkeypatch, n_cuts=1, human=False)
+    p.boundaries = []
+    p._gw_load()
+    assert p.gw_plain.text() == "No boundaries. Add cuts under More."
+    check(p)
+    viewer.dims.current_step = []
+    p.boundaries = [100]
+    p._gw_load()
+    fx.button(p, "Here").click()
+    check(p)
+    app, viewer, p = fx.build_panel(tmp_path / "c", monkeypatch, uncut=True)
+    check(p)

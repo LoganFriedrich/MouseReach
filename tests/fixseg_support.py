@@ -169,7 +169,8 @@ def tree_text(root):
 def use_real_font():
     """The offscreen platform has no fonts at all, so every text is about twice
     as wide as on a screen. Load the machine's own UI font when it has one
-    (Windows); returns False when none is found, and the width checks skip."""
+    (Windows) and returns the font it replaced, for the caller to put back;
+    returns None when none is found, and the width checks skip."""
     global _APP
     from qtpy.QtGui import QFont, QFontDatabase
     _APP = QApplication.instance() or QApplication([])
@@ -178,9 +179,10 @@ def use_real_font():
             families = QFontDatabase.applicationFontFamilies(
                 QFontDatabase.addApplicationFont(path))
             if families:
+                before = _APP.font()
                 _APP.setFont(QFont(families[0], 9))
-                return True
-    return False
+                return before
+    return None
 
 
 def help_text(panel):

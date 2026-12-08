@@ -139,8 +139,13 @@ def show_queue_line(widget, names: Optional[Iterable[str]], queue_name: str,
         text = count.brief() if brief else count.line(queue_name)
         label.setText(text)
         if brief:
-            # The short form on the label; the full line (by project) on hover.
-            label.setToolTip(count.line(queue_name))
+            # The short form on the label; on hover the full line (by project)
+            # above what the label said it counts when it was made.
+            if not hasattr(label, "_base_tip"):
+                tip_of = getattr(label, "toolTip", None)
+                label._base_tip = tip_of() if tip_of else ""
+            label.setToolTip(count.line(queue_name)
+                             + (("\n\n" + label._base_tip) if label._base_tip else ""))
         label.setVisible(True)
         return text
     except Exception:

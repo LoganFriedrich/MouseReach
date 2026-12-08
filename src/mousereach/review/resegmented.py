@@ -311,22 +311,28 @@ def why_here_short(bundle, stem: str, seg: Optional[dict] = None, uncut: bool = 
     the long account: no times, no instructions. The full account (what it
     waits for, when it was sent) is the line's tooltip and part of the help.
 
-    The first of these that applies: the segmenter could not run; the walk was
+    The first of these that applies: the segmenter could not run; it ran but
+    found no candidate at all and no decision (its cuts are an even grid that
+    means nothing, unless a person has set them since); the walk was
     left unfinished (hand_cuts.RECUT_REMAINING_REASON); a quality-check hold;
     the segmenter flagged its own cuts (``needs_human``); the routing reason
     names segmentation; otherwise the one thing true of every video listed
     (resegmented.needs_recut): a person has to set or confirm its cuts."""
     from .hand_cuts import RECUT_REMAINING_REASON
     from .release_cli import QC_HOLD_REASON, _names_segmentation, _routing_reason
+    seg = seg or {}
     if uncut:
         why = "the segmenter could not cut this video"
+    elif (not seg.get("candidates") and not seg.get("boundary_decisions")
+          and seg.get("boundary_source") != "human"):
+        why = "the segmenter could not find its cuts"
     else:
         reason = _routing_reason(Path(bundle), stem)
         if RECUT_REMAINING_REASON in reason:
             why = "not every boundary was confirmed by a person"
         elif reason == QC_HOLD_REASON:
             why = "the quality check flagged it"
-        elif (seg or {}).get("needs_human"):
+        elif seg.get("needs_human"):
             why = "the segmenter was not sure of its cuts"
         elif _names_segmentation(reason):
             why = "its cuts were sent for a person to check"
