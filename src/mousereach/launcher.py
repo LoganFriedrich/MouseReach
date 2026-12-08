@@ -41,6 +41,20 @@ KEY DESIGN DECISIONS
    algorithm's JSON files in place, is retired (see review/retired_saves.py):
    a re-run erased its corrections and the watcher never read them.
 
+5. START-UP: the window opens with every tab present but only the first one
+   (the dashboard) built. Any other tab holds a one-line note and builds --
+   imports its tool's modules and does its start-up reads (folder scans, queue
+   counts, version and settings files) -- the first time it is shown; the GT
+   Tool tab also brings the pipeline index (the saved list of videos per
+   stage) up to date then. A tab that cannot be built says why in its place.
+   The dashboard counts the pipeline folders when it is shown, so with it as
+   the first tab that count runs at launch.
+
+6. PANEL WIDTH: every tab is meant to be readable at the side panel's default
+   width (a third of the window) with no horizontal scroll bar: text wraps, a
+   long caption is shortened (the whole sentence is in its tooltip or a "?"
+   button), drop-downs do not widen to their longest entry (ui/panel_fit.py).
+
 ENTRY POINTS
 ------------
 This file provides these CLI commands (defined in pyproject.toml):
@@ -99,6 +113,90 @@ WIDGETS = [
     ("4", "4 - View Features", "mousereach.kinematics.widget", "DataViewerWidget"),
 ]
 
+# Seconds-since-start stamps on the terminal progress lines.
+_clock = [None]
+
+
+def _start_clock():
+    import time
+    _clock[0] = time.time()
+
+
+def _tprint(msg, end="\n"):
+    """Print with an elapsed-time stamp."""
+    import time
+    elapsed = time.time() - (_clock[0] or time.time())
+    print(f"[{elapsed:5.1f}s] {msg}", end=end, flush=True)
+
+
+def _refresh_pipeline_index():
+    """Bring the pipeline index (the saved list of videos per stage) up to date.
+
+    Only the GT Tool tab reads it (its "videos that need review" list), so this
+    runs when that tab is first shown, off the screen's thread, and not at
+    launch. WHY not in the window: refreshing a stale folder scans it over the
+    network, and a window that waits on that looks hung."""
+    tprint = _tprint
+    tprint("Checking pipeline index...", end=" ")
+    try:
+        from mousereach.config import Paths
+        from mousereach.index import PipelineIndex
+
+        index = PipelineIndex()
+        if index.index_path.exists():
+            index.load()
+            # Check if index is stale (any folders modified since last scan)
+            stale_folders = index.check_stale_folders()
+            if stale_folders:
+                print(f"{len(stale_folders)} folders changed")
+                tprint(f"Updating index for {len(stale_folders)} folders...", end=" ")
+                for folder in stale_folders:
+                    index.refresh_folder(folder)
+                index.save()
+                print("OK")
+            else:
+                print("OK (up to date)")
+        else:
+            # No index exists - create it
+            print("not found, building...")
+            tprint("Building pipeline index (first time, may take a minute)...", end=" ")
+            if Paths.PROCESSING_ROOT.exists():
+                index.rebuild(progress_callback=lambda c, t, m: None)
+                index.save()
+                print("OK")
+            else:
+                print("SKIP (no processing folder)")
+    except Exception as e:
+        print(f"SKIP ({e})")
+
+
+# The tabs after the numbered steps: always present, in this order, whatever
+# --step asks for. Each entry is (id, tab name, module, class, extra arguments
+# for the class, the id it registers under with the state manager or None, the
+# method to call once the widget is docked or None, the read only this tab
+# needs before it is built or None).
+#
+# WHY a hook name and not code here: the two viewers bind Space/S/E on the
+# shared viewer, which only makes sense once their tab exists.
+EXTRA_TABS = [
+    ("gt", "GT Tool", "mousereach.review.ground_truth_widget", "GroundTruthWidget",
+     {"review_mode": False}, "gt", None, _refresh_pipeline_index),
+    ("watcher", "Watcher Control", "mousereach.watcher.control_widget",
+     "WatcherControlWidget", {}, None, None, None),
+    ("queues", "Review Queues", "mousereach.review.queue_launcher_widget",
+     "ReviewQueuesWidget", {}, None, None, None),
+    ("export_results", "Export results", "mousereach.export.results_widget",
+     "ResultsExportWidget", {}, None, None, None),
+    ("quarantine", "Quarantine", "mousereach.watcher.quarantine_widget",
+     "QuarantineWidget", {}, None, None, None),
+    ("setup", "Setup", "mousereach.setup.setup_widget", "SetupWidget",
+     {}, None, None, None),
+    ("dlc_compare", "DLC Compare", "mousereach.dlc_compare.widget",
+     "DLCCompareWidget", {}, None, "_setup_keybindings", None),
+    ("fpfn_review", "FP/FN Review", "mousereach.fpfn_review.widget",
+     "FPFNReviewWidget", {}, None, "_setup_keybindings", None),
+]
+
 # The old review steps (2b, 3b, 4b) were tabs of the retired Review Tool.
 # They are still accepted on the command line so an old shortcut does not fail
 # with a usage error; they print REVIEW_STEPS_RETIRED and load no extra tab.
@@ -145,15 +243,173 @@ def _launch_setup_only():
         print("Configure from a terminal instead:  mousereach-setup")
 
 
+# What the last launch() built (viewer, state manager, tabs): for tests and
+# diagnostics only.
+last_launch = None
+
+
+class Tab:
+    """One launcher tab: its id, its dock and its LazyTab."""
+
+    def __init__(self, step_id, name, lazy, dock):
+        self.step_id = step_id
+        self.name = name
+        self.lazy = lazy
+        self.dock = dock
+
+
+def _tab_builder(name, module_path, class_name, viewer, ctor_kwargs):
+    """The function that imports a tab's module and constructs its widget,
+    printing the same OK / SKIP / ERROR line the launcher always printed."""
+    def build():
+        from importlib import import_module
+        _tprint(f"  Opening {name}...", end=" ")
+        try:
+            module = import_module(module_path)
+            widget = getattr(module, class_name)(viewer, **ctor_kwargs)
+        except ImportError as e:
+            print(f"SKIP ({e})")
+            raise
+        except Exception as e:
+            print(f"ERROR ({e})")
+            raise
+        print("OK")
+        return widget
+    return build
+
+
+def add_tabs(viewer, state, steps):
+    """Add every tab to the viewer's right dock, tabbed together.
+
+    Nothing is built here except the first tab (the one showing when the window
+    opens): the others are LazyTabs that build when first shown. Returns the
+    list of Tab records, in tab order."""
+    from mousereach.state import connect_widget_to_state
+    from mousereach.ui.lazy_tab import LazyTab
+    from mousereach.ui.panel_fit import DEFAULT_PANEL_WIDTH
+
+    tabs = []
+
+    def add(step_id, name, module_path, class_name, ctor_kwargs=None,
+            state_id=None, after_dock=None, prepare=None):
+        lazy = LazyTab(
+            name, _tab_builder(name, module_path, class_name, viewer, ctor_kwargs or {}),
+            prepare=prepare,
+            preparing_note=("Checking the list of videos that need review..."
+                            if prepare is not None else None))
+        dock = viewer.window.add_dock_widget(lazy.scroll, name=name, area="right")
+        tab = Tab(step_id, name, lazy, dock)
+        tabs.append(tab)
+
+        def opened(widget, tab=tab):
+            if state_id:
+                connect_widget_to_state(widget, state, state_id)
+                # A video loaded before this tab existed: hand it over, as the
+                # state manager did for every tab at launch.
+                state.catch_up_widget(state_id)
+            if after_dock:
+                try:
+                    getattr(widget, after_dock)()
+                except Exception as e:
+                    print(f"  ({name}: {after_dock} failed: {e})")
+            _tab_shown(tab, state)
+
+        lazy.opened.connect(opened)
+        lazy.failed.connect(lambda reason: print(f"  ({reason})"))
+        return tab
+
+    for step_id, name, module_path, class_name in WIDGETS:
+        if step_id not in steps:
+            continue
+        add(step_id, name, module_path, class_name, state_id=step_id)
+    for (step_id, name, module_path, class_name, ctor_kwargs, state_id, after_dock,
+         prepare) in EXTRA_TABS:
+        add(step_id, name, module_path, class_name, ctor_kwargs, state_id,
+            after_dock, prepare)
+
+    docks = [t.dock for t in tabs]
+
+    # Tabify all dock widgets together (stack as tabs)
+    if len(docks) > 1:
+        main_window = viewer.window._qt_window
+        for i in range(1, len(docks)):
+            main_window.tabifyDockWidget(docks[0], docks[i])
+
+    # Give the video room to be watched. Every tool docks on the right and is
+    # tabbed into ONE stack, so the stack is as wide as its widest page unless
+    # each page can give way: every tab sits in a scroll area, and each tool's
+    # widgets wrap and shrink to the panel (ui/panel_fit.py) so none needs the
+    # scroll bar at this width. Ask for about a third of the window.
+    if docks:
+        try:
+            from qtpy.QtCore import Qt as _Qt
+            _main = viewer.window._qt_window
+            _want = max(DEFAULT_PANEL_WIDTH, int(_main.width() * 0.34))
+            _main.resizeDocks(docks, [_want] * len(docks), _Qt.Horizontal)
+        except Exception as _e:
+            print(f"  (could not set the panel width: {_e})")
+
+    # A tab builds when it is shown. Connected before the first tab is raised.
+    for tab in tabs:
+        tab.dock.visibilityChanged.connect(
+            lambda visible, t=tab: _on_visibility(t, state, visible))
+
+    # The tab showing when the window opens is built now: a person is looking
+    # at it.
+    if docks:
+        tabs[0].lazy.build_now()
+        docks[0].raise_()
+    return tabs
+
+
+def _on_visibility(tab, state, visible):
+    """A dock became (in)visible: build its tab the first time it is shown."""
+    if not visible:
+        return
+    if tab.lazy.built:
+        _tab_shown(tab, state)
+    else:
+        tab.lazy.request()      # builds, then _tab_shown runs from `opened`
+
+
+def _tab_shown(tab, state):
+    """When a tab is shown: load the active video into it if it needs one.
+    Tabs that handle their own video loading are left alone."""
+    step_id = tab.step_id
+    widget = tab.lazy.widget
+    if widget is None:
+        return
+    print(f"[MouseReach] Tab switched to {step_id}")
+
+    # Skip widgets that handle their own video loading (dashboard, prep, unified review)
+    if step_id in ["dashboard", "0", "1", "2", "review"]:
+        return
+
+    # Only feature viewer (step 4) needs external video loading
+    if step_id == "4":
+        widget_has_video = (
+            hasattr(widget, 'video_layer') and
+            widget.video_layer is not None and
+            hasattr(widget, 'video_path') and
+            widget.video_path is not None
+        )
+
+        if not widget_has_video and state.active_video_path:
+            print(f"[MouseReach]   Loading active video into {step_id}: {state.active_video_path.name}")
+            state.load_active_video_into_widget(step_id)
+
+
 def launch(video_path=None, steps=None):
     """
     Launch MouseReach tools in a napari viewer.
 
     This is the main entry point. It:
-    1. Checks/updates the pipeline index (video database)
+    1. Checks the configuration
     2. Creates a napari viewer window
-    3. Loads each widget as a dock tab
-    4. Sets up cross-widget communication via StateManager
+    3. Adds one dock tab per tool. Only the first tab is built now; every
+       other tab holds a short note and builds (imports its modules, reads
+       what it needs) the first time it is shown (ui/lazy_tab.py)
+    4. Sets up cross-widget communication via StateManager as each tab opens
     5. Optionally auto-loads a video
 
     Args:
@@ -162,13 +418,8 @@ def launch(video_path=None, steps=None):
                Valid IDs: 'dashboard', '0', '1', '2', '2b', '3b', '4b', '4'
     """
     import os
-    import time
-    start_time = time.time()
-
-    def tprint(msg, end="\n"):
-        """Print with elapsed time timestamp."""
-        elapsed = time.time() - start_time
-        print(f"[{elapsed:5.1f}s] {msg}", end=end, flush=True)
+    _start_clock()
+    tprint = _tprint
 
     # === Configuration validation ===
     # Ensure paths are configured before proceeding
@@ -237,39 +488,9 @@ def launch(video_path=None, steps=None):
         os.environ.setdefault('XDG_CACHE_HOME', os.path.join(local_cache, 'cache'))
         os.environ.setdefault('NAPARI_SETTINGS', os.path.join(local_cache, 'settings.yaml'))
 
-    # === Pre-check index BEFORE napari launches ===
-    # This avoids hangs in the GUI by updating index in terminal first
-    tprint("Checking pipeline index...", end=" ")
-    try:
-        from mousereach.index import PipelineIndex
-        # Note: Paths already imported above for validation
-
-        index = PipelineIndex()
-        if index.index_path.exists():
-            index.load()
-            # Check if index is stale (any folders modified since last scan)
-            stale_folders = index.check_stale_folders()
-            if stale_folders:
-                print(f"{len(stale_folders)} folders changed")
-                tprint(f"Updating index for {len(stale_folders)} folders...", end=" ")
-                for folder in stale_folders:
-                    index.refresh_folder(folder)
-                index.save()
-                print("OK")
-            else:
-                print("OK (up to date)")
-        else:
-            # No index exists - create it
-            print("not found, building...")
-            tprint("Building pipeline index (first time, may take a minute)...", end=" ")
-            if Paths.PROCESSING_ROOT.exists():
-                index.rebuild(progress_callback=lambda c, t, m: None)
-                index.save()
-                print("OK")
-            else:
-                print("SKIP (no processing folder)")
-    except Exception as e:
-        print(f"SKIP ({e})")
+    # (The pipeline index is not refreshed here any more: only the GT Tool tab
+    # reads it, so the refresh runs when that tab is first shown --
+    # _refresh_pipeline_index.)
 
     # Progress feedback for slow imports
     tprint("Loading napari...", end=" ")
@@ -277,8 +498,7 @@ def launch(video_path=None, steps=None):
     print("OK")
 
     tprint("Loading state manager...", end=" ")
-    from importlib import import_module
-    from mousereach.state import MouseReachStateManager, connect_widget_to_state
+    from mousereach.state import MouseReachStateManager
     print("OK")
 
     # Decided before the default is filled in: ALL_STEPS still lists the
@@ -295,252 +515,23 @@ def launch(video_path=None, steps=None):
     # Create state manager for shared video and cross-widget communication
     state = MouseReachStateManager(viewer)
 
-    widgets_loaded = []
-    dock_widgets = []
-
     if review_steps_asked_for:
         print(REVIEW_STEPS_RETIRED)
 
-    tprint("Loading widgets:")
+    tprint("Adding tabs (a tab builds when it is first shown):")
+    tabs = add_tabs(viewer, state, steps)
 
-    # Load widgets in pipeline order. (No "3 - Review Tool" tab: retired, see
-    # REVIEW_STEPS_RETIRED.)
-    for step_id, name, module_path, class_name in WIDGETS:
-        if step_id not in steps:
-            continue
-
-        tprint(f"  {name}...", end=" ")
-        try:
-            module = import_module(module_path)
-            widget_class = getattr(module, class_name)
-            widget = widget_class(viewer)
-            dw = viewer.window.add_dock_widget(widget, name=name, area="right")
-            widgets_loaded.append((step_id, widget))
-            dock_widgets.append(dw)
-
-            # Register widget with state manager
-            connect_widget_to_state(widget, state, step_id)
-
-            print("OK")
-        except ImportError as e:
-            print(f"SKIP ({e})")
-        except Exception as e:
-            print(f"ERROR ({e})")
-
-    # Load GT Tool (for researchers creating ground truth files)
-    tprint("  GT Tool (for researchers)...", end=" ")
-    try:
-        from mousereach.review.ground_truth_widget import GroundTruthWidget
-        gt_widget = GroundTruthWidget(viewer, review_mode=False)
-        dw = viewer.window.add_dock_widget(gt_widget, name="GT Tool", area="right")
-        widgets_loaded.append(("gt", gt_widget))
-        dock_widgets.append(dw)
-        connect_widget_to_state(gt_widget, state, "gt")
-        print("OK")
-    except ImportError as e:
-        print(f"SKIP ({e})")
-    except Exception as e:
-        print(f"ERROR ({e})")
-
-
-    # Load Watcher Control (start/stop/monitor/configure the auto-processor)
-    tprint("  Watcher Control...", end=" ")
-    try:
-        from mousereach.watcher.control_widget import WatcherControlWidget
-        watch_widget = WatcherControlWidget(viewer)
-        dw = viewer.window.add_dock_widget(watch_widget, name="Watcher Control", area="right")
-        widgets_loaded.append(("watcher", watch_widget))
-        dock_widgets.append(dw)
-        print("OK")
-    except ImportError as e:
-        print(f"SKIP ({e})")
-    except Exception as e:
-        print(f"ERROR ({e})")
-
-    # Load Review Queues (open + clear the Triage / Deep-Review folders)
-    tprint("  Review Queues...", end=" ")
-    try:
-        from mousereach.review.queue_launcher_widget import ReviewQueuesWidget
-        rq_widget = ReviewQueuesWidget(viewer)
-        dw = viewer.window.add_dock_widget(rq_widget, name="Review Queues", area="right")
-        widgets_loaded.append(("queues", rq_widget))
-        dock_widgets.append(dw)
-        print("OK")
-    except ImportError as e:
-        print(f"SKIP ({e})")
-    except Exception as e:
-        print(f"ERROR ({e})")
-
-    # Load Export results (the filed results as a spreadsheet, at the level a
-    # person picks -- the same function as mousereach-results)
-    tprint("  Export results...", end=" ")
-    try:
-        from mousereach.export.results_widget import ResultsExportWidget
-        export_widget = ResultsExportWidget(viewer)
-        dw = viewer.window.add_dock_widget(export_widget, name="Export results", area="right")
-        widgets_loaded.append(("export_results", export_widget))
-        dock_widgets.append(dw)
-        print("OK")
-    except ImportError as e:
-        print(f"SKIP ({e})")
-    except Exception as e:
-        print(f"ERROR ({e})")
-
-    # Load Quarantine (fix + release held-back files)
-    tprint("  Quarantine...", end=" ")
-    try:
-        from mousereach.watcher.quarantine_widget import QuarantineWidget
-        quar_widget = QuarantineWidget(viewer)
-        dw = viewer.window.add_dock_widget(quar_widget, name="Quarantine", area="right")
-        widgets_loaded.append(("quarantine", quar_widget))
-        dock_widgets.append(dw)
-        print("OK")
-    except ImportError as e:
-        print(f"SKIP ({e})")
-    except Exception as e:
-        print(f"ERROR ({e})")
-
-    # Load Setup (edit the pipeline paths from within the app)
-    tprint("  Setup...", end=" ")
-    try:
-        from mousereach.setup.setup_widget import SetupWidget
-        setup_widget = SetupWidget(viewer)
-        dw = viewer.window.add_dock_widget(setup_widget, name="Setup", area="right")
-        widgets_loaded.append(("setup", setup_widget))
-        dock_widgets.append(dw)
-        print("OK")
-    except ImportError as e:
-        print(f"SKIP ({e})")
-    except Exception as e:
-        print(f"ERROR ({e})")
-
-    # (There is no Run All Steps tab: "Run chosen videos..." on
-    # the Run Pipeline tab runs one or many chosen videos through the same
-    # watcher steps -- pipeline/batch_widget.py.)
-
-    # Load DLC Model Comparison viewer (standalone tool, not a pipeline step)
-    tprint("  DLC Model Compare...", end=" ")
-    try:
-        from mousereach.dlc_compare.widget import DLCCompareWidget
-        dlc_cmp_widget = DLCCompareWidget(viewer)
-        dw = viewer.window.add_dock_widget(dlc_cmp_widget, name="DLC Compare", area="right")
-        widgets_loaded.append(("dlc_compare", dlc_cmp_widget))
-        dock_widgets.append(dw)
-        # Defer keybinding setup until widget is docked
-        dlc_cmp_widget._setup_keybindings()
-        print("OK")
-    except ImportError as e:
-        print(f"SKIP ({e})")
-    except Exception as e:
-        print(f"ERROR ({e})")
-
-    # Load FP/FN Reach Review viewer (standalone tool, not a pipeline step)
-    tprint("  FP/FN Review...", end=" ")
-    try:
-        from mousereach.fpfn_review.widget import FPFNReviewWidget
-        fpfn_widget = FPFNReviewWidget(viewer)
-        dw = viewer.window.add_dock_widget(fpfn_widget, name="FP/FN Review", area="right")
-        widgets_loaded.append(("fpfn_review", fpfn_widget))
-        dock_widgets.append(dw)
-        # Defer keybinding setup until widget is docked. NOTE: binds Space/S/E
-        # with overwrite=True, same as the review tools -- last loaded wins.
-        fpfn_widget._setup_keybindings()
-        print("OK")
-    except ImportError as e:
-        print(f"SKIP ({e})")
-    except Exception as e:
-        print(f"ERROR ({e})")
-
-    # Tabify all dock widgets together (stack as tabs)
-    if len(dock_widgets) > 1:
-        main_window = viewer.window._qt_window
-        for i in range(1, len(dock_widgets)):
-            main_window.tabifyDockWidget(dock_widgets[0], dock_widgets[i])
-        # Raise the first tab
-        dock_widgets[0].raise_()
-
-    # Give the video room to be watched. Every tool docks on the right and is
-    # tabbed into ONE stack, so the stack is as wide as its widest page: one
-    # crowded panel made every other tab that wide too, and the video got a
-    # sliver. Ask for about a third of the window. The panels now scroll
-    # horizontally rather than push the dock wider (a scroll area with the
-    # horizontal bar switched off becomes a width amplifier instead of a
-    # width limiter).
-    # Let every panel SCROLL rather than force the dock wider. Several tools
-    # -- the watcher, quarantine and setup panels among them -- have no scroll
-    # area of their own, and their contents measured over 1100px wide each.
-    # Doing it here covers every panel, including any added later.
-    for _dw in dock_widgets:
-        try:
-            from qtpy.QtWidgets import QScrollArea as _QScrollArea
-            _inner = _dw.widget()
-            if _inner is None or isinstance(_inner, _QScrollArea):
-                continue
-            _scroll = _QScrollArea()
-            _scroll.setWidgetResizable(True)
-            _scroll.setWidget(_inner)
-            _dw.setWidget(_scroll)
-        except Exception as _e:
-            print(f"  (could not make a panel scrollable: {_e})")
-
-    if dock_widgets:
-        try:
-            from qtpy.QtCore import Qt as _Qt
-            _main = viewer.window._qt_window
-            _want = max(360, int(_main.width() * 0.34))
-            _main.resizeDocks(dock_widgets, [_want] * len(dock_widgets),
-                              _Qt.Horizontal)
-        except Exception as _e:
-            print(f"  (could not set the panel width: {_e})")
-
-    # Connect tab change detection - when user switches tabs, auto-load video into new tab
-    # Note: UnifiedReviewWidget handles its own internal tab switching
-    def on_tab_changed(dock_widget, visible):
-        """When a dock widget becomes visible (tab switched), load video data into it."""
-        if not visible:
-            return
-
-        # Find which widget this dock belongs to
-        for step_id, widget in widgets_loaded:
-            # Check if this widget is inside the activated dock
-            # The panel now sits inside a scroll area (added above so panels
-            # scroll instead of widening the dock), so look through it -- a
-            # plain identity check against the dock's own child stopped
-            # matching anything the moment that wrapper appeared.
-            _held = dock_widget.widget()
-            _within = _held.widget() if hasattr(_held, "widget") else None
-            if _held is widget or _within is widget:
-                print(f"[MouseReach] Tab switched to {step_id}")
-
-                # Skip widgets that handle their own video loading (dashboard, prep, unified review)
-                if step_id in ["dashboard", "0", "1", "2", "review"]:
-                    return
-
-                # Only feature viewer (step 4) needs external video loading
-                if step_id == "4":
-                    widget_has_video = (
-                        hasattr(widget, 'video_layer') and
-                        widget.video_layer is not None and
-                        hasattr(widget, 'video_path') and
-                        widget.video_path is not None
-                    )
-
-                    if not widget_has_video and state.active_video_path:
-                        print(f"[MouseReach]   Loading active video into {step_id}: {state.active_video_path.name}")
-                        state.load_active_video_into_widget(step_id)
-                break
-
-    # Connect visibility changed signal for each dock widget
-    for dw in dock_widgets:
-        dw.visibilityChanged.connect(lambda visible, d=dw: on_tab_changed(d, visible))
-
-    if not widgets_loaded:
+    if not tabs:
         print("\nNo tools could be loaded!")
         print("Make sure MouseReach is installed:")
         print("  pip install -e /path/to/MouseReach")
         return
 
-    print(f"\nLoaded {len(widgets_loaded)} tool(s)")
+    print(f"\n{len(tabs)} tabs ready; each one opens when you first click it")
+
+    # For tests and diagnostics: what this launch built.
+    global last_launch
+    last_launch = {"viewer": viewer, "state": state, "tabs": tabs}
 
     # Print keyboard shortcuts
     print("\n" + "=" * 50)

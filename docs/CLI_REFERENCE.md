@@ -127,6 +127,20 @@ KEY DESIGN DECISIONS
    algorithm's JSON files in place, is retired (see review/retired_saves.py):
    a re-run erased its corrections and the watcher never read them.
 
+5. START-UP: the window opens with every tab present but only the first one
+   (the dashboard) built. Any other tab holds a one-line note and builds --
+   imports its tool's modules and does its start-up reads (folder scans, queue
+   counts, version and settings files) -- the first time it is shown; the GT
+   Tool tab also brings the pipeline index (the saved list of videos per
+   stage) up to date then. A tab that cannot be built says why in its place.
+   The dashboard counts the pipeline folders when it is shown, so with it as
+   the first tab that count runs at launch.
+
+6. PANEL WIDTH: every tab is meant to be readable at the side panel's default
+   width (a third of the window) with no horizontal scroll bar: text wraps, a
+   long caption is shortened (the whole sentence is in its tooltip or a "?"
+   button), drop-downs do not widen to their longest entry (ui/panel_fit.py).
+
 ENTRY POINTS
 ------------
 This file provides these CLI commands (defined in pyproject.toml):
