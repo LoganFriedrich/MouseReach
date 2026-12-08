@@ -29,6 +29,7 @@ import os
 from datetime import datetime
 from dataclasses import asdict
 
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QProgressBar, QGroupBox, QListWidget, QMessageBox,
@@ -633,6 +634,7 @@ class ReachAnnotatorWidget(QWidget):
             return
         self._load_video_from_path(Path(path))
 
+    @busy_during("loading a video")
     def _load_video_from_path(self, video_path: Path):
         """Load video and associated files from a path (for CLI/programmatic use)."""
         self.video_path = video_path
@@ -2054,6 +2056,7 @@ class ReachAnnotatorWidget(QWidget):
         self.status_label.setText(f"Progress saved @ seg {self.current_segment}, frame {current_frame}")
         show_info(f"Progress saved - segment {self.current_segment}, frame {current_frame}")
     
+    @busy_during("saving reaches")
     def _save_validated(self):
         """Save as validated and mark complete.
 
@@ -2129,6 +2132,7 @@ class ReachAnnotatorWidget(QWidget):
         self.status_label.setText(f"Validated: {video_id} ({changes_text})")
         show_info(f"Saved validated reaches ({changes_text})")
 
+    @busy_during("saving ground truth")
     def _save_ground_truth(self):
         """Save as ground truth for algorithm development.
 

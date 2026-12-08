@@ -19,6 +19,7 @@ Install as plugin:
 from pathlib import Path
 from typing import Optional
 import threading
+from mousereach.ui.idle_guard import BusyThread
 
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
@@ -267,7 +268,8 @@ class VideoPrepWidget(QWidget):
         self.status_label.setText("Processing...")
 
         # Run in background thread
-        self.worker_thread = threading.Thread(target=self._crop_worker)
+        self.worker_thread = BusyThread(target=self._crop_worker,
+                                        reason="cropping videos")
         self.worker_thread.start()
 
     def _crop_worker(self):

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Optional
 import json
 
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QProgressBar, QGroupBox, QTabWidget, QScrollArea,
@@ -468,6 +469,7 @@ class UnifiedReviewWidget(QWidget):
         """Load a video through the browse dialog."""
         self._browse_for_video()
 
+    @busy_during("loading a video")
     def _load_video_from_path(self, video_path: Path):
         """Load video and initialize the first tab."""
         import cv2

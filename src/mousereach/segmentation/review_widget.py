@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import List, Optional
 import json
 
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QProgressBar, QGroupBox, QListWidget, QMessageBox,
@@ -494,6 +495,7 @@ class BoundaryReviewWidget(QWidget):
 
         self._load_video_from_path(Path(path))
 
+    @busy_during("loading a video")
     def _load_video_from_path(self, video_path: Path):
         """Load video, DLC data, and algorithm boundaries from a path."""
         import cv2
@@ -1251,6 +1253,7 @@ class BoundaryReviewWidget(QWidget):
         """Save as validated output (for pipeline use)."""
         self._save_validated()
     
+    @busy_during("saving boundaries")
     def _save_validated(self):
         """Save the corrected boundaries as a PERSON'S cuts.
 
@@ -1421,6 +1424,7 @@ class BoundaryReviewWidget(QWidget):
         show_info(f"Saved as a person's cuts ({changes_text})." + rerun + released)
         return True
 
+    @busy_during("saving ground truth")
     def _save_ground_truth(self):
         """Save as ground truth (for dev/accuracy measurement only).
 
