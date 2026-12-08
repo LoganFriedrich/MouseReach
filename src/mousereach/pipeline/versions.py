@@ -182,28 +182,103 @@ def get_current_versions(nas_root: Path = None, strict: bool = False) -> dict:
 
 
 def compatible_versions_of(declared: dict, component: str) -> set:
-    """The versions of ``component`` whose outputs count as current beside the
-    declared one: the declaration's ``compatible_versions`` list, plus what the
-    running code itself guarantees (the segmenter: its own version and the
-    versions of the segmenter it replaced,
-    segmentation.core.engine.COMPATIBLE_SEGMENTER_VERSIONS).
+    """The versions of ``component`` a declaration (or the code) names EXPLICITLY as acceptable beside the current one: the declaration's ``compatible_versions`` list,
+    plus the versions of the segmenter it replaced that the running code guarantees (segmentation.core.engine.COMPATIBLE_SEGMENTER_VERSIONS). Never raises.
 
-    WHY the code adds its own: a video already segmented -- held in a queue,
-    waiting for hand scores, or filed -- must not be re-cut or re-run because
-    the segmenter's version moved, and that must not depend on someone editing
-    the declaration before the new code runs, or at all (the other order
-    re-cuts every returning video and voids the answers on it): with the
-    declaration still naming the old segmenter, a file cut by this code is
-    current. Never raises."""
+    Whether an existing output is acceptable is NOT decided from this list alone: see version_acceptable (a floor, not an exact match)."""
     out = {str(v) for v in (((declared or {}).get('compatible_versions') or {}).get(component) or [])}
     if component == 'segmenter':
         try:
-            from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS, segmenter_version
+            from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS
             out |= {str(v) for v in COMPATIBLE_SEGMENTER_VERSIONS}
-            out.add(str(segmenter_version()))
         except Exception:
             pass
     return out
+
+
+# ---------------------------------------------------------------------------
+# Is a step's existing output acceptable? A floor, not an exact match.
+# ---------------------------------------------------------------------------
+# THE RULE (every step's version check asks version_acceptable: the resume rules,
+# a review return, a restored hold, the version scan's view of an unfiled video
+# and the manifest comparison): an output is accepted when the version that made
+# it is AT LEAST the step's floor and is not on the step's rejected list; only an
+# older (or rejected, or unreadable) output is redone. No match with the declared
+# current version is needed, so code newer than the declaration file knows is
+# always accepted and a forgotten declaration re-runs nothing.
+#   floor    "minimum_versions": {"segmenter": "2.2.3"} beside "versions" in
+#            pipeline_versions.json. Where none is declared for a step: the oldest
+#            version the earlier rules accepted for it -- the declared current
+#            version, any "compatible_versions" entry, and for the segmenter the
+#            versions the code guarantees. It never rises by itself when the code's
+#            version rises.
+#   rejected "rejected_versions": {"segmenter": ["3.0.1"]}: a version known to give
+#            wrong results; its outputs are redone although they are above the floor.
+# Versions are compared as versions (3.0.0 > 2.2.10 > 2.2.4), by their numeric part
+# ("2.17.0-dev" is 2.17.0); one that cannot be read is older than every floor.
+# This only decides what is reused: a filed video stays final, nothing here re-runs it.
+
+_VERSION_RX = None
+
+
+def parse_version(value):
+    """The numeric part of a version as a tuple of ints ("v2.17.0-dev" -> (2, 17, 0)), or None when it has none."""
+    global _VERSION_RX
+    import re
+    if _VERSION_RX is None:
+        _VERSION_RX = re.compile(r'^\s*[vV]?(\d+(?:\.\d+)*)')
+    m = _VERSION_RX.match(str(value if value is not None else ''))
+    return tuple(int(x) for x in m.group(1).split('.')) if m else None
+
+
+def compare_versions(a, b):
+    """-1, 0 or 1 as version ``a`` is older than, equal to or newer than ``b`` (trailing zeros do not count: 3.0 == 3.0.0); None when either cannot be read."""
+    pa, pb = parse_version(a), parse_version(b)
+    if pa is None or pb is None:
+        return None
+    n = max(len(pa), len(pb))
+    pa, pb = pa + (0,) * (n - len(pa)), pb + (0,) * (n - len(pb))
+    return (pa > pb) - (pa < pb)
+
+
+def floor_of(declared: dict, component: str):
+    """The floor of ``component`` as a version string, or None when there is none to be had (nothing declared). See THE RULE above."""
+    declared = declared or {}
+    own = (declared.get('minimum_versions') or {}).get(component)
+    if own is not None and parse_version(own) is not None:
+        return str(own)
+    candidates = [((declared.get('versions') or {}).get(component))]
+    candidates += list(((declared.get('compatible_versions') or {}).get(component)) or [])
+    if component == 'segmenter':
+        try:
+            from mousereach.segmentation.core.engine import COMPATIBLE_SEGMENTER_VERSIONS
+            candidates += list(COMPATIBLE_SEGMENTER_VERSIONS)
+        except Exception:
+            pass
+    readable = [str(c) for c in candidates if c is not None and parse_version(c) is not None]
+    if not readable:
+        return None
+    oldest = readable[0]
+    for c in readable[1:]:
+        if compare_versions(c, oldest) == -1:
+            oldest = c
+    return oldest
+
+
+def version_acceptable(declared: dict, component: str, have) -> bool:
+    """May an output made by version ``have`` of ``component`` be kept? (THE RULE above.) Never raises."""
+    try:
+        if parse_version(have) is None:
+            return False                                  # unreadable: older than the floor
+        for bad in (((declared or {}).get('rejected_versions') or {}).get(component)) or []:
+            if compare_versions(have, bad) == 0 or str(have) == str(bad):
+                return False
+        floor = floor_of(declared, component)
+        if floor is None:
+            return True                                   # nothing declared to hold it to
+        return compare_versions(have, floor) in (0, 1)
+    except Exception:
+        return False
 
 
 def update_current_versions(updates: dict, nas_root: Path = None,
@@ -379,7 +454,7 @@ def compare_manifest_to_current(manifest: dict, current: dict) -> dict:
     # cannot be certified as current at every step.
     from mousereach.pipeline.manifest import TRACKED_STAGES, NOT_A_VERSION
 
-    # Versions declared compatible with the current one do NOT stale a video.
+    # A version at or above the stage's floor does NOT stale a video (version_acceptable).
     # WHY: a version bump whose output is identical for non-pathological
     # videos (a bugfix that only changes broken cases, with the few affected
     # videos re-marked by hand) must not mark the whole corpus outdated. That
@@ -396,9 +471,9 @@ def compare_manifest_to_current(manifest: dict, current: dict) -> dict:
         if manifest_v in NOT_A_VERSION:
             result['is_current'] = False
             result['unrecorded_components'].append(stage)
-        elif manifest_v != current_v:
-            if str(manifest_v) in compatible_versions_of(current, stage):
-                result['compat_used'].append(stage)
+        elif manifest_v != current_v or not version_acceptable(current, stage, manifest_v):     # (a rejected version is stale even when it is the declared one)
+            if version_acceptable(current, stage, manifest_v):
+                result['compat_used'].append(stage)       # kept although it is not the declared version (at or above the floor)
                 continue
             result['is_current'] = False
             result['stale_components'].append(stage)
