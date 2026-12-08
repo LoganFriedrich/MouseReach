@@ -35,6 +35,15 @@ NEW_CUTS = [0, 100, 200, 300]     # the segmenter's new cuts: pellet 1 unmoved, 
 BEFORE = "2020-03-01T09:00:00"
 
 
+@pytest.fixture(autouse=True)
+def _no_index_writes(monkeypatch):
+    """save_segmentation updates the pipeline index; a test never writes this machine's real one"""
+    import mousereach.index as index
+    monkeypatch.setattr(index.PipelineIndex, "load", lambda self: None, raising=False)
+    monkeypatch.setattr(index.PipelineIndex, "save", lambda self: None, raising=False)
+    monkeypatch.setattr(index.PipelineIndex, "record_file_created", lambda self, *a, **k: None, raising=False)
+
+
 def _diag(cuts):
     n = len(cuts)
     return SegmentationDiagnostics(
@@ -159,10 +168,15 @@ def test_an_answer_given_after_the_recut_stands(tmp_path, segment):
     assert io.answered_segments(doc, io.segments_from_segmentation(seg)) == {1, 2}
 
 
-def test_unreadable_earlier_cuts_void_every_earlier_answer(tmp_path, segment):
+def test_unreadable_earlier_cuts_are_a_broken_step_and_nothing_is_cut_over_them(tmp_path, monkeypatch):
+    # what the file holds cannot be told (it may be a person's cuts): the step fails and is retried, the file stays as it is, and no answer is voided
     work = _folder(tmp_path / "work", seg_text="{ not json")
-    seg = segment(NEW_CUTS, work)
-    assert io.answered_segments(_review(work), io.segments_from_segmentation(seg)) == set()
+    calls = []
+    monkeypatch.setattr(segb.engine, "run_segmenter", lambda *a, **k: calls.append(a))
+    result = segb.process_single(work / f"{VID}DLC_x.h5")
+    assert result["success"] is False and result["error_kind"] == segb.ERROR_INFRASTRUCTURE
+    assert calls == [] and (work / f"{VID}_segments.json").read_text(encoding="utf-8") == "{ not json"
+    assert io.answered_segments(_review(work), None) != set()           # the person's answers are where they were
 
 
 def test_bring_current_passes_the_filed_cuts(tmp_path, segment):

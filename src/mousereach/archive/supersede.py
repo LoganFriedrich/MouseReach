@@ -209,15 +209,19 @@ def is_outcome_free_tray(video_id: str) -> bool:
 
 def is_human_cuts(path) -> bool:
     """True when ``path`` is a segments file whose cuts a person set
-    (``boundary_source: "human"``, the fixer's mark; the same test as
-    review.causal_review_io.segmentation_is_human). An unreadable file is not
+    (``boundary_source: "human"``, the fixer's mark) or confirmed as they stand
+    (``cuts_confirmed``): the same test as
+    review.causal_review_io.cuts_taken_as_made. An unreadable file is not
     taken for a person's: it is reported by whoever reads it."""
     import json
     try:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception:
         return False
-    return isinstance(doc, dict) and doc.get("boundary_source") == "human"
+    if not isinstance(doc, dict):
+        return False
+    from mousereach.review.causal_review_io import cuts_taken_as_made
+    return cuts_taken_as_made(doc)
 
 
 def _load_manifest(source_dir: Path, video_id: str) -> Optional[dict]:

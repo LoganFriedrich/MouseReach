@@ -228,7 +228,8 @@ def is_machine_output(video_id: str, name: str) -> bool:
 # ``validation_status`` 'validated'; the re-segmentation fixer
 # ``boundary_source`` 'human'; the reach and outcome reviews and the ground-
 # truth tool ``human_verified`` / ``human_corrected`` (per segment or per
-# reach) and 'validated'; ``triage_cleared`` comes from
+# reach) and 'validated'; ``cuts_confirmed`` (a person's word that the cuts
+# stand as they are) is written by the cut-confirming tool; ``triage_cleared`` comes from
 # mousereach-resolve-triage-from-gt and from the triage-clearing tool. That
 # tool is retired and writes nothing now; its mark is still read because
 # files it saved before it was retired may carry it. The
@@ -239,7 +240,7 @@ def is_machine_output(video_id: str, name: str) -> bool:
 # made again by the pipeline, so a copy of a person's mark in one of those is
 # not the person's work itself.
 _PERSON_FLAGS = ("human_verified", "human_corrected", "triage_cleared")
-_REVIEWED_IN_PLACE = ("_segments.json", "_reaches.json", "_pellet_outcomes.json")
+_REVIEWED_IN_PLACE = ("_segments.json", "_reaches.json", "_pellet_outcomes.json", "_reach_assignments.json")
 
 
 def _holds_a_persons_mark(doc) -> bool:
@@ -253,6 +254,9 @@ def _holds_a_persons_mark(doc) -> bool:
             if d.get("validation_status") == "validated":
                 return True
             if d.get("boundary_source") == "human":
+                return True
+            confirmed = d.get("cuts_confirmed")           # a person confirmed the cuts as they stand
+            if isinstance(confirmed, dict) and confirmed.get("by"):
                 return True
             if any(d.get(k) is True for k in _PERSON_FLAGS):
                 return True

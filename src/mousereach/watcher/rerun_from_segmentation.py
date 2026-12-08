@@ -24,7 +24,11 @@ The bundle's review travels with it. A marker file (``<video>_rerun_from_segment
 re-cut record to keep the answers by their FRAMES (causal_review_io.SEGMENTER_RECUT_BY_FRAMES_KEY) and takes the marker away. Every reader then applies each answer to
 the stretch its frames fall in (causal_review_io.index_review_by_segment: the pellet number on the answer is not evidence). An answer whose frames no longer fall in one
 stretch of the new cuts stays in the review file as a record and its pellet is asked again (causal_review_io.recut_voided_segments; the gate flags it and sends the
-video to triage). A person's cuts are never replaced: a video whose cuts a person made keeps them and is run from there on.
+video to triage). Only an answer follows its frames on the new cuts: a PERSON'S WORK in the other files is never replaced. A bundle whose segments file is a
+person's cuts (``boundary_source: human``) or carries ``cuts_confirmed``, or whose reach, outcome or assignment file carries a person's mark (the tool's own
+``review_routing.is_person_file``), or one of those files cannot be read, is refused before anything moves, with the reason named per video. For a bundle that is
+taken back, a copy of every output file the run replaces is kept first in the folder the segmentation fixer keeps what a person's cuts replace (``_archived`` beside
+the review queues, ``segmentation_before_rerun_<time>``); when the copy cannot be kept nothing is moved.
 
 THE COMMAND AND THE BUTTON ARE ONE FUNCTION
 -------------------------------------------
@@ -114,6 +118,62 @@ def refusal(video_id: str, db) -> Optional[str]:
     held = review_claims.holder(bundle)
     if held:
         return "%s is open in a review window (%s); close it there first" % (video_id, held)
+    work = persons_work(bundle, video_id)
+    if work:
+        return ("%s holds a person's work, which a re-run from segmentation would replace, so nothing was done (%s). Finish it from the Review Queues tab instead: the review "
+                "tools keep a person's cuts and marks." % (video_id, "; ".join(work)))
+    return None
+
+
+# The files the run replaces: the machine outputs of the video (archive.supersede._ALGO_SUFFIXES); the person's own files, the video and the pose are never among them.
+PERSONS_WORK_FILES = ("_segments.json", "_reaches.json", "_pellet_outcomes.json", "_reach_assignments.json")
+
+
+def _why_a_persons_file(path: Path) -> str:
+    """In words: what makes this file a person's (it is one: review_routing.is_person_file)."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return "it cannot be read (%s), so what it holds cannot be told" % e
+    from mousereach.review.causal_review_io import cuts_confirmed, segmentation_is_human
+    if isinstance(doc, dict) and segmentation_is_human(doc):
+        return "its cuts were set by a person"
+    if isinstance(doc, dict) and cuts_confirmed(doc):
+        return "its cuts were confirmed by a person"
+    return "a person's check or correction is saved in it"
+
+
+def persons_work(bundle, video_id: str) -> List[str]:
+    """One sentence per file of the bundle that holds a person's work the re-run would replace (``PERSONS_WORK_FILES``); empty when there is none. Reads only."""
+    from mousereach.watcher.review_routing import is_person_file
+    out = []
+    for suffix in PERSONS_WORK_FILES:
+        p = Path(bundle) / ("%s%s" % (video_id, suffix))
+        if p.is_file() and is_person_file(p, video_id):
+            out.append("%s: %s" % (p.name, _why_a_persons_file(p)))
+    return out
+
+
+def _keep_copy_of_outputs(bundle: Path, video_id: str, processing_dir) -> Optional[str]:
+    """Copy every output file of the bundle that the run replaces into the archive folder (review/hand_cuts.archive_dir_for). None on success, else why not
+    (a file that could not be copied, or whose copy is not the same size); then nothing has been moved."""
+    import shutil
+    from mousereach.archive.supersede import _ALGO_SUFFIXES
+    from mousereach.review.hand_cuts import archive_dir_for
+    files = [Path(bundle) / ("%s%s" % (video_id, s)) for s in _ALGO_SUFFIXES]
+    files = [f for f in files if f.is_file()]
+    if not files:
+        return None
+    dest = archive_dir_for(Path(processing_dir) / ("%s_segments.json" % video_id), kind="segmentation_before_rerun")
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            shutil.copy2(f, dest / f.name)
+            if (dest / f.name).stat().st_size != f.stat().st_size:
+                raise OSError("the copy of %s is not the same size" % f.name)
+    except Exception as e:
+        return ("%s: a copy of its output files could not be kept in %s (%s); the run would replace them, so nothing was moved. Make room or fix the folder, then run "
+                "it again." % (video_id, dest, e))
     return None
 
 
@@ -135,6 +195,9 @@ def take_back(video_id: str, db, processing_dir) -> Optional[str]:
     if why:
         return why
     bundle = Path(Paths.TRIAGE_REVIEW) / video_id
+    why = _keep_copy_of_outputs(bundle, video_id, processing_dir)
+    if why:
+        return why
     marker = _write_marker(bundle, video_id)         # inside the bundle: it moves with the files, all or nothing
     ok = False
     try:

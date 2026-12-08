@@ -197,11 +197,13 @@ def invalidate_stale_downstream(seg_path, video_stem, archive_dir):
     return removed
 
 
-def archive_dir_for(seg_path) -> Path:
+def archive_dir_for(seg_path, kind: str = "segmentation_before_human_fix") -> Path:
     """The dated folder a save copies the replaced files into.
 
     The segmentation fixer's place: ``<Processing>/_archived/
-    segmentation_before_human_fix_<time>``, where ``<Processing>`` is the
+    segmentation_before_human_fix_<time>`` (``kind`` names the first part: a
+    re-run from the segmentation step keeps what it replaces under
+    ``segmentation_before_rerun_<time>``, in the same place), where ``<Processing>`` is the
     shared Processing folder that holds the review queues. WHY the same
     place for every editor: one place to look for what a person's cuts
     replaced, and no new folder kind in the lab's tree. A machine with no
@@ -209,7 +211,7 @@ def archive_dir_for(seg_path) -> Path:
     file instead. "_archived" folders are never read as live outputs
     (pipeline/analyzed_tree.SUPERSEDED_DIR_NAMES).
     """
-    stamp = "segmentation_before_human_fix_%s" % datetime.now().strftime("%Y%m%d_%H%M%S")
+    stamp = "%s_%s" % (kind, datetime.now().strftime("%Y%m%d_%H%M%S"))
     root = None
     try:
         from mousereach.config import Paths

@@ -212,34 +212,52 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
 
     # A human-corrected segmentation is a fact about the video, not a stale
     # algo output. The fix-segmentation tool (deep review) writes
-    # boundary_source: "human" when a person set the cuts by hand; re-running
-    # the segmenter over it would throw the correction away and regenerate the
-    # very boundaries the human just fixed. Boundaries are frame indices, so
+    # boundary_source: "human" when a person set the cuts by hand, and a person
+    # who confirms the cuts as they stand writes cuts_confirmed; re-running
+    # the segmenter over either would throw the person's word away and regenerate
+    # the very boundaries the human just fixed. Boundaries are frame indices, so
     # they stay valid across pose-model changes too -- preserve unconditionally.
+    #
+    # A segments file that exists but cannot be read is NOT a reason to cut the
+    # video again: what it holds cannot be told, and it may be a person's cuts.
+    # That is a broken step (the share, a lock, a damaged file), not a fact about
+    # the video: the result says infrastructure, the step fails and is retried,
+    # and the file is left as it is.
     if output_path.exists():
         try:
-            with open(output_path, 'r') as f:
-                existing = json.load(f)
-            if existing.get('boundary_source') == 'human':
-                _consume_marker()       # a person's cuts are final: nothing is re-cut
-                # A person's cuts are kept -- unless the video's ground truth
-                # holds newer cuts a person determined (_ground_truth_cuts).
-                applied = _ground_truth_cuts(output_path, video_id)
-                if applied:
-                    return dict(applied, dlc_path=dlc_path)
-                return {
-                    'video_name': video_id,
-                    'status': 'good',
-                    'n_boundaries': len(existing.get('boundaries', [])),
-                    'interval_cv': 0.0,
-                    'anomalies': [],
-                    'output_file': str(output_path),
-                    'dlc_path': dlc_path,
-                    'success': True,
-                    'preserved_human_boundaries': True,
-                }
-        except Exception:
-            pass  # unreadable file -> fall through and re-segment
+            existing = json.loads(output_path.read_text(encoding="utf-8"))
+            if not isinstance(existing, dict):
+                raise ValueError("the file does not hold a segmentation")
+        except Exception as e:
+            return {
+                'video_name': video_id,
+                'status': 'failed',
+                'error': ("the segments file %s exists but cannot be read (%s); it is left as it is and the "
+                          "video is not cut again over it" % (output_path.name, e)),
+                'error_kind': ERROR_INFRASTRUCTURE,
+                'output_file': str(output_path),
+                'dlc_path': dlc_path,
+                'success': False,
+            }
+        from mousereach.review.causal_review_io import cuts_taken_as_made
+        if cuts_taken_as_made(existing):
+            _consume_marker()       # a person's cuts are final: nothing is re-cut
+            # A person's cuts are kept -- unless the video's ground truth
+            # holds newer cuts a person determined (_ground_truth_cuts).
+            applied = _ground_truth_cuts(output_path, video_id)
+            if applied:
+                return dict(applied, dlc_path=dlc_path)
+            return {
+                'video_name': video_id,
+                'status': 'good',
+                'n_boundaries': len(existing.get('boundaries', [])),
+                'interval_cv': 0.0,
+                'anomalies': [],
+                'output_file': str(output_path),
+                'dlc_path': dlc_path,
+                'success': True,
+                'preserved_human_boundaries': True,
+            }
 
     try:
         run = engine.run_segmenter(dlc_path, video_path)
