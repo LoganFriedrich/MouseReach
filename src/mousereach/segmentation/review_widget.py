@@ -921,52 +921,22 @@ class BoundaryReviewWidget(QWidget):
             self._update_anomaly_list()
             return
         
-        # No pre-computed file - run the segmenter the tool uses everywhere
-        # (segmentation.core.engine: the same one the segmentation step runs). It
-        # reads the video as well as the pose and takes minutes, so the window says
-        # so; a video it leaves to a person still shows the cuts it placed.
+        # No pre-computed file. The segmenter takes minutes (a worker process
+        # of its own, segmentation.core.engine) and this window's thread is the
+        # screen: running it here froze the window for the whole time, and a
+        # person's marks made meanwhile could not be told from the new cuts. So
+        # it is NOT run in this window: the person is told which tool cuts the
+        # video, and the window shows the fallback below, which is not a result.
+        self.status_label.setText("No segments file yet: cut this video first (see the message)")
         try:
-            from mousereach.segmentation.core import engine
-
-            print("No pre-computed segments found, running the segmenter (this takes a few minutes)...")
-            self.status_label.setText("Segmenting the video (a few minutes)...")
-            run = engine.run_segmenter(
-                self.dlc_path,
-                self.video_path if str(self.video_path).lower().endswith(".mp4") else None)
-            boundaries, diag = run.boundaries, run.diagnostics
-            self.boundaries = list(boundaries)
-            if run.to_a_person:
-                from napari.utils.notifications import show_warning
-                show_warning("The segmenter left this to you: " + "; ".join(run.to_a_person)[:300])
-
-            confidence = np.mean(diag.boundary_confidences) if diag.boundary_confidences else 0.0
-            n_anomalies = len(diag.anomalies)
-
-            status = f"Computed: {diag.n_primary_candidates} detections, conf={confidence:.2f}"
-            if n_anomalies > 0:
-                status += f", {n_anomalies} anomalies"
-            self.status_label.setText(status)
-
-            # Load anomalies from diagnostics
-            self.anomalies = diag.anomalies
-            self.anomaly_annotations = {}
-
-            if diag.anomalies:
-                from napari.utils.notifications import show_warning
-                for a in diag.anomalies[:3]:
-                    show_warning(a)
-
-            self._update_bounds_list()
-            self._update_anomaly_list()
-            return
-            
-        except ImportError:
+            from napari.utils.notifications import show_warning
+            show_warning("This video has no segments file, and the segmenter is not run inside this window "
+                         "(it takes minutes). Cut it first with 'Run chosen videos...' on the Run Pipeline tab "
+                         "(or mousereach-segment), then open it here again. The evenly spaced cuts shown now "
+                         "are not a result: do not save them.")
+        except Exception:
             pass
-        except Exception as e:
-            print(f"Robust segmenter failed: {e}")
-            import traceback
-            traceback.print_exc()
-        
+
         # Fallback: try old segments file
         seg_files = list(self.video_path.parent.glob(f"{self.video_path.stem}*_segments.json"))
         

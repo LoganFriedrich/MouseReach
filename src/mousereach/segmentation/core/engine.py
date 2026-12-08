@@ -213,15 +213,33 @@ def kill_tree(proc) -> None:
         pass
 
 
+def _worker_env() -> dict:
+    """the environment of a worker: this process's, with the math libraries' thread pools capped as the package caps them (mousereach/__init__.py: it sets these
+    defaults on import, an explicit setting wins), so a worker started from any process is capped too"""
+    env = dict(os.environ)
+    for var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+        env.setdefault(var, "8")
+    return env
+
+
 def run_in_worker(video_path, pose_path, time_limit_s=DEFAULT_TIME_LIMIT_S, priority="idle", progress=None, poll_s=0.25):
     """Start the worker on one video, wait for it under the time limit, return its SegmentResult.
 
+    The worker is told which process started it (``--parent-pid``) and ends itself when that process is gone. Its temporary folder is removed however the call ends.
     Raises SegmenterUnavailable when the worker could not be started, ran past the limit (it is ended, with its children), died, or left no result."""
+    import shutil
     from . import records
     video_path, pose_path = Path(video_path), Path(pose_path)
     out_dir = Path(tempfile.mkdtemp(prefix="segworker_"))
+    try:
+        return _run_in_worker(video_path, pose_path, out_dir, time_limit_s, priority, progress, poll_s, records)
+    finally:
+        shutil.rmtree(str(out_dir), ignore_errors=True)
+
+
+def _run_in_worker(video_path, pose_path, out_dir, time_limit_s, priority, progress, poll_s, records):
     result_path = out_dir / "result.json"
-    cmd = worker_command() + [str(video_path), str(pose_path), str(result_path), "--priority", priority]
+    cmd = worker_command() + [str(video_path), str(pose_path), str(result_path), "--priority", priority, "--parent-pid", str(os.getpid())]
     kw = {}
     if os.name == "nt":
         kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
@@ -229,7 +247,7 @@ def run_in_worker(video_path, pose_path, time_limit_s=DEFAULT_TIME_LIMIT_S, prio
         kw["start_new_session"] = True
     t0 = time.time()
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", **kw)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=_worker_env(), **kw)
     except OSError as e:
         raise SegmenterUnavailable("the segmenter worker could not be started (%s)" % e)
     tail = deque(maxlen=40)
@@ -250,16 +268,20 @@ def run_in_worker(video_path, pose_path, time_limit_s=DEFAULT_TIME_LIMIT_S, prio
     th = threading.Thread(target=_pump, daemon=True)
     th.start()
     timed_out = False
-    while proc.poll() is None:
-        if time.time() - t0 > time_limit_s:
-            timed_out = True
-            kill_tree(proc)
-            break
-        time.sleep(poll_s)
     try:
-        proc.wait(timeout=60)
-    except Exception:
-        kill_tree(proc)
+        while proc.poll() is None:
+            if time.time() - t0 > time_limit_s:
+                timed_out = True
+                kill_tree(proc)
+                break
+            time.sleep(poll_s)
+        try:
+            proc.wait(timeout=60)
+        except Exception:
+            kill_tree(proc)
+    except BaseException:
+        kill_tree(proc)         # this call is being ended (a stop, an interrupt): the worker is not left to finish alone
+        raise
     th.join(timeout=5)
     seconds = time.time() - t0
     said = "\n".join(tail)
@@ -275,12 +297,6 @@ def run_in_worker(video_path, pose_path, time_limit_s=DEFAULT_TIME_LIMIT_S, prio
     if res.video_id != video_path.stem:
         raise SegmenterUnavailable("the segmenter worker answered for %r, not %r" % (res.video_id, video_path.stem))
     res.seconds = {"total": round(seconds, 1)}
-    try:
-        for p in out_dir.iterdir():
-            p.unlink()
-        out_dir.rmdir()
-    except OSError:
-        pass
     return res
 
 
