@@ -336,10 +336,8 @@ def rebuild_index(index: "PipelineIndex", progress_callback: Callable = None) ->
         "errors": [],
     }
 
-    # Clear existing data
-    index._data = index._empty_index()
-    index._loaded = True
-    index._dirty = True
+    # Clear existing data; the save below replaces the whole file.
+    index.start_over()
 
     total_stages = len(index.STAGES)
 
