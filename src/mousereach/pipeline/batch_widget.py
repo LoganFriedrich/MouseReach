@@ -529,7 +529,8 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self._chosen_log.append(f"Re-running {len(ids)} triage video(s) from segmentation...")
         self.chosen_btn.setEnabled(False)
         self.rerun_btn.setEnabled(False)
-        self._chosen_thread = threading.Thread(target=_work, daemon=True, name="rerun-from-segmentation")
+        self._chosen_thread = BusyThread(target=_work, daemon=True, name="rerun-from-segmentation",
+                                          reason="re-running videos from segmentation")
         self._chosen_thread.start()
 
     def _chosen_finished(self):
