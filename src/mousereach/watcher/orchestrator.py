@@ -57,6 +57,7 @@ QC_RESTARTED = "restarted_from_recrop"
 from mousereach.watcher.work_priority import load_lab_policy, LAB_PRIORITY_HINT
 from mousereach.config import (
     DEFAULT_DRAIN_SECONDS, drain_seconds_from,
+    DEFAULT_PIPELINE_LANES, pipeline_lanes_from,
     Paths, WatcherConfig, require_processing_root, parse_tray_type,
     get_video_id, AnimalID, is_outcome_free_tray
 )
@@ -7561,6 +7562,384 @@ class ProcessingOrchestrator(BaseOrchestrator):
             getattr(self.config, 'drain_seconds', DEFAULT_DRAIN_SECONDS), warn=False)
 
     # =========================================================================
+    # PIPELINE LANES (watcher.pipeline_lanes; the design is in watcher/lanes.py)
+    #
+    # With 1 lane (the default) nothing here does anything: the drain is
+    # BaseOrchestrator._drain_ready_work, every item runs in this process, and
+    # _held_by_lanes is always empty, so every pick is what it always was.
+    # With N > 1, the 'pipeline' and 'archive' items -- the first of a cycle
+    # and every one of its drain -- run in up to N lane processes at once;
+    # this process keeps the pick, the scan, intake and the re-runs of filed
+    # videos, and the in-memory notes the pick reads.
+    # =========================================================================
+
+    # True only in a lane's own process (lanes.LaneWorkerOrchestrator).
+    _is_lane_worker = False
+
+    def _pipeline_lanes(self) -> int:
+        """watcher.pipeline_lanes in force: 1 when unset, and 1 for good after
+        a lane could not even start (_lane_event says why)."""
+        if getattr(self, '_lanes_off_because', None):
+            return 1
+        return pipeline_lanes_from(
+            getattr(getattr(self, 'config', None), 'pipeline_lanes', DEFAULT_PIPELINE_LANES),
+            warn=False)
+
+    def _held_by_lanes(self) -> set:
+        """Videos no pick may offer now: those a lane holds, and those whose
+        lane died under them in this drain (_lane_event). Empty with 1 lane."""
+        pool = getattr(self, '_lane_pool_', None)
+        held = set(getattr(self, '_lane_skip', None) or ())
+        if pool is not None:
+            held |= pool.held_ids()
+        return held
+
+    def _lane_pool(self):
+        """The lanes, started on first use and kept for the watcher's life."""
+        pool = getattr(self, '_lane_pool_', None)
+        if pool is None:
+            from mousereach.watcher import lanes
+            n = self._pipeline_lanes()
+            pool = lanes.LanePool(n, {
+                "paths": lanes.paths_snapshot(),
+                "config": self.config,
+                "db_path": str(self.db.db_path),
+                "log_level": logging.getLogger().getEffectiveLevel(),
+                # Tests only: run in each lane before it starts (their guards).
+                "worker_setup": getattr(self, '_lane_worker_setup', None),
+                "after_item": getattr(self, '_lane_after_item', None),
+            })
+            self._lane_pool_ = pool
+            logger.info("Pipeline lanes: up to %d video(s) at once through the pipeline "
+                        "and filing, each in its own process", n)
+        return pool
+
+    def _lane_submit(self, pool, work: dict) -> bool:
+        """Hand ``work`` to a free lane with the video's notes (lanes.py).
+        False when no lane process could be started for it: the item was not
+        started (it is picked again), and lanes are switched off."""
+        from mousereach.watcher import lanes
+        self._begin_work(work)
+        try:
+            pool.submit(work, lanes.video_state_of(self, work['id']))
+            return True
+        except Exception as e:
+            self._lanes_off_because = str(e)
+            logger.error("A pipeline lane could not be started for %s %s (%s); lanes are "
+                         "OFF until the watcher is restarted, every item runs here, one "
+                         "at a time. The item was not started.",
+                         work.get('type'), work.get('id'), e)
+            self._end_work(work, False)
+            return False
+
+    def _lane_event(self, event: dict) -> dict:
+        """Take over what a lane reports. Returns {'work', 'accomplished',
+        'error', 'seconds', 'counted'}; 'counted' False for an event that was
+        not an item's end (a lane that could not start)."""
+        from mousereach.watcher import lanes
+        kind = event.get("kind")
+        task = event.get("task") or {}
+        work = task.get("work") or {}
+        vid = work.get("id")
+        out = {"work": work, "accomplished": False, "error": None,
+               "seconds": float(event.get("seconds") or 0.0), "counted": True}
+        if kind == "done":
+            before = (getattr(self, '_score_waits', None) or {}).get(vid)
+            lanes.put_video_state(self, vid, event.get("state") or {})
+            after = self._score_waits.get(vid)
+            dirty = set(event.get("dirty") or ())
+            # The attention lists have one writer: this process (lanes.py).
+            if "score" in dirty or before != after:
+                self._write_score_attention()
+            if "pose" in dirty:
+                self._write_pose_attention()
+            if "failed_reruns" in dirty:
+                self._write_failed_rerun_attention()
+            out["accomplished"] = event.get("accomplished")
+            out["error"] = event.get("error")
+            if out["error"]:
+                logger.error("%s %s raised an exception in pipeline lane %s: %s",
+                             work.get('type'), vid, event.get("lane"), out["error"])
+        elif kind == "crashed":
+            out["error"] = "lane process ended (exit code %s)" % event.get("exitcode")
+            self._lane_crashed(work, event)
+        elif kind == "start_failed":
+            # The lane could not set itself up: nothing of the video was
+            # touched (the item never started). Lanes are switched off for
+            # the rest of this watcher's life -- the items then run in this
+            # process, one at a time, as with 1 lane -- and said loudly.
+            self._lanes_off_because = (event.get("error") or "?").strip().splitlines()[0]
+            logger.error("Pipeline lane %s could not start, so lanes are OFF until the "
+                         "watcher is restarted; every item runs here, one at a time. "
+                         "%s%s", event.get("lane"),
+                         "The item it was given was not started and is picked again. "
+                         if vid else "", event.get("error"))
+            out["counted"] = False
+        self._end_work(work, out["accomplished"] if kind == "done" else False)
+        pool = getattr(self, '_lane_pool_', None)
+        busy = pool.busy() if pool is not None else []
+        if busy:
+            w = busy[0].task["work"]
+            self._doing = {"type": w.get("type"), "id": w.get("id"),
+                           "since": datetime.now().isoformat(timespec="seconds")}
+        return out
+
+    def _lane_crashed(self, work: dict, event: dict) -> None:
+        """A lane process ended while it held ``work``: put the video back as
+        startup recovery would, and leave it out of the rest of this drain; a
+        second death on the same video marks it failed (lanes.py says why).
+        Never raises."""
+        vid = work.get("id")
+        crashes = getattr(self, '_lane_crashes', None)
+        if crashes is None:
+            crashes = self._lane_crashes = {}
+        crashes[vid] = crashes.get(vid, 0) + 1
+        try:
+            row = self.db.get_video(vid) or {}
+        except Exception:
+            row = {}
+        state = row.get("state")
+        back = self._ORPHANED_VIDEO_STATES.get(state)
+        logger.error("Pipeline lane %s ended unexpectedly (exit code %s, process %s) while "
+                     "doing %s %s; the video is left as '%s'%s.",
+                     event.get("lane"), event.get("exitcode"), event.get("pid"),
+                     work.get("type"), vid, back or state,
+                     "" if crashes[vid] < 2 else
+                     " and, as this is the second time, marked failed (the failed-video "
+                     "retry takes it again after its wait)")
+        try:
+            if back:
+                self.db.force_state(vid, back, reason="a pipeline lane's process ended "
+                                    "while working on it; put back to be done again")
+            if crashes[vid] >= 2:
+                self.db.mark_failed(vid, "a pipeline lane's process ended twice while "
+                                         "working on this video (see the watcher log)")
+        except Exception as e:
+            logger.error(f"{vid}: could not put it back after its lane ended ({e}); "
+                         f"startup recovery will")
+        skip = getattr(self, '_lane_skip', None)
+        if skip is None:
+            skip = self._lane_skip = set()
+        skip.add(vid)
+
+    def _run_work_item(self, work: dict):
+        """BaseOrchestrator._run_work_item, unchanged with 1 lane. With more,
+        a 'pipeline' or 'archive' item (the first of a cycle) runs in a lane
+        and this waits for it; any other item runs here as before, and the
+        outcome detector's open video is closed afterwards
+        (lanes.release_open_video says why)."""
+        from mousereach.watcher import lanes
+        if (self._pipeline_lanes() > 1 and not self._is_lane_worker
+                and work.get('type') in lanes.LANE_WORK_TYPES):
+            try:
+                pool = self._lane_pool()
+            except Exception as e:
+                self._lanes_off_because = str(e)
+                logger.error("Pipeline lanes could not be started (%s); lanes are OFF "
+                             "until the watcher is restarted, every item runs here", e)
+                pool = None
+            if pool is not None:
+                accomplished = False
+                started = time.monotonic()
+                try:
+                    if not self._lane_submit(pool, work):
+                        return False
+                    while pool.busy():
+                        for ev in pool.poll(lanes.POLL_S):
+                            res = self._lane_event(ev)
+                            if res["work"].get("id") == work.get("id"):
+                                accomplished = (res["accomplished"] if res["counted"]
+                                                and not res["error"] else False)
+                finally:
+                    # Timed for the cycle's summary line without a line of its
+                    # own: the lane already logs "Cycle step work took ..." for
+                    # a slow item, as the loop did.
+                    cycle = getattr(self, '_cycle', None)
+                    if cycle is not None:
+                        cycle.steps.append(("work", time.monotonic() - started))
+                return accomplished
+        accomplished = super()._run_work_item(work)
+        if self._pipeline_lanes() > 1 and not self._is_lane_worker:
+            lanes.release_open_video()
+        return accomplished
+
+    def _drain_ready_work(self, shutdown_event: threading.Event,
+                          scan_ended_at: float, first_work: Optional[dict] = None):
+        """With 1 lane: BaseOrchestrator._drain_ready_work, exactly. With
+        more: _drain_in_lanes."""
+        if self._pipeline_lanes() <= 1 or self._is_lane_worker:
+            return super()._drain_ready_work(shutdown_event, scan_ended_at, first_work)
+        return self._drain_in_lanes(shutdown_event, scan_ended_at, first_work)
+
+    def _drain_in_lanes(self, shutdown_event: threading.Event,
+                        scan_ended_at: float, first_work: Optional[dict] = None):
+        """The drain with N lanes. The same rules as
+        BaseOrchestrator._drain_ready_work, item for item:
+
+          * before EVERY pick: the shutdown, the budget, the stop flag, the
+            shared drive, the pause; any of them ends the picking;
+          * the pick is _get_next_work_item, the same order and priority,
+            minus the videos the lanes hold (_held_by_lanes);
+          * a pick of an item this cycle already did ends the picking;
+          * an item that accomplishes nothing (False), or raises, ends the
+            picking and asks the loop for its back-off;
+          * right before an item starts: the pause and the stop flag again.
+
+        A 'pipeline' or 'archive' item goes to a free lane; any other item
+        (intake, a re-run of a filed video) runs here, as before, while the
+        lanes go on. When the picking has ended the drain WAITS for every
+        lane to finish its item -- an item in hand is finished, never cut off,
+        exactly as before -- so the scan that follows never runs beside a
+        lane. A lane that dies takes only its own video with it (_lane_crashed).
+
+        Returns False to ask the caller for the back-off, True otherwise."""
+        from mousereach.watcher import lanes
+        budget = self._drain_budget_seconds()
+        if budget <= 0:
+            return True
+        try:
+            pool = self._lane_pool()
+        except Exception as e:
+            self._lanes_off_because = str(e)
+            logger.error("Pipeline lanes could not be started (%s); lanes are OFF until "
+                         "the watcher is restarted, every item runs here", e)
+            return super()._drain_ready_work(shutdown_event, scan_ended_at, first_work)
+        began = time.monotonic()
+        done = 0
+        crashed = 0
+        most = 0
+        picking_s = working_s = 0.0
+        seen = set()
+        if first_work is not None:
+            seen.add((first_work.get('type'), first_work.get('id')))
+        why = REASON_NONE_READY
+        backoff = False
+        picking = True
+
+        def take(events):
+            nonlocal done, crashed, working_s, backoff, why, picking
+            for ev in events:
+                res = self._lane_event(ev)
+                if not res["counted"]:
+                    if picking:
+                        why = "the pipeline lanes could not start"
+                        picking = False
+                    continue
+                done += 1
+                working_s += res["seconds"]
+                # Progress: the stop watchdog reads this as "the loop is
+                # still coming round". Only a finished item counts while the
+                # drain waits, so a lane hung on a dead drive still lets the
+                # watchdog end the watcher after a stop (shared_drive.StopWatchdog).
+                self._loop_turn_at = time.monotonic()
+                if ev.get("kind") == "crashed":
+                    crashed += 1
+                    continue
+                if res["error"]:
+                    if picking or not backoff:
+                        why = "an item raised an exception"
+                    backoff, picking = True, False
+                elif res["accomplished"] is False:
+                    if picking or not backoff:
+                        why = "an item returned False (it accomplished nothing)"
+                    backoff, picking = True, False
+
+        try:
+            while True:
+                take(pool.poll(0.0))
+                if picking:
+                    stop_why = None
+                    if shutdown_event.is_set():
+                        stop_why = "the watcher is shutting down"
+                    elif time.monotonic() - scan_ended_at >= budget:
+                        stop_why = "the time budget (%d s) was used up" % int(budget)
+                    else:
+                        self._loop_turn_at = time.monotonic()
+                        if self._stop_requested():
+                            stop_why = "a stop was requested"
+                        elif not self._share_available():
+                            stop_why = "the shared drive is unavailable"
+                        elif self._is_paused():
+                            stop_why = "the watcher is paused"
+                        elif self._pipeline_lanes() <= 1:
+                            stop_why = "the pipeline lanes could not start"
+                    if stop_why:
+                        why, picking = stop_why, False
+                if not picking:
+                    if not pool.busy():
+                        break
+                    take(pool.poll(lanes.POLL_S))
+                    continue
+                if not pool.free_lanes():
+                    take(pool.poll(lanes.POLL_S))
+                    continue
+                t = time.monotonic()
+                work = self._get_next_work_item()
+                picking_s += time.monotonic() - t
+                if work is None:
+                    if pool.busy():
+                        # A lane finishing can make work ready (a video it
+                        # analysed is now 'processed' and is filed next).
+                        take(pool.poll(lanes.POLL_S))
+                        continue
+                    why = REASON_NONE_READY
+                    break
+                key = (work.get('type'), work.get('id'))
+                if key in seen:
+                    why, picking = "a row already run was picked again (%s %s)" % key, False
+                    continue
+                seen.add(key)
+                if self._is_paused():
+                    why, picking = "the watcher is paused", False
+                    continue
+                if self._stop_requested():
+                    why, picking = "a stop was requested", False
+                    continue
+                if work.get('type') in lanes.LANE_WORK_TYPES:
+                    if not self._lane_submit(pool, work):
+                        why, picking = "the pipeline lanes could not start", False
+                        continue
+                    most = max(most, len(pool.busy()))
+                    continue
+                # Intake or a filed video's re-run: here, as before.
+                t = time.monotonic()
+                try:
+                    accomplished = self._run_work_item(work)
+                except Exception as e:
+                    logger.error(f"Error in {work.get('type')} {work.get('id')}: {e}",
+                                 exc_info=True)
+                    why, backoff, picking = "an item raised an exception", True, False
+                    continue
+                finally:
+                    working_s += time.monotonic() - t
+                    done += 1
+                if accomplished is False:
+                    why = "an item returned False (it accomplished nothing)"
+                    backoff, picking = True, False
+        finally:
+            self._lane_skip = set()
+            self._loop_turn_at = time.monotonic()
+            if done or why != REASON_NONE_READY:
+                logger.info("Drain: %d more item(s) in %.1f s without a scan between "
+                            "(items %.1f s, picking %.1f s); ended because %s. "
+                            "Lanes: %d, at most %d at once%s.",
+                            done, time.monotonic() - began, working_s, picking_s, why,
+                            pool.size, most,
+                            "" if not crashed else ", %d lane(s) ended unexpectedly" % crashed)
+        return False if backoff else True
+
+    def shutdown(self):
+        """Stop the lanes (each finishes its item first), then as before."""
+        pool = getattr(self, '_lane_pool_', None)
+        if pool is not None:
+            try:
+                pool.shutdown()
+            except Exception as e:
+                logger.warning(f"Could not stop the pipeline lanes cleanly: {e}")
+            self._lane_pool_ = None
+        super().shutdown()
+
+    # =========================================================================
     # SCAN PHASE
     # =========================================================================
 
@@ -7888,6 +8267,10 @@ class ProcessingOrchestrator(BaseOrchestrator):
         4. Reprocess: videos the staleness scanner marked outdated
         """
         priority_animal = self._get_priority_animal()
+        # A video a pipeline lane holds is in no pool below: no two lanes ever
+        # hold one video (lanes.py). Empty, so every pool is as it always was,
+        # when the drain runs one item at a time (watcher.pipeline_lanes 1).
+        held = self._held_by_lanes()
 
         # Priority 1: Archive - move processed videos to NAS, before taking on
         # new work. WHY: archive below pipeline, with intake keeping
@@ -7904,7 +8287,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # the NAS and out of every downstream pull. Ordering still applies --
         # the preferred tier is filed first.
         videos = [v for v in self.db.get_videos_in_state('processed')
-                  if not self._archive_backoff_active(v['video_id'])]
+                  if not self._archive_backoff_active(v['video_id'])
+                  and v['video_id'] not in held]
         pick = self._pick_from_pool(videos, priority_animal, 'animal_id',
                                     randomize=False)
         if pick is not None:
@@ -7932,7 +8316,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # once its wait is over and while it has retries left
         # (_failed_retry_due); after that it stays failed and is listed by
         # mousereach-watch-status, where a person can see it.
-        failed = self.db.get_videos_in_state('failed')
+        failed = [v for v in self.db.get_videos_in_state('failed')
+                  if v['video_id'] not in held]
         # A filed video's re-run that has failed for good goes back to
         # 'archived' (_restore_filed_after_failed_rerun says why).
         for v in [v for v in failed if self._filed_rerun_gave_up(v)]:
@@ -7964,7 +8349,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # A video another node holds (see _claim_video) is left out until it is
         # asked about again, so the next one in the work order is taken in.
         videos = [v for v in self.db.get_videos_in_state('dlc_complete')
-                  if not self._held_elsewhere_active(v['video_id'])]
+                  if not self._held_elsewhere_active(v['video_id'])
+                  and v['video_id'] not in held]
         if videos:
             # Check disk space cap
             # Videos held for their hand scores are analysed already and only
@@ -8009,7 +8395,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # it again, and it would take the pipeline step every cycle.
         videos = [v for v in self.db.get_videos_in_state('processing')
                   if not self._waiting_for_hand_scores(v['video_id'])
-                  and not self._route_refused_waiting(v['video_id'])]
+                  and not self._route_refused_waiting(v['video_id'])
+                  and v['video_id'] not in held]
         if videos:
             pick = self._pick_from_pool(videos, priority_animal, 'animal_id')
             if pick is not None:
@@ -8020,7 +8407,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 }
 
         # Priority 4: Reprocess outdated videos
-        outdated = self.db.get_videos_in_state('outdated')
+        outdated = [v for v in self.db.get_videos_in_state('outdated')
+                    if v['video_id'] not in held]
         if outdated:
             # 'full' means the video needs a genuinely NEW pose, which this node
             # cannot make -- it has no CUDA. It must not be pushed into

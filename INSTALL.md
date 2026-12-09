@@ -988,6 +988,8 @@ kinematics, holds a video for review when a check needs a person, and files
 finished videos in Analyzed. After each look for new work the processing machine
 goes on with the videos that are ready for up to `drain_seconds` (300 by default;
 0 = one video per look), so a backlog is worked through instead of looked at.
+`pipeline_lanes` (1 by default) runs that many videos at once through the
+pipeline steps and filing, each in its own worker process.
 
 **To stop the watcher:** Press **Ctrl+C** in the terminal window.
 

@@ -91,6 +91,7 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.max_retries - how many times a failed video is tried again, default 3.
   - watcher.max_local_pending - (processing server) how many videos may wait in its local Processing folder before it takes in no more, default 2.
   - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
+  - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own, default 1 (one at a time, exactly as before), at most 16 (more counts as 16, with a warning). Text, a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
   - watcher.repose_batch - how many re-pose requests a GPU node holds at once, default 2.
   - watcher.dlc_config_path - the DeepLabCut project's config.yaml. Unset = nothing is posed (section 3, step 5).
   - watcher.dlc_shuffle - which trained network of that project is used. Unset = taken from dlc_scorer in pipeline_versions.json.
@@ -2291,6 +2292,115 @@ Tests: `tests/test_watcher_drains_ready_work.py` (same order and end state as N
 single cycles, the budget, stop flag, pause, a failing and a raising item, setting
 0, a `dlc_pc` node unchanged, a synthetic run: 400 items, 1 s a step, 10 s a scan:
 4410 s and 401 scans before, 420 s and 2 scans after).
+
+## pipeline lanes
+
+**What it is.** `watcher.pipeline_lanes` N (default 1) lets the processing
+watcher's drain run up to N videos at once through the pipeline steps and filing.
+With 1 nothing changes: the drain is the one above, item by item, in the watcher's
+own process. With N > 1 the 'pipeline' and 'archive' items (the first item of a
+cycle and every item of its drain) go to N worker processes, the lanes, each
+running one video at a time with the watcher's own item code
+(`_run_work_item`, `_dispatch_guarded`, the same handlers). The design, and why
+each part is where it is, is in the docstring of `src/mousereach/watcher/lanes.py`.
+
+**Processes, not threads.** The steps are mostly Python and numpy on the CPU, so
+threads would wait on each other for the interpreter lock; and the steps keep
+module state written for one video at a time in a process (the outcome detector's
+cached open video, model caches). A lane is started once with the `spawn` method
+and kept for the watcher's life.
+
+**What stays in the watcher itself, one at a time.** The scan phase, intake
+(the gate `max_local_pending` and its count are unchanged; a video a lane holds
+still counts as 'processing'), re-runs of filed videos ('reprocess'), the review
+return, the pick order and priority, the node status report, the attention
+lists, and the log file (a lane sends its records to the watcher's handlers
+through a queue). Only the watcher picks; a video a lane holds is left out of
+every pick (`_held_by_lanes`), so no video is ever in two lanes. A drain waits
+for every lane to finish before it ends, so a scan never runs beside a lane.
+`mousereach-watch --once` and the GUI's run-once pass stay one at a time.
+
+**The rules of the drain are the same.** Before every pick: the shutdown, the
+budget, the stop flag, the shared drive, the pause; right before an item starts:
+the pause and the stop flag again. A stop is seen within a second or so; the
+items the lanes already have are finished, never cut off, and nothing new
+starts. An item that accomplishes nothing or raises ends the picking and asks
+for the loop's back-off, as before (an exception inside a lane is logged with
+its traceback and counts as "raised").
+
+**A lane that dies.** The watcher notices within a second or two, logs an ERROR
+naming the lane, its exit code and the video, and puts the video back as
+startup recovery would (a filing in hand back to 'processed'; a video in
+'processing' stays there). It is left out of the rest of that drain; a second
+death on the same video marks it failed, so the failed-video retry takes it
+after its wait. The other lanes go on; a new lane is started for the next item.
+The drain's line says `N lane(s) ended unexpectedly`. A lane ends with the
+watcher process (it watches its parent), so no lane outlives a stopped watcher.
+If no lane can even start, lanes are switched off until the next restart, said
+as an ERROR (`lanes are OFF`), and every item runs in the watcher as with 1.
+
+**Shared files.** The local watcher database: one connection per lane, each
+row written by the lane holding its video. The shared central database and the
+version index: SQLite with a busy timeout, short writes by video.
+`pipeline_index.json` (written by several steps, review windows and the
+scanner): a save used to write its whole copy back through one fixed temp name,
+so concurrent writers lost each other's entries and failed on the temp file
+(seen as `[Index] Failed to save` in a laned run); a save now takes
+`pipeline_index.json.lock`, re-reads the file, puts in only the entries its copy
+changed, and replaces the file in one step (`PipelineIndex.save`; a full
+rebuild uses `start_over`). A save that fails is a WARNING in the log. The
+local notes `pipeline_versions.last_good.json` and `shared_drive_origin.json`
+are replaced in one step. The outcome detector's open video is closed after
+every item, because the video may be filed next by another process and Windows
+refuses to move a file another process holds open.
+
+**Reading it from the log.** At start: `Pipeline lanes: up to N video(s) at once
+through the pipeline and filing, each in its own process`, then one
+`Pipeline lane K started (process P)` per lane. Each drain line ends with
+`Lanes: N, at most M at once`. Nothing is added with 1 lane.
+
+**Measured.** 16 filed videos' pose files and videos, copied to a scratch
+processing root and run through the real pipeline by a real
+ProcessingOrchestrator (local disk, Idle priority, other jobs on the machine):
+
+| lanes | wall time | per pipeline item (mean, max) | videos an hour while draining |
+|---|---|---|---|
+| 1 | 115.7 s | 6.9 s, 26.1 s | about 500 |
+| 2 | 86.4 s | 10.2 s, 44.4 s | about 670 (1.3x) |
+| 4 | 63.9 s | 13.8 s, 55.9 s | about 900 (1.8x) |
+| 8 | 51.0 s | 13.3 s, 41.7 s | about 1130 (2.3x) |
+
+An item gets slower as lanes are added (outcome detection already uses several
+cores through OpenCV and numpy), so lanes give less than N times. The files
+written (Analyzed, the review queues, Processing) and every video's end state
+were the same as a serial run's, except for what differs between two serial
+runs too (times, row ids, one ruler measurement) and the pipeline index (the
+fault fixed above).
+
+**What limits a server's videos an hour.** Its log shows a cycle of a scan of
+13 to 20 minutes (the review return 440 to 900 s, the posed claims 90 to 690 s,
+the collage retirement up to 30 minutes when it is due) and a drain that ends on
+its budget (300 s: 11 to 30 items, 10 to 26 s an item live, where the filing and
+the routing wait on the shared drive). With 300 s the watcher works about a fifth
+of the time; with 900 s about half. Lanes shorten only the drain's items: they
+raise the work done inside a 900 s drain about 1.5 to 2 times when enough videos
+are waiting (a re-run batch, review returns). For new recordings the intake gate
+keeps at most 2 videos in 'processing', so more than 3 or 4 lanes add little
+there. The scan itself, mostly the review return, is the larger limit; it is not
+changed by lanes. Draining until no video is waiting would remove the budget but
+also delay the review return and posed discovery for as long as a batch lasts,
+so it is not built; moving the review return off the cycle (its own thread or
+its own pace) would be the larger gain.
+
+**Rolling out.** Code under `src/mousereach/watcher/`, `src/mousereach/index/`
+and `config.py`: the server needs the stop-flag restart. GPU PCs never reach it
+(their drain budget is 0). No version in `pipeline_versions.json` changes: no
+step's output is different.
+
+Tests: `tests/test_watcher_pipeline_lanes.py` (1 lane is today's drain; the same
+files and states serially and with 3 lanes; no video in two lanes at once; a held
+video is never picked; a stop during a laned drain; a lane that dies; lanes that
+cannot start) and `tests/test_pipeline_index_merges_concurrent_saves.py`.
 
 ## setup keeps every setting, and an unset pipeline root is not guessed
 
