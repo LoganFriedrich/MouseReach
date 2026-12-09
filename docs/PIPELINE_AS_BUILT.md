@@ -2462,8 +2462,13 @@ shared drive, files that had not changed since the last scan:
     queue the return makes a dot-folder probe in the queue folder, creates a file inside it and
     lists again (up to 12 s, for a client that caches listings); only if the listing shows the
     change is it trusted. Otherwise each bundle folder is opened for its own time (cheap on a
-    local disk, about 13 ms a bundle on the lab's share). The probe is removed; a queue that
-    cannot be written counts as "not trusted" (the slow way, never the wrong way). On the lab's
+    local disk, about 13 ms a bundle on the lab's share). The probe is removed; a probe left by a
+    process that died before removing it (a `.return-pace-probe-*` folder older than ten minutes
+    holding only the probe's own entries) is removed by the next probe of that queue. A queue that
+    cannot be written counts as "not trusted" (the slow way, never the wrong way).
+  * **A scan that breaks off** (an error raised part-way, from the database or the drive) records
+    every bundle it had looked at as one to look at again, so the bundle it broke off on is retried
+    on the next scan, as before the pace, not left to the hourly sweep. On the lab's
     share (a Linux NAS) the listing and every folder's own time agreed for all bundles.
   * **Posed claims.** `claim_marker.sweep_gone` takes `holders`, kept by the watcher between sweeps:
     a marker whose modified time and size in the listing are unchanged is not opened again. A

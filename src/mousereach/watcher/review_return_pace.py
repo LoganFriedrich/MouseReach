@@ -115,6 +115,45 @@ def _listed_time(parent: Path, name: str) -> Optional[int]:
     return None
 
 
+# A probe folder older than this was left by a process that ended between
+# making and removing it (a probe lives for seconds).
+PROBE_LEFT_AFTER_S = 600.0
+
+
+def _remove_old_probes(root: Path) -> None:
+    """Remove probe folders (PROBE_PREFIX) that a process left in ``root``
+    when it ended part-way through a probe -- a watcher killed, a drive that
+    went away. Only a folder older than PROBE_LEFT_AFTER_S that holds nothing
+    but what a probe makes (a folder "d", empty or with the one file "f") is
+    removed: another process's probe in progress is young, and anything else
+    is not ours to delete. WHY: nothing else ever removed one, so each such
+    exit left a hidden folder in the live queue for good. Never raises."""
+    import shutil
+    try:
+        with os.scandir(root) as entries:
+            found = [Path(e.path) for e in entries
+                     if e.name.startswith(PROBE_PREFIX) and e.is_dir()]
+    except OSError:
+        return
+    for probe in found:
+        try:
+            if time.time() - probe.stat().st_mtime < PROBE_LEFT_AFTER_S:
+                continue
+            inside = sorted(p.name for p in probe.iterdir())
+            if inside not in ([], ["d"]):
+                continue
+            if inside and (not (probe / "d").is_dir()
+                           or sorted(p.name for p in (probe / "d").iterdir())
+                           not in ([], ["f"])):
+                continue
+            shutil.rmtree(probe)
+            logger.info("Review return: removed %s, a listing probe left by a process "
+                        "that ended part-way", probe)
+        except OSError as err:
+            logger.warning("Review return: could not remove the old listing probe %s (%s)",
+                           probe, err)
+
+
 def _listing_is_fresh(root: Path, wait_s: Optional[float] = None,
                       sleep: Optional[Callable[[float], None]] = None) -> bool:
     """Does a listing of ``root`` give each subfolder's current modified time?
@@ -143,6 +182,7 @@ def _listing_is_fresh(root: Path, wait_s: Optional[float] = None,
     key = os.path.normcase(str(root))
     if key in _fresh_listing:
         return _fresh_listing[key]
+    _remove_old_probes(Path(root))
     wait_s = PROBE_WAIT_S if wait_s is None else wait_s
     sleep = sleep or time.sleep
     probe = Path(root) / f"{PROBE_PREFIX}{os.getpid()}"
@@ -346,6 +386,17 @@ class ReturnPacer:
         try:
             summary = scan(db, processing_dir, cache_path=cache_path,
                            should_stop=should_stop, visit=visit, report=report)
+        except BaseException:
+            # The scan broke off part-way (an error it did not catch: a
+            # database or drive error on one bundle). The bundle it was on is
+            # in "looked_at" although nothing was decided for it, and it may
+            # be a finished review. Everything this scan looked at is looked
+            # at again on the next scan -- as the whole pass did two minutes
+            # later -- instead of waiting for its files to change or for the
+            # sweep, up to an hour.
+            looked = set(report.get("looked_at") or ())
+            report = {"looked_at": looked, "again": looked}
+            raise
         finally:
             self.record(listing, report, now)
             self.last = {
