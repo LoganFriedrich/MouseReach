@@ -8481,17 +8481,11 @@ class ProcessingOrchestrator(BaseOrchestrator):
                   if not self._held_elsewhere_active(v['video_id'])
                   and v['video_id'] not in held]
         if videos:
-            # Check disk space cap
-            # Videos held for their hand scores are analysed already and only
-            # wait in 'processing' (_held_for_hand_scores): they are not work
-            # waiting for the pipeline, so they do not use up the limit.
-            # The same holds for videos whose route into a review queue was
-            # refused (_held_for_refused_route): they wait for a queue folder,
-            # not for the pipeline.
+            # The limit counts only what intake itself put here
+            # (_counts_against_intake says which rows those are).
             processing_count = sum(
                 1 for v in self.db.get_videos_in_state('processing')
-                if not self._held_for_hand_scores(v['video_id'])
-                and not self._held_for_refused_route(v['video_id']))
+                if self._counts_against_intake(v))
             if processing_count >= self.config.max_local_pending:
                 # The normal state, not a fault: the node holds only what it is
                 # about to start (config.max_local_pending), so the pipeline runs
@@ -8590,6 +8584,37 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     }
 
         return None
+
+    def _counts_against_intake(self, row: dict) -> bool:
+        """Whether a 'processing' row uses up a slot of watcher.max_local_pending.
+
+        The limit is intake's own: how many newly posed videos intake may copy
+        here ahead of the pipeline. So it counts the videos intake brought in
+        and that wait for the pipeline, and nothing else:
+
+          * a video held for its hand scores (_held_for_hand_scores) or whose
+            route into a review queue was refused (_held_for_refused_route) is
+            analysed already and waits for something other than the pipeline;
+          * a video taken back from a review queue or ordered re-run from a
+            step (its row has a resume_stage: review_return and
+            mousereach-rerun-from-segmentation write one) came in through the
+            review return or a person's command, not through intake;
+          * a re-run of a filed video (its row has a reprocess_scope) came in
+            through the re-run step, not through intake.
+
+        WHY: these rows filled the two slots as completely as new recordings
+        would, so a batch of ordered re-runs or finished reviews held every
+        new recording back at the gate until the batch was done, whatever the
+        lab's priority order said (the order ranks only rows already in the
+        pipeline pool). Left out of the count, new recordings are taken in
+        beside them and the priority order decides which runs first. On a
+        node with none of these rows the count is exactly what it was."""
+        vid = row['video_id']
+        if self._held_for_hand_scores(vid) or self._held_for_refused_route(vid):
+            return False
+        if row.get('resume_stage') or row.get('reprocess_scope'):
+            return False
+        return True
 
     # How long a failed video waits before it is run again. An hour: long
     # enough for whatever locked a file or dropped a share to clear, short

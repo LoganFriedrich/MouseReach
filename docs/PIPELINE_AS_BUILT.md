@@ -89,7 +89,7 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.poll_interval_seconds - how often the watcher looks for work, default 30.
   - watcher.stability_wait_seconds - how long a new file's size must stay unchanged before it is used, default 60.
   - watcher.max_retries - how many times a failed video is tried again, default 3.
-  - watcher.max_local_pending - (processing server) how many videos may wait in its local Processing folder before it takes in no more, default 2.
+  - watcher.max_local_pending - (processing server) how many newly posed videos intake may hold in its local Processing folder, waiting for the pipeline, before it takes in no more, default 2. Videos that came in another way (taken back from a review queue, ordered re-run from a step, a filed video's re-run) and videos held for their hand scores or a refused route are not counted (`_counts_against_intake`; section "the intake limit counts only intake").
   - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
   - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own, default 1 (one at a time, exactly as before), at most 16 (more counts as 16, with a warning). Text, a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
   - watcher.review_return_sweep_seconds - (processing server, and the processing half of a single machine) the longest the review return goes without looking at any one bundle of the review queues in full, default 3600 (an hour), at most 86400 (more, or infinity, counts as 86400, with one warning). Between two such looks a bundle is looked at on the first scan after anything the return can see about it changes. 0 or a negative number = every bundle on every return scan, exactly as the return ran before this setting existed. Text, NaN or true/false is refused: the default, with a warning. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "the scan steps look at what changed").
@@ -2399,8 +2399,9 @@ share of the cycle: the longer the scan, the smaller it is, and a larger
 `drain_seconds` raises it. Lanes shorten only the drain's items: they raise the
 work done inside a drain about 1.5 to 2 times when enough videos are waiting (a
 re-run batch, review returns). For new recordings the intake gate keeps at most
-`max_local_pending` videos in 'processing', so more than 3 or 4 lanes add little
-there. The scan itself, mostly the review return, is the larger limit when the
+`max_local_pending` of its own videos in 'processing' (re-runs and review returns
+are not counted, section "the intake limit counts only intake"), so more than 3
+or 4 lanes add little there. The scan itself, mostly the review return, is the larger limit when the
 review queues are large; it is not changed by lanes. Draining until no video is
 waiting would remove the budget but also delay the review return and posed
 discovery for as long as a batch lasts, so it is not built; moving the review
@@ -2415,6 +2416,35 @@ Tests: `tests/test_watcher_pipeline_lanes.py` (1 lane is today's drain; the same
 files and states serially and with 3 lanes; no video in two lanes at once; a held
 video is never picked; a stop during a laned drain; a lane that dies; lanes that
 cannot start) and `tests/test_pipeline_index_merges_concurrent_saves.py`.
+
+## the intake limit counts only intake
+
+**What it is.** The processing server takes a newly posed video in only while fewer
+than `watcher.max_local_pending` (default 2) videos count against the limit
+(`_counts_against_intake`). A video in 'processing' counts when intake brought it
+in and it waits for the pipeline. It does not count when:
+
+  * it is held for its hand scores, or its route into a review queue was refused
+    (both as before: analysed already, waiting for something else);
+  * its row has a `resume_stage`: it was taken back from a review queue
+    (review return) or ordered re-run from a step (`mousereach-rerun-from-segmentation`);
+  * its row has a `reprocess_scope`: a filed video's re-run.
+
+**Why.** Those videos reach 'processing' through the review return, a person's
+command or the re-run step, never through intake, but they used to fill the two
+slots exactly as new recordings do. A batch of ordered re-runs or finished reviews
+then held every new recording back at the gate until the batch was done, whatever
+the work order said: the order ranks only the videos already in the pipeline pool,
+and a new recording never reached that pool. Now new recordings are taken in beside
+such a batch (at most `max_local_pending` of them waiting at a time, as before) and
+the work order decides which runs first.
+
+**What does not change.** On a node with none of these rows the count, and so
+intake, is exactly what it was. Re-runs and review returns were never held by the
+gate, so nothing changes for them; the gate log line ("N video(s) already waiting
+here for the pipeline") now counts only intake's own videos.
+
+Tests: `tests/test_intake_gate_counts_only_intake.py`.
 
 ## the scan steps look at what changed
 
@@ -2976,7 +3006,9 @@ What each answer does now:
 Held videos do not count against `max_local_pending` (`_held_for_hand_scores`): they are analysed
 already, and a night of them would otherwise stop all intake until the next sheet import. Videos
 whose route into a review queue was refused are left out of the count for the same reason
-(`_held_for_refused_route`; see "A refused route never fails the video"). They
+(`_held_for_refused_route`; see "A refused route never fails the video"), and so are videos
+that came in through a review return or a re-run (section "the intake limit counts only
+intake"). They
 occupy local disk exactly as the waiting 'processed' videos did before. The list of held videos lived
 only in the watcher's memory: after a restart it was empty, every held video was picked once more,
 ran in full and was checked again. (Changed: the processing server now rebuilds the list from its
