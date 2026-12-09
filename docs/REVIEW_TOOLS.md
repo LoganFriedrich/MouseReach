@@ -224,7 +224,8 @@ and what to do (every recorded reason is shown):
   video's data. The banner lists what the quality check found -- each critical
   finding, as "whole video: ..." or "segment N: ...", read from the
   `<video>_triage.json` file that travels with the bundle -- and the
-  re-segmentation tool shows the same list after "Sent here:". Look at exactly
+  re-segmentation tool shows the same list after "Sent here:" in the **?**
+  help (and as the tooltip of its "Here because" line). Look at exactly
   those things. If the bundle has no such file (an older hold), the banner says
   so. The stored routing reason stays the bare word `qc_needs_review`: the
   watcher's re-check of quality holds and the re-segmentation tool's release
@@ -270,15 +271,25 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
 - napari's layer controls and layer list are hidden (Window menu brings them back);
 - the review panel is never wider than about 40% of the screen, so the video
   gets the rest; long lines wrap, and anything that still cannot fit scrolls;
-- in the Segmentation Fixer, the current boundary's question is pinned at the
-  top in a box called **This boundary** -- "Boundary N of M at frame X. Is
-  this where the tray finished moving?" -- with **Yes, correct**, **Move it
-  to the current frame** and **No boundary here**. These are shortcuts over
-  the guided walk's own answers (Yes + Confirm; Use current frame + Confirm;
-  remove this boundary): same records, same moves. **Save these cuts** /
-  **Skip this video** are pinned at the bottom; everything between scrolls;
-- "Manual cut editing" and "Segments these cuts produce" fold away, closed
-  when the tool opens; click a title to open it.
+- the Segmentation Fixer is three framed blocks under a small dim strip. The
+  strip, at the very top, holds the video's name and length, how many videos
+  are left, one short line "Here because: ..." and the **?**. Block 1, pinned
+  under it, is the question -- "Boundary N of M, frame F. Is the wall on the
+  slit middle here?" -- with three large one-word buttons: **Yes** (the
+  boundary is right), **Here** (move it to the frame the video is on) and
+  **None** (no boundary here); each button's tooltip says it in full. Block 2
+  has the play and step controls, the frame and time, and *Back a boundary*.
+  Block 3, pinned at the bottom, is **Save these cuts** / **Skip this video**;
+  a small line under it says what the last action did, for a save
+  `Saved N cuts. Released.` (the video left the queue: its clear marker is
+  there) or `Saved N cuts. Not released.` (it stays; hover the line for why).
+  No text on the panel is longer than the question; every explanation is
+  behind the **?** (the reason line and the status line also carry their full
+  text as a tooltip, and the last save's account is a section of the help);
+- every other control is in one section, **More** (the candidate frames,
+  *Go to frame*, *Back to the algorithm's cuts* with the cut count, the cut
+  table with its add/drop buttons, and the segment table). It is closed when
+  the tool opens and closed again for every video; click its title to open it.
 
 The code is `review/small_screen.py`. A window that was already open keeps
 its old layout: close the tool and open it again.
@@ -987,24 +998,26 @@ reasons, and each has its tool:
   presentations are wrong -- this is most of the queue, and every video the
   triage escalate button or a corrected segment number sent here). Press
   **Open Re-segmentation**. The tool walks the video one BOUNDARY at a time:
-  it parks the playback ON each boundary and asks "Is this the boundary?" --
-  is this frame the first one after the scoring-area jump. The header states
-  explicitly which pellet is BEFORE the boundary and which is AFTER it
-  (boundary 1 has the pre-roll before it and pellet 1 after; the last
-  boundary has the post-roll after it) -- check the footage on both sides
-  matches. The DLC tracking points are drawn on the video; the scoring-area
-  points jumping is the tell. Answer Yes with a click, or answer No by
-  clicking one of the offered candidate frames (each click shows you that
-  exact frame), by scrubbing there and pressing "Use current frame", or by
-  typing the frame number. If there is no tray advance near the claimed
-  boundary at all, press *No advance here -- remove this boundary* (the two
-  segments merge and everything renumbers); if a boundary was MISSED, add a
-  cut with the manual controls below the questions. Press *Confirm -> next
-  boundary* each time; press *Save these cuts* when the video is done.
+  it parks the playback ON each boundary and asks "Boundary N of M, frame F.
+  Is the wall on the slit middle here?" A boundary is the frame where the
+  centre of the dark wall between two scoring areas sits on the middle of the
+  slit; the pellet to the right of that line owns the stretch up to the next
+  boundary. Hover the question to see which pellet is BEFORE the boundary and
+  which is AFTER it (boundary 1 has the pre-roll before it and pellet 1 after;
+  the last boundary has the post-roll after it) -- check the footage on both
+  sides matches. The DLC tracking points are drawn on the video. Press **Yes**
+  when the wall is centred on the slit middle at this frame. If it is centred
+  at another frame, put the video on that frame (step it, or open **More** and
+  click one of the offered candidate frames or type the frame in *Go to
+  frame*) and press **Here**. If there is no wall crossing near the claimed
+  boundary at all, press **None** (the two segments merge and everything
+  renumbers); if a boundary was MISSED, add a cut with the controls in
+  **More**. Each answer loads the next boundary; press *Save these cuts* when
+  the video is done.
   Saving marks the cuts as human-made -- the pipeline will keep them.
   **Every boundary must be answered before saving**: *Save
   these cuts* refuses, names the frames still unanswered and takes you to the
-  first one, until every boundary has been accepted (Confirm), moved, removed,
+  first one, until every boundary has been accepted (Yes), moved (Here), removed (None),
   or added by you. A video that cannot leave the queue because an earlier save
   left boundaries unanswered is listed again, with the line "N of M boundaries
   were saved without being explicitly accepted or moved"; the answers already
@@ -1125,12 +1138,16 @@ escalate button, a flagged session, a quality hold -- it is listed. Cuts set
 by hand on an earlier visit do not hide it: they are older than its arrival,
 so they no longer count. Once a person saves cuts here, the bundle is not
 offered again. Easy and Flat trays are never listed (they are not segmented).
-The line under the video name says why the video was sent and why it cannot
-leave yet.
+A small line under the video name says in a few words why the video is here
+("Here because: not every boundary was confirmed by a person"; built from the
+routing reason and the segments file by `resegmented.why_here_short`, with no
+times and no instructions). The full reason -- what it was sent for and why it
+cannot leave yet -- is that line's tooltip and a section of the **?** help.
 
-A grey line at the very top says how many videos are left in the queue, by
-project (`Re-segmentation queue: N videos left in the queue (...)`; the same
-tally as the triage window, `review/queue_count.py`). It counts the list the tool
+A small dim line at the top says how many videos are left in the queue (`N
+videos left`; hover it for the split by project, `Re-segmentation queue: N
+videos left in the queue (...)`, the same tally as the triage window,
+`review/queue_count.py`). It counts the list the tool
 built when it opened (`_queue`), which already holds only the videos that need
 their cuts checked; it reads nothing more from disk and goes down by one each
 time a video is finished or skipped because another window has it open.
@@ -1154,26 +1171,46 @@ every interior cut twice (segment k's end and segment k+1's start are the
 same cut) and never visited the pre-roll; the boundary framing fixes both.
 Per boundary:
 
-- The header states the boundary's role explicitly: which pellet (or
-  pre-roll/post-roll) is BEFORE it and which is AFTER it.
-- *Is this the boundary?* -- is this frame the first one after the
-  scoring-area jump, within 10 frames. Yes (pre-selected), or the real frame
-  -- typed, taken from the playhead ("Use current frame"), or picked from the
-  **candidate chips**: the segmenter's own nearby candidate tray advances,
-  each labelled with its frame plus its evidence (`n_proposers`/4, consensus
-  score). Clicking a chip jumps the playhead there and fills it in as the
-  answer. Chips within the question's 10-frame tolerance are hidden (same
-  answer as Yes).
-- *No advance here -- remove this boundary* deletes an invented cut in one
-  click: the two segments it separated merge, and every later segment
-  renumbers automatically.
+- The question is "Boundary N of M, frame F. Is the wall on the slit middle
+  here?" (one constant in the code, `BOUNDARY_QUESTION`). Hover it for the
+  boundary's role -- which pellet (or pre-roll/post-roll) is BEFORE it and
+  which is AFTER it -- what the segmenter said about the cut and whether a
+  person already answered it. A small orange line under the buttons says where
+  it matters: `The segmenter left this cut to you`, and `18 of 21 already set
+  by a person` when the video was sent back to finish its walk.
+- **Yes** accepts the boundary as it stands (the wall is centred on the slit
+  middle here, within 10 frames).
+- **Here** moves it to the frame the video is on. Put the video there by
+  stepping or scrubbing, or with **More**: the **candidate frames** are the
+  segmenter's own nearby candidate tray advances, labelled by frame only
+  (the tooltip has `n_proposers`/4 and the consensus score), and clicking one
+  jumps the video there; *Go to frame* jumps to a typed frame number. That is
+  how an exact frame number is entered: *Go to frame*, then **Here**. Candidates
+  within the question's 10-frame tolerance are not offered (same answer as Yes).
+- **None** deletes an invented cut in one click: the two segments it
+  separated merge, and every later segment renumbers automatically.
+- **Add** is the one button shown when there is no boundary to ask about: the
+  video has none yet (the segmenter could not cut it, or bailed out and left
+  none), or every boundary it has is answered. The question then reads "No
+  boundary yet. Is the wall on the slit middle here?" or "N boundaries set. Add
+  the next one?". With the video on the frame where the centre of the wall is
+  on the slit middle, **Add** puts a boundary there by the same code as *Add a
+  cut at the current frame* under **More** (it counts as answered), so the
+  saved file is the same as before. The panel moves between the two states by
+  itself: it asks (Yes / Here / None) while a boundary is unanswered; when the
+  last answer is given, or the last boundary is removed, it offers **Add**;
+  *Back a boundary* from **Add** returns to the last boundary and asks again; a
+  video with no boundaries starts at **Add**. **Here** and **Add** place a
+  boundary by the frame the video is on, so with no video file loaded they say
+  "No video loaded" and place nothing (a playhead with no video is not a frame
+  of this video).
 
 Corrections apply to the cuts immediately. Each answer is kept under the
 cut's FRAME -- its frame after a move -- never under its position in the list
 (which shifts when a cut moves past another, is removed or is added; the
 older `guided_walk` record was keyed by position, so a later answer could
 overwrite an earlier one). After each answer the walk goes to the next
-boundary nobody has answered. Below the walk, the full candidate table and
+boundary nobody has answered. In **More**, the full candidate table and
 manual add/drop-cut controls remain -- adding a MISSED boundary happens there
 ("Add a cut at the current frame"), and a cut added by hand counts as
 answered; dropping a cut records its removal. *Back to the algorithm's cuts*
@@ -1222,7 +1259,7 @@ Nothing routes videos here on the strength of `needs_human` alone. That routing 
 
 ### What the segmenter says about each cut
 
-A video the tray-chain segmenter left to a person arrives with the cuts it placed (the guided walk's proposals) and a record of each (`boundary_decisions`): the walk says for each cut whether the segmenter decided it (and how) or left it to the person, the segment table marks the segments whose first cut it left to the person, and the line at the top says how many cuts are marked, which pellets have no cut and that the tray stopped early (`review/resegmented.py: boundary_marks, boundary_note, segmenter_summary`). Every cut is still walked; the save refuses until each one is accepted, moved or removed.
+A video the tray-chain segmenter left to a person arrives with the cuts it placed (the guided walk's proposals) and a record of each (`boundary_decisions`): the question's tooltip says for each cut whether the segmenter decided it (and how) or left it to the person, a small line under the answer buttons says `The segmenter left this cut to you` where it did, the segment table (under **More**) marks the segments whose first cut it left to the person, and the full reason (the tooltip of the "Here because" line, and the **?** help) says how many cuts are marked, which pellets have no cut and that the tray stopped early (`review/resegmented.py: boundary_marks, boundary_note, segmenter_summary`). Every cut is still walked; the save refuses until each one is accepted, moved or removed.
 
 ## Ground Truth Tool
 

@@ -1,0 +1,47 @@
+{
+  "needs_human_resolved": [
+    "segmentation_failed: synthetic"
+  ],
+  "boundaries": [
+    500,
+    2300,
+    4100,
+    5900
+  ],
+  "algo_boundaries": [],
+  "boundary_source": "human",
+  "corrected_by": "person-a",
+  "corrected_at": "2099-01-03T10:00:00",
+  "needs_human": [],
+  "video_name": "20990101_ABC9901_P1",
+  "total_frames": 40000,
+  "fps": 60.0,
+  "candidates": [],
+  "note": "No segmenter output: every cut set by hand.",
+  "boundary_calls": [
+    {
+      "frame": 500,
+      "action": "added",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00"
+    },
+    {
+      "frame": 2300,
+      "action": "added",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00"
+    },
+    {
+      "frame": 4100,
+      "action": "added",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00"
+    },
+    {
+      "frame": 5900,
+      "action": "added",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00"
+    }
+  ]
+}

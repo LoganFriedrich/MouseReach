@@ -99,6 +99,9 @@ class _Label:
     def setVisible(self, v):
         self.visible = bool(v)
 
+    def setToolTip(self, t):
+        self.tip = t
+
 
 def test_the_line_is_hidden_when_no_queue_is_loaded_and_never_raises():
     w = type("W", (), {})()
@@ -419,10 +422,14 @@ def test_the_re_segmentation_tool_counts_its_queue_and_goes_down_by_one():
     bundles = [Path("q") / s for s in STEMS]
     w = _FixWindow(bundles, current=STEMS[0])
     fsw._refresh_queue_line(w)
-    assert w._queue_line.text == (
+    # The re-segmentation panel has room for the count only (one short line);
+    # the split by project is the line's tooltip.
+    assert w._queue_line.text == "3 videos left"
+    assert w._queue_line.tip == (
         "Re-segmentation queue: 3 videos left in the queue (PROJA 2 | PROJB 1)")
     w._next_video()                           # the first video is finished
-    assert w._queue_line.text == (
+    assert w._queue_line.text == "2 videos left"
+    assert w._queue_line.tip == (
         "Re-segmentation queue: 2 videos left in the queue (PROJA 1 | PROJB 1)")
     assert w.shown == [STEMS[1]]
 
@@ -430,7 +437,8 @@ def test_the_re_segmentation_tool_counts_its_queue_and_goes_down_by_one():
 def test_the_re_segmentation_tool_says_so_when_it_is_empty():
     w = _FixWindow([])
     fsw._refresh_queue_line(w)
-    assert w._queue_line.text == "Re-segmentation queue: nothing left"
+    assert w._queue_line.text == "nothing left"
+    assert w._queue_line.tip == "Re-segmentation queue: nothing left"
 
 
 def test_the_re_segmentation_tool_counts_its_listing_without_touching_disk():

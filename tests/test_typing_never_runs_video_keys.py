@@ -127,9 +127,15 @@ def test_the_resegmentation_tool_does_the_same(viewer, tmp_path, monkeypatch):
     try:
         w.showEvent(QShowEvent())
         assert dock._mousereach_typing_guard is not None
-        focused = []
-        monkeypatch.setattr(QSpinBox, "setFocus", lambda self, *a: focused.append(self))
-        w.gw_no.click()
-        assert w.gw_spin.isEnabled() and focused == [w.gw_spin]
+        # The one box a person types a frame into is "Go to frame", under
+        # More. What is typed there stays there: it never reaches the video's
+        # keys (the guard on the dock takes typing keys before they do).
+        w.more_section.set_expanded(True)
+        w._goto_spin.setRange(0, 5000)
+        w._goto_spin.setFocus()
+        from qtpy.QtTest import QTest
+        QTest.keyClicks(w._goto_spin, "5")
+        assert w._goto_spin.value() == 5
+        assert w.gw_plain is not None and not hasattr(w, "gw_spin")
     finally:
         viewer.window.remove_dock_widget(dock)

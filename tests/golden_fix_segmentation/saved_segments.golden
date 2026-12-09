@@ -1,0 +1,143 @@
+{
+  "video_name": "20990101_ABC9901_P1",
+  "total_frames": 37576,
+  "fps": 60.0,
+  "boundaries": [
+    201,
+    2100,
+    5601,
+    5650,
+    9201,
+    11001,
+    12801
+  ],
+  "candidates": [
+    {
+      "frame": 2035,
+      "n_proposers": 4,
+      "consensus_score": 1.0,
+      "proposers": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "frame": 3874,
+      "n_proposers": 4,
+      "consensus_score": 1.0,
+      "proposers": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "frame": 5714,
+      "n_proposers": 4,
+      "consensus_score": 1.0,
+      "proposers": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "frame": 7553,
+      "n_proposers": 4,
+      "consensus_score": 1.0,
+      "proposers": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "frame": 34,
+      "n_proposers": 2,
+      "consensus_score": 0.62,
+      "proposers": [
+        "a",
+        "b"
+      ]
+    }
+  ],
+  "needs_human": [],
+  "boundary_source": "human",
+  "corrected_at": "2099-01-03T10:00:00",
+  "corrected_by": "person-a",
+  "needs_human_resolved": [
+    "synthetic: cuts to be confirmed"
+  ],
+  "algo_boundaries": [
+    201,
+    2001,
+    3801,
+    5601,
+    7401,
+    9201,
+    11001,
+    12801
+  ],
+  "boundary_calls": [
+    {
+      "frame": 201,
+      "action": "accepted",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 201
+    },
+    {
+      "frame": 2100,
+      "action": "moved",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 2001
+    },
+    {
+      "frame": 5601,
+      "action": "accepted",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 5601
+    },
+    {
+      "frame": 5650,
+      "action": "moved",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 7401
+    },
+    {
+      "frame": 9201,
+      "action": "accepted",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 9201
+    },
+    {
+      "frame": 11001,
+      "action": "accepted",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 11001
+    },
+    {
+      "frame": 12801,
+      "action": "accepted",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 12801
+    },
+    {
+      "frame": 3801,
+      "action": "removed",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00"
+    }
+  ]
+}

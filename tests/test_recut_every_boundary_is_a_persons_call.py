@@ -118,39 +118,24 @@ class _Text:
     def text(self):
         return self.t
 
+    def setToolTip(self, t):
+        self.tip = t
 
-class _Check:
-    def __init__(self, on=False):
-        self.on = on
-
-    def isChecked(self):
-        return self.on
-
-    def setChecked(self, v):
-        self.on = bool(v)
-
-
-class _Spin:
-    def __init__(self):
-        self.v = 0
-
-    def value(self):
-        return self.v
-
-    def setValue(self, v):
-        self.v = int(v)
+    def setVisible(self, v):
+        self.shown = bool(v)
 
 
 def _fixer(boundaries):
     stub = SimpleNamespace(
         boundaries=list(boundaries), original_boundaries=list(boundaries),
         _calls={}, _removed_calls=[], _gw_idx=0, candidates=[],
-        gw_header=_Text(), gw_plain=_Text(), gw_q=_Text(), gw_status=_Text(), status=_Text(),
-        gw_yes=_Check(True), gw_no=_Check(False), gw_spin=_Spin(), gw_cands=None,
+        gw_plain=_Text(), gw_mark=_Text(), gw_status=_Text(), status=_Text(),
+        gw_cands=None,
         _refresh_candidates=lambda: None, _refresh_segments=lambda: None,
         _goto=lambda f: None, _gw_fill_candidate_row=lambda *a, **k: None)
     for name in ("_call", "_uncall", "_uncalled", "_first_uncalled_idx", "_gw_load",
-                 "_gw_confirm", "_gw_remove_boundary"):
+                 "_gw_confirm", "_gw_remove_boundary", "_set_adding", "_gw_show_adding",
+                 "_playhead_frame"):
         setattr(stub, name, (lambda f: lambda *a, **k: f(stub, *a, **k))(getattr(W, name)))
     return stub
 
@@ -160,15 +145,12 @@ def test_walk_records_follow_the_cut_not_its_position():
     w._gw_load()
     w._gw_confirm()                      # 100 accepted -> walk goes to 200
     assert w._gw_idx == 1
-    w.gw_no.setChecked(True)
-    w.gw_spin.setValue(350)              # 200 moved past 300
-    w._gw_confirm()
+    w._gw_confirm(350)                   # 200 moved past 300
     assert w.boundaries == [100, 300, 350, 400]
     assert w._calls[350]["action"] == "moved" and w._calls[350]["shown_frame"] == 200
     assert 200 not in w._calls
     # The walk goes to the next cut nobody called (400 after 350, then 300).
     assert sorted(w.boundaries)[w._gw_idx] == 400
-    w.gw_no.setChecked(False)
     w._gw_remove_boundary()              # 400 removed
     assert w.boundaries == [100, 300, 350]
     assert sorted(w.boundaries)[w._gw_idx] == 300

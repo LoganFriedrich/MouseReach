@@ -1,0 +1,9 @@
+{
+  "type": "deep_review_cleared",
+  "video_stem": "20990101_ABC9901_P1",
+  "cleared_by": "person-a",
+  "cleared_at": "2099-01-03T10:00:00",
+  "reason": "segmentation corrected by hand",
+  "gated_on": "boundary_source",
+  "routing_reason": "segmentation: cuts wrong"
+}

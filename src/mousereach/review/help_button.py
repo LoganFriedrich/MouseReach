@@ -17,8 +17,10 @@ Usage (inside a widget's _build_ui, on its top row/layout):
 """
 from __future__ import annotations
 
+import html
 import os
 from pathlib import Path
+from typing import Callable, Union
 
 from qtpy.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QTextBrowser, QToolButton,
@@ -48,10 +50,11 @@ class HelpDialog(QDialog):
         for para in quick_guide.strip().split("\n\n"):
             lines = para.splitlines()
             if all(l.lstrip().startswith("* ") for l in lines):
-                items = "".join("<li>%s</li>" % l.lstrip()[2:] for l in lines)
+                items = "".join("<li>%s</li>" % html.escape(l.lstrip()[2:], quote=False)
+                                for l in lines)
                 html_parts.append("<ul>%s</ul>" % items)
             else:
-                html_parts.append("<p>%s</p>" % " ".join(lines))
+                html_parts.append("<p>%s</p>" % html.escape(" ".join(lines), quote=False))
         browser.setHtml("<h3>%s</h3>%s" % (tool_title, "".join(html_parts)))
         lay.addWidget(browser)
 
@@ -71,9 +74,15 @@ class HelpDialog(QDialog):
         lay.addLayout(row)
 
 
-def attach_help(header_layout, tool_title: str, quick_guide: str,
+def attach_help(header_layout, tool_title: str,
+                quick_guide: Union[str, Callable[[], str]],
                 parent=None) -> QToolButton:
-    """Add the "?" button to the RIGHT end of ``header_layout`` and return it."""
+    """Add the "?" button to the RIGHT end of ``header_layout`` and return it.
+
+    ``quick_guide`` may be a function returning the text: it is called each
+    time the button is pressed, for a guide that says something about what the
+    tool is showing now (the re-segmentation tool adds why the video is
+    here)."""
     btn = QToolButton(parent)
     btn.setText("?")
     btn.setToolTip("Quick guide: what this tool is for and what every "
@@ -82,6 +91,8 @@ def attach_help(header_layout, tool_title: str, quick_guide: str,
                       "#888; border-radius: 9px; min-width: 18px; "
                       "min-height: 18px; }")
     btn.clicked.connect(
-        lambda: HelpDialog(tool_title, quick_guide, parent).exec_())
+        lambda: HelpDialog(tool_title,
+                           quick_guide() if callable(quick_guide) else quick_guide,
+                           parent).exec_())
     header_layout.addWidget(btn)
     return btn

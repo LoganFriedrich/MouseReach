@@ -96,6 +96,17 @@ class QueueCount:
         return "%s: %s %s left in the queue (%s)" % (head, format(self.total, ","), word, split)
 
 
+    def brief(self) -> str:
+        """The count alone, for a panel that has no room for the project split
+        ("306 videos left (PROJA only)"); ``line`` has the split."""
+        if self.total <= 0:
+            text = "nothing left"
+        else:
+            text = "%s %s left" % (format(self.total, ","),
+                                   "video" if self.total == 1 else "videos")
+        return "%s (%s)" % (text, self.scope) if self.scope else text
+
+
 # The three modes of the triage / causal tool, in the words a person sees.
 TRIAGE_QUEUE = "Triage queue"
 RESEG_QUEUE = "Re-segmentation queue"
@@ -110,7 +121,7 @@ def queue_name_for(triage_only: bool, deep_review: bool) -> str:
 
 
 def show_queue_line(widget, names: Optional[Iterable[str]], queue_name: str,
-                    scope: Optional[str] = None) -> Optional[str]:
+                    scope: Optional[str] = None, brief: bool = False) -> Optional[str]:
     """Put the queue's line in ``widget``'s ``_queue_line`` label, if it has one.
 
     ``names`` is the list of names the tool already holds (None = no queue is
@@ -124,8 +135,17 @@ def show_queue_line(widget, names: Optional[Iterable[str]], queue_name: str,
         if names is None:
             label.setVisible(False)
             return None
-        text = QueueCount(names, scope=scope).line(queue_name)
+        count = QueueCount(names, scope=scope)
+        text = count.brief() if brief else count.line(queue_name)
         label.setText(text)
+        if brief:
+            # The short form on the label; on hover the full line (by project)
+            # above what the label said it counts when it was made.
+            if not hasattr(label, "_base_tip"):
+                tip_of = getattr(label, "toolTip", None)
+                label._base_tip = tip_of() if tip_of else ""
+            label.setToolTip(count.line(queue_name)
+                             + (("\n\n" + label._base_tip) if label._base_tip else ""))
         label.setVisible(True)
         return text
     except Exception:

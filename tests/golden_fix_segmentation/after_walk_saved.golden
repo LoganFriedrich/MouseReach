@@ -1,0 +1,114 @@
+{
+  "video_name": "20990101_ABC9901_P1",
+  "total_frames": 37576,
+  "fps": 60.0,
+  "boundaries": [
+    201,
+    2001,
+    3801,
+    7000,
+    9000
+  ],
+  "candidates": [
+    {
+      "frame": 2035,
+      "n_proposers": 4,
+      "consensus_score": 1.0,
+      "proposers": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "frame": 3874,
+      "n_proposers": 4,
+      "consensus_score": 1.0,
+      "proposers": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "frame": 5714,
+      "n_proposers": 4,
+      "consensus_score": 1.0,
+      "proposers": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "frame": 7553,
+      "n_proposers": 4,
+      "consensus_score": 1.0,
+      "proposers": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "frame": 34,
+      "n_proposers": 2,
+      "consensus_score": 0.62,
+      "proposers": [
+        "a",
+        "b"
+      ]
+    }
+  ],
+  "needs_human": [],
+  "needs_human_resolved": [
+    "synthetic: cuts to be confirmed"
+  ],
+  "algo_boundaries": [
+    201,
+    2001,
+    3801
+  ],
+  "boundary_source": "human",
+  "corrected_by": "person-a",
+  "corrected_at": "2099-01-03T10:00:00",
+  "boundary_calls": [
+    {
+      "frame": 201,
+      "action": "accepted",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 201
+    },
+    {
+      "frame": 2001,
+      "action": "accepted",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 2001
+    },
+    {
+      "frame": 3801,
+      "action": "accepted",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00",
+      "shown_frame": 3801
+    },
+    {
+      "frame": 7000,
+      "action": "added",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00"
+    },
+    {
+      "frame": 9000,
+      "action": "added",
+      "by": "person-a",
+      "at": "2099-01-03T10:00:00"
+    }
+  ]
+}
