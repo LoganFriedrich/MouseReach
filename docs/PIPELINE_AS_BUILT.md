@@ -90,6 +90,7 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.stability_wait_seconds - how long a new file's size must stay unchanged before it is used, default 60.
   - watcher.max_retries - how many times a failed video is tried again, default 3.
   - watcher.max_local_pending - (processing server) how many videos may wait in its local Processing folder before it takes in no more, default 2.
+  - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300. 0 = one item per scan, as the loop used to run. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart.
   - watcher.repose_batch - how many re-pose requests a GPU node holds at once, default 2.
   - watcher.dlc_config_path - the DeepLabCut project's config.yaml. Unset = nothing is posed (section 3, step 5).
   - watcher.dlc_shuffle - which trained network of that project is used. Unset = taken from dlc_scorer in pipeline_versions.json.

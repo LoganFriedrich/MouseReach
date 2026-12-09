@@ -966,6 +966,11 @@ def print_config():
 # WATCHER CONFIGURATION
 # =============================================================================
 
+# watcher.drain_seconds when the setting is absent: how long the processing
+# node works through ready items between two scans (WatcherConfig.drain_seconds).
+DEFAULT_DRAIN_SECONDS = 300.0
+
+
 def _num(value, default, minimum):
     """A number from the config file, or ``default`` when it is missing or not a
     number; never below ``minimum``. WHY lenient: a hand-edited value that is
@@ -1021,6 +1026,17 @@ class WatcherConfig:
         # every video it holds is one no other node can take. A node takes in
         # only what it is about to start.
         self.max_local_pending: int = cfg.get('max_local_pending', 2)
+        # How long the processing node keeps working through ready work items
+        # after one scan, before it scans again (seconds; 0 = one item per
+        # scan, the loop as it was). WHY: the scan phase (new posed videos,
+        # review returns, claims) costs from ten seconds to minutes, and was
+        # paid again before every single item, so on a node with a backlog most
+        # of the time went to scans, not to work. Read by the processing role
+        # only; a graphics-card node (mode dlc_pc) ignores it, because one of
+        # its items is a pose that takes many minutes. See
+        # BaseOrchestrator.run and ProcessingOrchestrator._drain_budget_seconds.
+        self.drain_seconds: float = _num(
+            cfg.get('drain_seconds'), DEFAULT_DRAIN_SECONDS, 0.0)
         self.also_process: bool = cfg.get('also_process', False)  # GPU (dlc_pc) nodes also run seg/reach/outcomes
         # How many re-pose requests a GPU node keeps in flight at once. Each
         # one is a large copy into the local queue plus a full pose run, and a
@@ -1172,6 +1188,7 @@ class WatcherConfig:
             'max_retries': self.max_retries,
             'mode': self.mode,
             'max_local_pending': self.max_local_pending,
+            'drain_seconds': self.drain_seconds,
             'also_process': self.also_process,
             'repose_batch': self.repose_batch,
             'pause_resume_grace_seconds': self.pause_resume_grace_seconds,

@@ -22,7 +22,7 @@
     "defaults: any setting of ~/.mousereach/config.json -- nas_drive, nas_root,",
     "processing_root, the watcher section (including settings setup does not ask",
     "about, such as mode, also_process, pause_while_running, recording_days,",
-    "recording_hours, max_local_pending) and other sections such as backup.",
+    "recording_hours, max_local_pending, drain_seconds) and other sections such as backup.",
     "Values in <angle brackets> are placeholders to replace."
   ],
 
@@ -98,7 +98,8 @@
         "watcher": {
           "mode": "processing_server",
           "db_path": "<local drive>:\\<path>\\MouseReach_Pipeline\\watcher.db",
-          "max_local_pending": 2
+          "max_local_pending": 2,
+          "drain_seconds": 300
         }
       }
     }
