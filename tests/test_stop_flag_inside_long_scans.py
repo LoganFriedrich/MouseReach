@@ -318,3 +318,27 @@ def test_the_scan_phase_asks_the_return_scan_to_use_the_cache_and_to_stop(
     o._scan_phase()
     assert seen["cache_path"] == tmp_path / "local" / rr.STATUS_CACHE_FILE
     assert seen["should_stop"] == o._stop_requested
+
+
+def test_a_stop_asked_for_while_the_item_was_being_picked_starts_nothing(
+        tmp_path, monkeypatch):
+    o = _loop_node(tmp_path, monkeypatch)
+    o._scan_phase = lambda: None
+    started = []
+
+    def pick():
+        # a slow pick: the flag appears while it runs
+        (tmp_path / "watcher_stop.flag").write_text("stop", encoding="ascii")
+        return {"id": "V", "type": "video"}
+    o._get_next_work_item = pick
+    o._is_paused = lambda: False
+    o._begin_work = lambda w: started.append("begin")
+    o._dispatch_guarded = lambda w: started.append("dispatch") or True
+    o._end_work = lambda w, ok: started.append("end")
+
+    t = threading.Thread(target=lambda: o.run(threading.Event()))
+    t.start()
+    t.join(10)
+
+    assert not t.is_alive(), "the loop did not exit"
+    assert started == [], "the picked item was started after a stop was asked for"

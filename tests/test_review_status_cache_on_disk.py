@@ -394,7 +394,7 @@ def test_a_damaged_cache_file_means_a_full_scan_with_one_log_line(world, caplog,
 
 def test_a_cache_file_without_its_sections_is_a_full_scan_with_one_log_line(world, caplog):
     world.queue()
-    world.cache.write_text('{"format": 1, "statuses": 7}', encoding="utf-8")
+    world.cache.write_text(json.dumps({"format": rr.STATUS_CACHE_FORMAT, "statuses": 7}), encoding="utf-8")
     caplog.set_level(logging.INFO, logger="mousereach.watcher.review_return")
     world.scan()
     assert len(world.reads) == 4
@@ -856,3 +856,106 @@ def test_the_code_stamp_covers_every_part_of_the_package_a_status_reaches():
     assert not unexplained, (
         f"{sorted(unexplained)} are imported by the code that decides a status and are "
         f"neither in the stamp nor judged above: see this test's docstring")
+
+
+# --------------------------------------------------------- the age limit
+
+def _clock(monkeypatch, plus_days):
+    import time
+    real = time.time()
+    monkeypatch.setattr(rr, "_now", lambda: real + plus_days * 86400)
+
+
+def test_an_entry_older_than_the_limit_is_read_in_full_and_a_fresh_one_is_not(
+        world, monkeypatch):
+    world.queue()
+    expected = world.scan()
+    world.restart()
+    _clock(monkeypatch, 1)
+    assert world.scan() == expected
+    assert world.reads == [], "a fresh entry is not read again"
+
+    world.restart()
+    _clock(monkeypatch, 4)
+    assert world.scan() == expected
+    assert len(world.reads) == 4, "older than the limit: every bundle is read in full"
+
+    world.restart()
+    _clock(monkeypatch, 4.5)
+    world.scan()
+    assert world.reads == [], "read in full at day 4, so fresh again at day 4.5"
+
+
+def test_a_same_size_same_time_replacement_is_picked_up_once_the_entry_has_aged_out(
+        world, monkeypatch):
+    stem = STEMS["waiting"]
+    b = world.bundle(stem)
+    path = b / f"{stem}_causal_review.json"
+
+    def review(reviewed, who):
+        return json.dumps({"reviewer": who, "segments": [
+            {"segment_num": 3, "human": {"outcome": "untouched"},
+             "answers": {"reviewed": reviewed}}]})
+    open_, done = review(False, "abc"), review(True, "abcd")
+    assert len(open_) == len(done)
+    path.write_text(open_, encoding="utf-8")
+    os.utime(path, (1_000_000_000, 1_000_000_000))
+    _, returned, _ = world.scan()
+    assert returned == []
+
+    path.write_text(done, encoding="utf-8")                     # the person's answer ...
+    os.utime(path, (1_000_000_000, 1_000_000_000))              # ... with the time put back
+    world.restart()
+    _clock(monkeypatch, 1)
+    _, returned, _ = world.scan()
+    assert returned == [] and world.reads == [], "not seen: the known gap, bounded by age"
+
+    world.restart()
+    _clock(monkeypatch, 4)
+    _, returned, _ = world.scan()
+    assert returned == [(stem, "triage_cleared")] and world.reads == [stem]
+
+
+def test_the_expiry_is_spread_over_a_day_and_never_passes_the_limit():
+    import time
+    now = time.time()
+    names = [f"queue/20240101_ABC{n:04d}_P1" for n in range(300)]
+
+    def fresh_at(days):
+        real = rr._now
+        try:
+            rr._now = lambda: now + days * 86400
+            return sum(rr._fresh(now, n) for n in names)
+        finally:
+            rr._now = real
+    assert fresh_at(1.9) == len(names)
+    assert 0 < fresh_at(2.5) < len(names)
+    assert fresh_at(3.0) == 0 and fresh_at(5) == 0
+
+
+def test_an_entry_with_no_time_or_a_time_in_the_future_is_not_trusted(world):
+    world.queue()
+    world.scan()
+    doc = world.doc()
+    entries = doc["statuses"]["entries"]
+    keys = sorted(entries)
+    del entries[keys[0]]["t"]
+    entries[keys[1]]["t"] = 4_000_000_000_000
+    entries[keys[2]]["t"] = "yesterday"
+    world.cache.write_text(json.dumps(doc), encoding="utf-8")
+    world.restart()
+    world.scan()
+    assert sorted(world.reads) == sorted(Path(k).name for k in keys[:3])
+
+
+def test_the_hand_score_fact_ages_out_too(world, monkeypatch):
+    stem, b, calls = _bench_world(world, monkeypatch, held=False)
+    world.scan()
+    world.restart()
+    _clock(monkeypatch, 1)
+    world.scan()
+    assert calls == [1]
+    world.restart()
+    _clock(monkeypatch, 4)
+    world.scan()
+    assert calls == [1, 1]

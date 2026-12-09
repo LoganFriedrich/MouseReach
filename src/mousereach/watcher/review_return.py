@@ -440,7 +440,29 @@ def _cached_triage_status(bundle: Path, stem: str, signature: tuple):
     return st
 
 
-STATUS_CACHE_FORMAT = 1
+STATUS_CACHE_FORMAT = 2
+# A kept entry is trusted for at most this long after a full read of its
+# bundle (the time is kept in the entry). WHY: size and modified time cannot
+# see a file replaced by different content of the same size with its modified
+# time put back; before the file was kept on disk a restart healed that, now
+# only age does. The limit is shortened by up to a day per bundle, from a hash
+# of its name, so a queue read in one first scan does not all expire in one
+# pass.
+STATUS_MAX_AGE_S = 3 * 86400
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _fresh(read_at, name: str) -> bool:
+    """True when an entry fully read at ``read_at`` (epoch seconds) may still
+    be trusted for the bundle or file called ``name``."""
+    import hashlib
+    if isinstance(read_at, bool) or not isinstance(read_at, (int, float)):
+        return False
+    offset = int(hashlib.sha256(name.encode("utf-8")).hexdigest()[:8], 16) % 86400
+    return 0 <= _now() - read_at < STATUS_MAX_AGE_S - offset
 STATUS_CACHE_FILE = "review_status_cache.json"
 # While a long first scan runs, what has been read so far is written this often,
 # so a stop (or a crash) part-way keeps the work already done.
@@ -590,8 +612,10 @@ class _DiskCache:
     Two sections, in one file written whole and atomically
     (pipeline.fsutil.write_json_atomic), each with the stamp of the code that
     made it:
-      statuses  bundle path -> {"d": fingerprint, "s": TriageStatus.to_dict()}
-      not_held  bundle path -> fingerprint of the bundle's listing, for a
+      statuses  bundle path -> {"d": fingerprint, "s": TriageStatus.to_dict(),
+                "t": when the bundle was last read in full}
+      not_held  bundle path -> {"d": fingerprint of the bundle's listing,
+                "t": when it was last read in full}, for a
                 bundle whose outcomes file was read and found NOT to be held
                 over its hand scores (bench_recheck). That answer rests on the
                 outcomes file alone, which the listing covers, so it can be
@@ -609,7 +633,7 @@ class _DiskCache:
         self.active = False
         self.may_save = False
         self.statuses: Dict[str, dict] = {}
-        self.not_held: Dict[str, str] = {}
+        self.not_held: Dict[str, dict] = {}
         self.dirty = False
         self.last_flush = time.monotonic()
         self._loaded_for: Optional[Path] = None
@@ -670,6 +694,8 @@ class _DiskCache:
         ent = self.statuses.get(bundle)
         if not isinstance(ent, dict) or ent.get("d") != digest:
             return None
+        if not _fresh(ent.get("t"), bundle):
+            return None             # too old to be trusted: read in full
         try:
             st = TriageStatus.from_dict(ent["s"])
             if st.video_id != stem:
@@ -681,7 +707,9 @@ class _DiskCache:
             return None
 
     def is_not_held(self, bundle: str, digest: str) -> bool:
-        return self.active and self.not_held.get(bundle) == digest
+        ent = self.not_held.get(bundle)
+        return (self.active and isinstance(ent, dict) and ent.get("d") == digest
+                and _fresh(ent.get("t"), bundle))
 
     # -- writing ------------------------------------------------------------
     def remember_status(self, bundle: str, digest: str, st) -> None:
@@ -700,7 +728,7 @@ class _DiskCache:
             logger.debug("%s: status not kept on disk: %s", getattr(st, "video_id", bundle), err)
             self.forget_status(bundle)
             return
-        self.statuses[bundle] = {"d": digest, "s": written}
+        self.statuses[bundle] = {"d": digest, "s": written, "t": _now()}
         self.dirty = True
         self._maybe_flush()
 
@@ -711,10 +739,9 @@ class _DiskCache:
     def remember_not_held(self, bundle: str, digest: str) -> None:
         if _bench_code_stamp() is None or not self.active:
             return
-        if self.not_held.get(bundle) != digest:
-            self.not_held[bundle] = digest
-            self.dirty = True
-            self._maybe_flush()
+        self.not_held[bundle] = {"d": digest, "t": _now()}     # only after a full read
+        self.dirty = True
+        self._maybe_flush()
 
     def prune(self, listed: set) -> None:
         """Drop the entries of bundles that are no longer in the queue, so the

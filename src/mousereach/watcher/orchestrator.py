@@ -2558,6 +2558,15 @@ class BaseOrchestrator:
                     shutdown_event.wait(timeout=self.config.poll_interval_seconds)
                     continue
 
+                # And the stop flag again, for the same reason: picking the
+                # item can take long too (it asks the shared drive), and a
+                # stop asked for meanwhile must not start it. The item is not
+                # touched, so it stays in its state for the next start.
+                if self._stop_requested():
+                    logger.info("Stop requested (watcher_stop.flag); not starting the "
+                                "item just picked, finishing here and exiting.")
+                    break
+
                 # Dispatch work to appropriate handler. A dispatch that
                 # accomplished nothing must NOT count as progress: without
                 # this sleep, one row that fails in milliseconds spins the

@@ -52,6 +52,7 @@ def _restart(monkeypatch):
     """A new process: nothing is in memory."""
     monkeypatch.setattr(fhs, "_VERDICT_CACHE", {})
     monkeypatch.setattr(fhs, "_UNREAD", set())
+    monkeypatch.setattr(fhs, "_READ_AT", {})
     monkeypatch.setattr(fhs, "_loaded_from", [None])
     monkeypatch.setattr(fhs, "_flushed_at", [0.0])
     monkeypatch.setattr(fhs, "_new_since_flush", [0])
@@ -268,3 +269,82 @@ def test_a_stop_during_the_walk_is_information_not_a_warning(env, monkeypatch, t
     mine = [x for x in caplog.records if x.name == "mousereach.watcher.filed_hand_scores"]
     assert any("stop was requested" in x.getMessage() for x in mine)
     assert not [x for x in mine if x.levelno >= logging.WARNING]
+
+
+def _clock(monkeypatch, plus_days):
+    import time
+    real = time.time()
+    monkeypatch.setattr(fhs, "_now", lambda: real + plus_days * 86400)
+
+
+def test_a_verdict_older_than_the_limit_is_read_in_full_and_a_fresh_one_is_not(
+        env, reads, monkeypatch, tmp_path):
+    cache = tmp_path / "local" / "cache.json"
+    cache.parent.mkdir()
+    _run(env, cache)
+
+    _restart(monkeypatch)
+    reads.clear()
+    _clock(monkeypatch, 1)                       # a day later: still trusted
+    _run(env, cache)
+    assert reads == []
+
+    _restart(monkeypatch)
+    reads.clear()
+    _clock(monkeypatch, 4)                       # past the limit: read in full
+    _run(env, cache)
+    assert len(reads) == N_FILES
+
+    _restart(monkeypatch)
+    reads.clear()
+    _clock(monkeypatch, 4.5)                     # read in full at day 4: fresh again
+    _run(env, cache)
+    assert reads == []
+
+
+def test_a_same_size_same_time_replacement_is_picked_up_once_the_entry_has_aged_out(
+        env, reads, monkeypatch, tmp_path):
+    cache = tmp_path / "local" / "cache.json"
+    cache.parent.mkdir()
+    first = _run(env, cache)
+    assert any(i.get("video_id") == VID for i in first)
+    path = env.files[VID]
+    st = os.stat(path)
+    text = path.read_text(encoding="utf-8")
+    changed = text.replace("never_scored", "agrees_0000")      # a longer word ...
+    changed = changed.replace('"read_at": "2099-07-10T10:00:00"', '"read_at": "2099-07-10T10:00:01"')
+    pad = len(text.encode()) - len(changed.encode())
+    changed = changed.replace("agrees_0000", "agrees" + "_" * (5 + pad))   # ... of the same size
+    assert len(changed.encode()) == len(text.encode())
+    path.write_text(changed, encoding="utf-8")
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))        # the time put back
+
+    _restart(monkeypatch)
+    reads.clear()
+    still = _run(env, cache)                                   # not noticed: the known gap
+    assert reads == [] and any(i.get("video_id") == VID for i in still)
+
+    _restart(monkeypatch)
+    reads.clear()
+    _clock(monkeypatch, 4)
+    healed = _run(env, cache)
+    assert not any(i.get("video_id") == VID for i in healed)
+
+
+def test_the_expiry_is_spread_over_a_day_and_never_passes_the_limit():
+    import time
+    now = time.time()
+    names = [f"folder/{n}_pellet_outcomes.json" for n in range(300)]
+    import mousereach.watcher.filed_hand_scores as m
+
+    def fresh_at(days):
+        real = m._now
+        try:
+            m._now = lambda: now + days * 86400
+            return sum(m._fresh(now, n) for n in names)
+        finally:
+            m._now = real
+    assert fresh_at(1.9) == len(names)
+    assert 0 < fresh_at(2.5) < len(names)
+    assert fresh_at(3.0) == 0
+    assert fresh_at(5) == 0

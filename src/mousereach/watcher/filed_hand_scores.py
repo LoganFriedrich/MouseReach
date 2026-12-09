@@ -81,7 +81,28 @@ _VERDICT_CACHE: Dict[Tuple[str, int, int], Tuple[str, Optional[str], Optional[st
 # a share that failed to answer once must not make a file "say nothing" for good.
 _UNREAD: set = set()
 
-VERDICT_CACHE_FORMAT = 1
+VERDICT_CACHE_FORMAT = 2
+# A kept verdict is trusted for at most this long after the file was read in
+# full (the time is kept in the cache file), less up to a day per file from a
+# hash of its path so they do not all expire in one walk. WHY: path, size and
+# modified time cannot see a file replaced by different content of the same
+# size with its modified time put back; a restart used to heal that.
+VERDICT_MAX_AGE_S = 3 * 86400
+# key -> when the file was last read in full (this run or the run that wrote
+# the cache file)
+_READ_AT: Dict[Tuple[str, int, int], float] = {}
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _fresh(read_at, path: str) -> bool:
+    import hashlib
+    if isinstance(read_at, bool) or not isinstance(read_at, (int, float)):
+        return False
+    offset = int(hashlib.sha256(path.encode("utf-8")).hexdigest()[:8], 16) % 86400
+    return 0 <= _now() - read_at < VERDICT_MAX_AGE_S - offset
 VERDICT_CACHE_FILE = "filed_hand_scores_cache.json"
 # While a long walk runs, what it has read so far is written this often, so a
 # stop part-way keeps the work already done.
@@ -130,18 +151,23 @@ def _load_verdicts(path) -> None:
             logger.info("Filed hand-score recheck: verdict cache %s was made by another "
                         "version; the walk reads every filed outcomes file", path)
             return
-        loaded = {}
-        for p_, size, mtime_ns, vid, verdict, read_at in doc["entries"]:
+        loaded, ages, expired = {}, {}, 0
+        for p_, size, mtime_ns, vid, verdict, read_at, read_full_at in doc["entries"]:
             if (not isinstance(p_, str) or isinstance(size, bool) or not isinstance(size, int)
                     or isinstance(mtime_ns, bool) or not isinstance(mtime_ns, int)
                     or not isinstance(vid, str)
                     or not (verdict is None or isinstance(verdict, str))
                     or not (read_at is None or isinstance(read_at, str))):
                 raise ValueError("an entry is not what was written")
+            if not _fresh(read_full_at, p_):
+                expired += 1                # too old to be trusted: read in full
+                continue
             loaded[(p_, size, mtime_ns)] = (vid, verdict, read_at)
+            ages[(p_, size, mtime_ns)] = read_full_at
         _VERDICT_CACHE.update(loaded)
-        logger.info("Filed hand-score recheck: %d verdicts kept from the last run (%s)",
-                    len(loaded), path)
+        _READ_AT.update(ages)
+        logger.info("Filed hand-score recheck: %d verdicts kept from the last run, %d too "
+                    "old to trust (%s)", len(loaded), expired, path)
     except Exception as err:
         logger.warning("Filed hand-score recheck: verdict cache %s not used (%s); the walk "
                        "reads every filed outcomes file", path, err)
@@ -156,7 +182,7 @@ def _save_verdicts(path, keep: Optional[set] = None) -> None:
         return
     try:
         from mousereach.pipeline.fsutil import write_json_atomic
-        entries = [[k[0], k[1], k[2], v[0], v[1], v[2]]
+        entries = [[k[0], k[1], k[2], v[0], v[1], v[2], _READ_AT.get(k, _now())]
                    for k, v in _VERDICT_CACHE.items()
                    if k not in _UNREAD and (keep is None or k in keep)]
         write_json_atomic(Path(path), {"format": VERDICT_CACHE_FORMAT,
@@ -185,6 +211,7 @@ def _kept(path: Path, st) -> Tuple[str, Optional[str], Optional[str]]:
         verdict, read_at = None, None
         _UNREAD.add(key)
     _VERDICT_CACHE[key] = (vid, verdict, read_at)
+    _READ_AT[key] = _now()
     _new_since_flush[0] += 1
     return vid, verdict, read_at
 

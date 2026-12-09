@@ -2115,6 +2115,12 @@ interrupted work, version scan, posed-claim sweep, intake of newly posed videos,
   right for acting now and wrong to remember -- and a verdict that would not read back from the file
   exactly as it is (a value in a bundle's files of another kind than the code expects). Both are
   used for the scan as before, and read again at the next start.
+* **Kept entries age out.** Size and modified time cannot see a file replaced by other content of
+  the same size with its modified time put back; a restart used to heal that, the file on disk
+  would not. So each entry (a bundle's status, its hand-score fact, a filed outcomes file's
+  verdict) carries the time it was last read in full and is trusted for under 3 days from then:
+  3 days less up to a day taken from a hash of the bundle's (or file's) name, so a queue read in
+  one first scan does not all expire in one pass. An older entry is read in full again.
 * **A bundle that is new, changed, or whose entry does not read back whole is read in full**,
   exactly as without the file. A missing, damaged or foreign file is one log line ("status cache
   ... not used" or "no status cache ... yet") and a full scan; it is rewritten whole afterwards.
@@ -2144,7 +2150,8 @@ two claims in the posed-claim sweep; between two files in the filed hand-score w
 the steps of the scan phase. A scan that was stopped does no queue-wide upkeep (no pruning of the
 caches, no repair of unfinished routes) and writes nothing worked out from a part of the data
 (the list of filed videos with no manifest is not rewritten from a partly done version scan).
-After the scans the main loop looks at the flag once more before it starts a work item, so a stop
+After the scans the main loop looks at the flag once more before it picks a work item, and again right
+after the pick (the pick asks the shared drive) before the item is started, so a stop
 asked for during them starts nothing new; the watcher then leaves through its normal path
 ("Stop requested ... exiting", clean-up, exit). A work item already running still runs to its end
 first, as before: a pose is never thrown away to stop. What a stopped scan did not reach is reached
