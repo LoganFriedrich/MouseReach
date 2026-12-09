@@ -2390,20 +2390,21 @@ were the same as a serial run's, except for what differs between two serial
 runs too (times, row ids, one ruler measurement) and the pipeline index (the
 fault fixed above).
 
-**What limits a server's videos an hour.** Its log shows a cycle of a scan of
-13 to 20 minutes (the review return 440 to 900 s, the posed claims 90 to 690 s,
-the collage retirement up to 30 minutes when it is due) and a drain that ends on
-its budget (300 s: 11 to 30 items, 10 to 26 s an item live, where the filing and
-the routing wait on the shared drive). With 300 s the watcher works about a fifth
-of the time; with 900 s about half. Lanes shorten only the drain's items: they
-raise the work done inside a 900 s drain about 1.5 to 2 times when enough videos
-are waiting (a re-run batch, review returns). For new recordings the intake gate
-keeps at most 2 videos in 'processing', so more than 3 or 4 lanes add little
-there. The scan itself, mostly the review return, is the larger limit; it is not
-changed by lanes. Draining until no video is waiting would remove the budget but
-also delay the review return and posed discovery for as long as a batch lasts,
-so it is not built; moving the review return off the cycle (its own thread or
-its own pace) would be the larger gain.
+**What limits a server's videos an hour.** Its log shows a cycle made of a scan
+(mostly the review return and the posed claims, plus the collage retirement when
+it is due) and a drain that ends on its budget (`drain_seconds`; the filing and
+the routing wait on the shared drive, so an item takes seconds to tens of
+seconds live). How much of the time the watcher works on videos is the drain's
+share of the cycle: the longer the scan, the smaller it is, and a larger
+`drain_seconds` raises it. Lanes shorten only the drain's items: they raise the
+work done inside a drain about 1.5 to 2 times when enough videos are waiting (a
+re-run batch, review returns). For new recordings the intake gate keeps at most
+`max_local_pending` videos in 'processing', so more than 3 or 4 lanes add little
+there. The scan itself, mostly the review return, is the larger limit when the
+review queues are large; it is not changed by lanes. Draining until no video is
+waiting would remove the budget but also delay the review return and posed
+discovery for as long as a batch lasts, so it is not built; moving the review
+return off the cycle (its own thread or its own pace) would be the larger gain.
 
 **Rolling out.** Code under `src/mousereach/watcher/`, `src/mousereach/index/`
 and `config.py`: the server needs the stop-flag restart. GPU PCs never reach it
@@ -2417,9 +2418,9 @@ cannot start) and `tests/test_pipeline_index_merges_concurrent_saves.py`.
 
 ## the scan steps look at what changed
 
-**What was slow.** On the processing server the scan between two drains took 4 to 20 minutes of
-every cycle (the cycle timing line): the review return 120 to 900 s, the posed claims 50 to 690 s,
-and every three hours the collage retirement up to 30 minutes. Most of it was reading, over the
+**What was slow.** On a processing server with large review queues the scan between two drains
+could take many minutes of every cycle (the cycle timing line shows the steps): the review return,
+the posed claims, and every three hours the collage retirement. Most of it was reading, over the
 shared drive, files that had not changed since the last scan:
 
   * the review return looked at every bundle of both queues on every scan (thousands), and for
@@ -2452,9 +2453,9 @@ shared drive, files that had not changed since the last scan:
     video's row (state and when it was written). Each is compared for equality with what it was
     when the bundle was last looked at, never with this machine's clock, so a share clock that
     runs fast or slow cannot hide a change. A file rewritten in place inside a bundle does not
-    change its folder's time (measured on the lab's share: of every file in both queues only one,
-    a manifest the pipeline itself rewrote, was newer than its folder; review saves rename into
-    place), and a copy restored with its old times looks unchanged: the sweep looks at those
+    change its folder's time (checked against a shared queue folder: of every file in both queues
+    only one, a manifest the pipeline itself rewrote, was newer than its folder; review saves rename
+    into place), and a copy restored with its old times looks unchanged: the sweep looks at those
     within the hour. Nothing of this is kept on disk.
   * **Whether a listing shows a folder's current time.** On an NTFS volume (local, or shared from a
     Windows server) a listing gives the time kept in the parent folder's index, and creating a
@@ -2462,14 +2463,14 @@ shared drive, files that had not changed since the last scan:
     queue the return makes a dot-folder probe in the queue folder, creates a file inside it and
     lists again (up to 12 s, for a client that caches listings); only if the listing shows the
     change is it trusted. Otherwise each bundle folder is opened for its own time (cheap on a
-    local disk, about 13 ms a bundle on the lab's share). The probe is removed; a probe left by a
+    local disk, tens of milliseconds a bundle on a network share). The probe is removed; a probe left by a
     process that died before removing it (a `.return-pace-probe-*` folder older than ten minutes
     holding only the probe's own entries) is removed by the next probe of that queue. A queue that
     cannot be written counts as "not trusted" (the slow way, never the wrong way).
   * **A scan that breaks off** (an error raised part-way, from the database or the drive) records
     every bundle it had looked at as one to look at again, so the bundle it broke off on is retried
-    on the next scan, as before the pace, not left to the hourly sweep. On the lab's
-    share (a Linux NAS) the listing and every folder's own time agreed for all bundles.
+    on the next scan, as before the pace, not left to the hourly sweep. On a share
+    served from a Linux NAS the listing and every folder's own time agreed for all bundles.
   * **Posed claims.** `claim_marker.sweep_gone` takes `holders`, kept by the watcher between sweeps:
     a marker whose modified time and size in the listing are unchanged is not opened again. A
     marker's text is written before it is published and never changed in place; breaking and
@@ -2488,14 +2489,13 @@ shared drive, files that had not changed since the last scan:
     looked at (`N changed + M from the sweep = K of L bundle(s) looked at, J to look at again`, or
     "whole queue" and why).
 
-**Measured costs** (read-only timings on the lab's share, warm): listing the triage queue with
-folder times 0.6 to 1.7 s, the deep queue 0.04 to 0.2 s, the copies of record 1.2 to 1.9 s, the
-claim markers 0.7 s; each bundle a scan looks at about 21 ms (its listing and its copy of record).
-A normal cycle's review return is then the listings, the bundles that changed, and the sweep's
-share (with a cycle of about 17 minutes, a quarter of the queue: about 1,000 bundles, about 25 s),
-plus the unfinished-route repair every 10 minutes, which still lists every bundle the scan did
-not (about 15 s). The posed claims are the two listings (about 3 s). The collage retirement is off
-the loop. What a finished review waits for is unchanged: the next return scan after it is saved.
+**What a scan costs now.** A normal cycle's review return is the queue listings (with folder
+times), the listing of the copies of record and of the claim markers (each about a second on a
+warm network share), the bundles that changed, and the sweep's share of the rest (each bundle looked
+at costs a few tens of milliseconds: its listing and its copy of record), plus the
+unfinished-route repair every 10 minutes, which still lists every bundle the scan did not look at.
+The posed claims are the two listings. The collage retirement is off the loop. What a finished
+review waits for is unchanged: the next return scan after it is saved.
 
 **Rolling out.** Code under `src/mousereach/watcher/`, `config.py` and
 `video_prep/core/collage_provenance.py`: the server needs the stop-flag restart. The graphics-card
