@@ -90,7 +90,7 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.stability_wait_seconds - how long a new file's size must stay unchanged before it is used, default 60.
   - watcher.max_retries - how many times a failed video is tried again, default 3.
   - watcher.max_local_pending - (processing server) how many videos may wait in its local Processing folder before it takes in no more, default 2.
-  - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300. 0 = one item per scan, as the loop used to run. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
+  - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
   - watcher.repose_batch - how many re-pose requests a GPU node holds at once, default 2.
   - watcher.dlc_config_path - the DeepLabCut project's config.yaml. Unset = nothing is posed (section 3, step 5).
   - watcher.dlc_shuffle - which trained network of that project is used. Unset = taken from dlc_scorer in pipeline_versions.json.
@@ -2216,9 +2216,17 @@ did (scan, or the stop, or the pause), when:
     and scans, exactly as it did after a failed first item. An exception leaves
     through the loop's own handler (log, five seconds, next cycle with a scan).
 
-`watcher.drain_seconds` 0 is the old loop, one item per scan. The log says
-`Drain: N more item(s) in S s without a scan between (ended because ...).` when a
-drain did anything; the per-cycle timing line still describes the first item.
+`watcher.drain_seconds` 0 is the old loop, one item per scan; the most it can be
+is 900 seconds. **Reading it from the log:** at start the watcher says once
+`Drain: up to 300 s of ready work between scans` or `Drain: off` (a graphics-card
+node says off). Each drain that did something, or ended for any reason but "nothing
+left", writes `Drain: N more item(s) in S s without a scan between (items I s,
+picking P s); ended because <reason>.` with its own timing; the per-cycle timing
+line still describes the first item only. The reasons: `no item was ready`, `the
+time budget (N s) was used up`, `a stop was requested`, `the watcher is paused`,
+`the shared drive is unavailable`, `an item returned False (it accomplished
+nothing)`, `an item raised an exception`, `a row already run was picked again
+(<type> <id>)`, `the watcher is shutting down`.
 
 **A filed video, both halves.** The second cycle of a filed video only picked the
 video up again as 'processed' and filed it. In a drain that is the next pick, by
