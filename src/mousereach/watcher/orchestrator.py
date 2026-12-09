@@ -1734,6 +1734,10 @@ class BaseOrchestrator:
 
         # Create state manager and file watcher
         self.state = WatcherStateManager(db, config)
+        # The processing role brings a failed video back to intake from the
+        # posed folder (ProcessingOrchestrator._failed_intake_due); no other
+        # role has that rule, so the scan leaves failed rows alone there.
+        self.state.failed_intake_due = getattr(self, '_failed_intake_due', None)
         self.file_watcher = FileWatcher(config, self.state)
 
         # Working directory for temporary operations
@@ -8649,10 +8653,11 @@ class ProcessingOrchestrator(BaseOrchestrator):
             return False
         return True
 
-    # How long a failed video waits before it is run again. An hour: long
-    # enough for whatever locked a file or dropped a share to clear, short
-    # enough that a video is not held past the day it was recorded. Not a
-    # setting -- nothing in the lab has needed a different value.
+    # How long a failed video waits before it is run again the first time. An
+    # hour: long enough for whatever locked a file or dropped a share to
+    # clear, short enough that a video is not held past the day it was
+    # recorded. Each later try waits twice as long as the one before, at most
+    # db.RETRY_WAIT_CAP_S (db.retry_wait_seconds says why). Not a setting.
     RETRY_FAILED_AFTER_S = 3600
 
     def _max_retries(self) -> int:
@@ -8664,27 +8669,82 @@ class ProcessingOrchestrator(BaseOrchestrator):
         True when all of these hold:
           * it has a retry left: error_count < watcher.max_retries (3 by default;
             mark_failed counts one per attempt, see _already_failed);
-          * its wait is over: last_error_at is at least RETRY_FAILED_AFTER_S ago
-            (a row with no last_error_at is due -- there is nothing to wait for);
+          * its wait is over (_failed_wait_over: RETRY_FAILED_AFTER_S after
+            the first failure, growing after each later one);
           * its files are still here: the video and a pose this node can run
-            (resolve_pose_input), so the retry is a real run and not a second
+            (_runnable_here), so the retry is a real run and not a second
             failure for "DLC h5 not found".
+        A failed row whose files are NOT here is taken in again from the
+        posed folder instead (_failed_intake_due).
 
         Never raises: a row this cannot judge is not retried.
         """
         try:
             if int(row.get('error_count') or 0) >= self._max_retries():
                 return False
-            last = row.get('last_error_at')
-            if last:
-                when = datetime.fromisoformat(str(last))
-                if ((now or datetime.now()) - when).total_seconds() < self.RETRY_FAILED_AFTER_S:
-                    return False
+            if not self._failed_wait_over(row, now):
+                return False
+            return self._runnable_here(row)
+        except Exception:
+            return False
+
+    def _failed_wait_over(self, row: dict, now: Optional[datetime] = None) -> bool:
+        """True when a failed row's wait before its next automatic try is
+        over: last_error_at is at least db.retry_wait_seconds(error_count)
+        ago. A row with no last_error_at has nothing to wait for. Raises on
+        a time it cannot read (the callers treat that as "not due")."""
+        from mousereach.watcher.db import retry_wait_seconds
+        last = row.get('last_error_at')
+        if not last:
+            return True
+        when = datetime.fromisoformat(str(last))
+        wait = retry_wait_seconds(row.get('error_count'), self.RETRY_FAILED_AFTER_S)
+        return ((now or datetime.now()) - when).total_seconds() >= wait
+
+    def _runnable_here(self, row: dict) -> bool:
+        """The video and a pose this node can run are in its processing
+        folder. Never raises."""
+        try:
             vid = row['video_id']
             pdir = self.processing_dir
             if not pdir or not (Path(pdir) / f"{vid}.mp4").is_file():
                 return False
             return resolve_pose_input(row.get('dlc_output_path'), vid, pdir) is not None
+        except Exception:
+            return False
+
+    def _failed_intake_due(self, row: dict) -> bool:
+        """Whether a 'failed' row should go back to intake ('dlc_complete')
+        now. Asked by the posed-folder scan (state.discover_dlc_staged) only
+        for a failed row whose video and pose ARE in the posed folder.
+
+        True when all of these hold:
+          * it has a retry left and its wait is over (as _failed_retry_due);
+          * its files are NOT runnable here (_runnable_here): otherwise the
+            failed-video retry runs it from the files it has;
+          * it is a video's first pass: never filed (db.last_filed_at), not a
+            filed video's re-run (reprocess_scope), not a return from review
+            or an ordered re-run (resume_stage), not analysed already
+            (processing_completed_at). WHY: those rows can carry a person's
+            work in the processing folder or a run that is not intake's to
+            restart; a fresh intake would start them over from the posed copy.
+
+        WHY: a video that failed for a machine reason before or while it was
+        taken in (its pose missing here, an error during intake) has no files
+        on this disk, so the failed-video retry never picks it up and it stayed
+        'failed' for good, although its posed copy was there the whole time.
+        Never raises: a row this cannot judge stays as it is."""
+        try:
+            if row.get('state') != 'failed':
+                return False
+            if int(row.get('error_count') or 0) >= self._max_retries():
+                return False
+            if not self._failed_wait_over(row):
+                return False
+            if (last_filed_at(row) or row.get('reprocess_scope')
+                    or row.get('resume_stage') or row.get('processing_completed_at')):
+                return False
+            return not self._runnable_here(row)
         except Exception:
             return False
 
@@ -9909,9 +9969,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     self.db.mark_failed(video_id, why)
                     self.db.log_step(video_id, 'intake', 'failed', message=why)
                 else:
+                    from mousereach.watcher.db import retry_wait_seconds
+                    hours = retry_wait_seconds(
+                        attempt, WatcherStateManager.COPY_RETRY_WAIT_S) / 3600.0
                     why = (f"{INTAKE_MISS_REASON} ({INTAKE_COPY_FAILED} {names}; "
                            f"intake stopped, nothing kept; attempt {attempt} of "
-                           f"{limit}, tried again in about an hour)")
+                           f"{limit}, tried again in about {hours:g} hour(s))")
                     self.db.mark_unresolvable(video_id, why)
                     self.db.set_fields(video_id, error_count=attempt,
                                        last_error_at=self.db._now())

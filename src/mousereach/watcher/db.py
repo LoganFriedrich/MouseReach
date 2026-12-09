@@ -214,6 +214,30 @@ INTAKE_MISS_REASON = "posed files not all in the posed folder when intake looked
 # again on every pass, for ever.
 INTAKE_COPY_FAILED = "failed to copy"
 
+# The longest wait between two automatic tries of a video that failed for a
+# machine reason (retry_wait_seconds).
+RETRY_WAIT_CAP_S = 8 * 3600
+
+
+def retry_wait_seconds(attempts_so_far, base_s: float = 3600) -> float:
+    """How long a video that failed for a machine reason waits before the
+    next automatic try, given how many tries have failed so far (the row's
+    error_count): base_s after the first, twice that after the second, and
+    so on, at most RETRY_WAIT_CAP_S.
+
+    WHY growing: a cause that clears by itself (a locked file, a share that
+    dropped for a minute) is gone by the first retry, so the first wait stays
+    what it always was; a cause that lasts (a full disk, the share away for
+    the night) is given longer each time, so the few tries watcher.max_retries
+    allows are spread over hours instead of spent in three hours. After the
+    last try the row stays 'failed' and mousereach-watch-status says no
+    automatic try is left. Never raises."""
+    try:
+        n = max(1, int(attempts_so_far or 0))
+    except (TypeError, ValueError):
+        n = 1
+    return float(min(base_s * (2 ** min(n - 1, 16)), max(base_s, RETRY_WAIT_CAP_S)))
+
 # The states in which a row's reprocess_scope means something: a re-run that
 # is owed ('outdated') or under way ('processing', a 'failed' run waiting for
 # its retry, and the 'processed' -> 'archiving' steps of filing it). Entering

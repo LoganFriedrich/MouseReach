@@ -2467,6 +2467,48 @@ number.
 
 Tests: `tests/test_failed_retry_starts_when_the_item_starts.py`.
 
+## a failed video with no files here is taken in again
+
+**What it is.** A video can fail for a machine reason before or while the processing
+server takes it in: its pose is not in the processing folder ("DLC h5 not found"),
+or an error is raised during the copy. Its video and pose are then not on this
+disk, so the failed-video retry (`_failed_retry_due`, which runs only from local
+files) never picked it up, and it stayed 'failed' for good while its posed copy
+sat in the posed folder. Now the posed-folder scan (`state.discover_dlc_staged`)
+puts such a row back to 'dlc_complete', where intake takes it in like a new video,
+when `ProcessingOrchestrator._failed_intake_due` holds:
+
+  * it has a try left: `error_count` below `watcher.max_retries` (3);
+  * its wait is over (below);
+  * its video and pose are in the posed folder, and they are NOT runnable in the
+    processing folder (otherwise the failed-video retry runs it from there);
+  * it is a first pass: never filed, not a filed video's re-run
+    (`reprocess_scope`), not back from review or ordered re-run (`resume_stage`),
+    not analysed already (`processing_completed_at`). Those rows can carry a
+    person's work in the processing folder; a fresh intake is not for them.
+
+`error_count` is kept, so every try counts against the same limit. The watcher log
+says "failed with no files on this machine (...); its posed files are here, so it
+is taken in again (automatic try N)" and the processing log gets an 'intake' /
+'retry' row. Only the processing role does this; on a GPU node the scan leaves
+failed rows alone.
+
+**The wait grows.** Every automatic try after a machine-reason failure -- the
+failed-video retry, the new intake try above, and a parked intake whose copy failed
+(`_intake_copy_retry_due`) -- waits `db.retry_wait_seconds(error_count)`: one hour
+after the first failure, two after the second, four after the third, at most
+`db.RETRY_WAIT_CAP_S` (8 hours). A cause that clears by itself is gone by the first
+try, as before; a lasting one (a full disk, the share away for the night) gets the
+few tries spread over hours instead of spent in three. Not a setting.
+
+**What a person sees.** After the last try the row stays 'failed'.
+`mousereach-watch-status` now says, under "Failed (N)", how many still have
+automatic tries left and how many have none, and on each line either "failed n
+time(s), tried again by itself, at most m" or "no automatic tries left, needs a
+person". The JSON output carries `error_count` on each failed row.
+
+Tests: `tests/test_failed_without_files_is_taken_in_again.py`.
+
 ## the scan steps look at what changed
 
 **What was slow.** On a processing server with large review queues the scan between two drains
@@ -3530,7 +3572,8 @@ detection marks the video 'failed'. `ProcessingOrchestrator._select_work_item` h
 rather than whenever intake and pipeline both happen to come back empty): a 'failed' row is put back to
 'processing' and run when `_failed_retry_due` holds -- `error_count` below
 `watcher.max_retries` (3), at least `RETRY_FAILED_AFTER_S` (one hour) since
-`last_error_at`, and the video and a runnable pose still in this node's
+`last_error_at` after the first failure and a growing wait after later ones (see "a failed
+video with no files here is taken in again"), and the video and a runnable pose still in this node's
 Processing folder. The attempt is written to the processing log as step
 'retry'. A video that has used up its retries stays failed and is listed by
 `mousereach-watch-status`; `mousereach-watch-reprocess` still resets it. The
@@ -6695,7 +6738,8 @@ ended:
   Queues tab). It is not filed until that is resolved.
 - **[FAIL] ...** -- a step failed. The line names both ways to run it again: **Run chosen
   videos...** gives a failed video its retries back and runs it at once; **Run the pipeline now**
-  retries a failed video by itself one hour after it failed, up to `watcher.max_retries`.
+  retries a failed video by itself one hour after it failed (longer after each later failure),
+  up to `watcher.max_retries`.
   (`mousereach-watch-reprocess` gives the retries back without running it.)
 - **[NOT RUN] ...** -- nothing was run or moved; the reason says what to do instead.
 
