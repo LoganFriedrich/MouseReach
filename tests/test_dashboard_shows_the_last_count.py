@@ -159,10 +159,10 @@ def test_the_saved_file_round_trips_and_is_replaced_atomically(tmp_path):
     files = _files(2, extra=[("PROJB", "triage")])
     path = tmp_path / sm.COUNTS_FILE
     catalog = sm.build_catalog(files)
-    sm.save_counts(path, 100.0, catalog, sm.summaries_for_every_choice(files, catalog))
-    sm.save_counts(path, 200.0, catalog, sm.summaries_for_every_choice(files, catalog))
+    sm.save_counts(path, 1.7e9, catalog, sm.summaries_for_every_choice(files, catalog))
+    sm.save_counts(path, 1.7e9 + 100, catalog, sm.summaries_for_every_choice(files, catalog))
     saved = sm.load_counts(path)
-    assert saved.counted_at == 200.0
+    assert saved.counted_at == 1.7e9 + 100
     assert saved.summary_for("PROJB", None).count("triage") == 1
     assert saved.summary_for(None, None).total == 3
     assert [p.name for p in tmp_path.iterdir()] == [sm.COUNTS_FILE]
