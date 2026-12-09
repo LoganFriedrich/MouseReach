@@ -378,7 +378,7 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
                     return dict(applied, dlc_path=dlc_path)
                 return {
                     'video_name': video_id, 'status': 'failed',
-                    'error': engine.describe_to_a_person(run) if run.to_a_person else "the segmenter placed no cut",
+                    'error': engine.describe_to_a_person(run) if run.to_a_person else engine.PLACED_NO_CUT,
                     'error_kind': ERROR_TO_A_PERSON, 'to_a_person': list(run.to_a_person),
                     'dlc_path': dlc_path, 'success': False,
                 }

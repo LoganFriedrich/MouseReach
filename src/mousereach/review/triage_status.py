@@ -467,6 +467,16 @@ def _too_short_segments(seg_doc) -> Dict[int, Tuple[int, int]]:
             if _too_short((int(s["start_frame"]), int(s["end_frame"])), human)}
 
 
+SHORT_SEGMENT_REASON_START = "segmentation: segment(s) "
+SHORT_SEGMENT_REASON_WORDS = " too short to be a pellet presentation"
+
+
+def is_short_segment_reason(reason: str) -> bool:
+    """True when ``reason`` is the one short_segment_reason gives."""
+    reason = reason or ""
+    return reason.startswith(SHORT_SEGMENT_REASON_START) and SHORT_SEGMENT_REASON_WORDS in reason
+
+
 def short_segment_reason(st: "TriageStatus", segs) -> str:
     """The routing reason for triaged segments too short to be answered. Names
     segmentation, so the deep-review window points the reviewer at fixing the
@@ -475,7 +485,7 @@ def short_segment_reason(st: "TriageStatus", segs) -> str:
     for s in segs:
         a, b = st.too_short[s]
         parts.append("%d (frames %d-%d, %d frame(s))" % (s, a, b, b - a + 1))
-    return ("segmentation: segment(s) %s too short to be a pellet presentation -- two "
+    return (SHORT_SEGMENT_REASON_START + "%s" + SHORT_SEGMENT_REASON_WORDS + " -- two "
             "cuts almost on top of each other. No pellet can be answered there until "
             "the cuts are fixed." % "; ".join(parts))
 

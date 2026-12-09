@@ -64,6 +64,11 @@ DEFAULT_ALGORITHM = ALGORITHM_MULTI
 TRAY_CHAIN_VERSION = "3.0.0"
 TRIAL_KEY = "segmenter_trial"
 
+# The words a trial run that placed no usable cut leaves as the video's routing reason (segmentation/core/batch.py). Such a video goes to the re-segmentation queue
+# with no trial segments file, so these words are how a later reader (watcher/rerun_from_segmentation.py) tells that the trial already ran on it.
+TO_A_PERSON_PREFIX = "the segmenter left it to a person: "
+PLACED_NO_CUT = "the segmenter placed no cut"
+
 DEFAULT_TIME_LIMIT_S = 1800
 
 N_PELLETS = 20          # presentations of a full tray (v3.apparatus.N_PELLETS)
@@ -414,4 +419,4 @@ def save_run(run: SegmenterRun, output_path, previous_from=None, answers_by_fram
 
 def describe_to_a_person(run: SegmenterRun) -> str:
     """the sentence that says why the whole video goes to a person (it becomes the routing reason a person reads)"""
-    return "the segmenter left it to a person: " + "; ".join(run.to_a_person)
+    return TO_A_PERSON_PREFIX + "; ".join(run.to_a_person)
