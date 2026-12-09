@@ -1075,6 +1075,61 @@ def _num(value, default, minimum):
         return default
 
 
+# watcher.review_return_sweep_seconds when the setting is absent: the longest
+# the processing node's review return goes without looking at any one bundle
+# of the review queues in full (watcher/review_return_pace.py). Between two
+# such looks a bundle is looked at again as soon as anything the return can see
+# about it changes (its folder, its copy of record, its ground truth, its row,
+# the hand scores). One hour.
+DEFAULT_REVIEW_RETURN_SWEEP_SECONDS = 3600.0
+# The most it may be (a larger value counts as this): a day. WHY a cap: the
+# sweep is the safety net for what the cheap check cannot see (a file
+# rewritten in place inside a bundle, say); a net that comes round less than
+# once a day would leave such a bundle unseen for longer than a person waits.
+MAX_REVIEW_RETURN_SWEEP_SECONDS = 86400.0
+
+
+def review_return_sweep_seconds_from(value, warn: bool = True) -> float:
+    """The watcher.review_return_sweep_seconds in force for a value read from
+    the config file.
+
+    * absent (None): DEFAULT_REVIEW_RETURN_SWEEP_SECONDS (3600);
+    * 0 or a negative number: 0, which means every bundle on every return
+      scan -- the return exactly as it ran before the sweep existed;
+    * true/false, text, NaN: refused, the default, with one warning;
+    * above MAX_REVIEW_RETURN_SWEEP_SECONDS (or infinite): the most, with one
+      warning;
+    * otherwise the number.
+    ``warn`` False for a caller that asks again after the config was read.
+    Never raises: a hand-edited value must not stop the watcher."""
+    import logging
+    import math
+    log = logging.getLogger(__name__)
+    if value is None:
+        return DEFAULT_REVIEW_RETURN_SWEEP_SECONDS
+    seconds = None
+    if not isinstance(value, (bool, str, bytes)):
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError, OverflowError):
+            seconds = None
+    if seconds is None or math.isnan(seconds):
+        if warn:
+            log.warning("watcher.review_return_sweep_seconds is %r, which is not a number "
+                        "of seconds; using the default, %d s", value,
+                        int(DEFAULT_REVIEW_RETURN_SWEEP_SECONDS))
+        return DEFAULT_REVIEW_RETURN_SWEEP_SECONDS
+    if seconds <= 0:
+        return 0.0
+    if seconds > MAX_REVIEW_RETURN_SWEEP_SECONDS:
+        if warn:
+            log.warning("watcher.review_return_sweep_seconds is %r, above the most allowed "
+                        "(%d s); using %d s", value, int(MAX_REVIEW_RETURN_SWEEP_SECONDS),
+                        int(MAX_REVIEW_RETURN_SWEEP_SECONDS))
+        return MAX_REVIEW_RETURN_SWEEP_SECONDS
+    return seconds
+
+
 class WatcherConfig:
     """Configuration for the automated watcher pipeline.
 
@@ -1256,6 +1311,16 @@ class WatcherConfig:
         self.recording_min_frames: int = int(_num(cfg.get('recording_min_frames'), 3000, 0))
         self.recording_min_kb_per_second: float = _num(
             cfg.get('recording_min_kb_per_second'), 5.0, 0.0)
+        # The longest the processing node's review return goes without looking
+        # at a bundle in full (seconds; 0 = every bundle on every return scan,
+        # as before). WHY: looking at every bundle of a queue of thousands on
+        # every scan cost minutes of each cycle over the share, while between
+        # two scans only a handful of bundles change; a scan now looks at
+        # those, and at a share of the rest so that each is looked at in full
+        # at least this often. Read by the processing role only. See
+        # watcher/review_return_pace.py.
+        self.review_return_sweep_seconds: float = review_return_sweep_seconds_from(
+            cfg.get('review_return_sweep_seconds'))
         # The file these settings were read from, and its modified time then.
         # Set only by load(). WHY: a running watcher re-reads the two recording
         # settings above when that file changes (see
@@ -1328,6 +1393,9 @@ class WatcherConfig:
                              ('recording_min_kb_per_second', 5.0)):
             if getattr(self, key) != default:
                 d[key] = getattr(self, key)
+        # Only when changed from the default, like the sender's settings.
+        if self.review_return_sweep_seconds != DEFAULT_REVIEW_RETURN_SWEEP_SECONDS:
+            d['review_return_sweep_seconds'] = self.review_return_sweep_seconds
         if self.dlc_shuffle is not None:
             d['dlc_shuffle'] = self.dlc_shuffle
         if self.dlc_config_path:

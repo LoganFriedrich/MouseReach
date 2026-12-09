@@ -254,7 +254,7 @@ def _scan_node(tmp_path, monkeypatch, stop_at=None):
     o.staging_dir.mkdir(exist_ok=True)
     o.processing_dir = tmp_path / "Processing"
     o.hostname = "HOST"
-    o.db = SimpleNamespace(get_video=lambda v: None)
+    o.db = SimpleNamespace(get_video=lambda v: None, states_of=lambda names: {})
     local = tmp_path / "local"
     local.mkdir(exist_ok=True)
     monkeypatch.setattr(Paths, "PROCESSING_ROOT", local, raising=False)
@@ -262,6 +262,13 @@ def _scan_node(tmp_path, monkeypatch, stop_at=None):
     (tmp_path / "nas").mkdir(exist_ok=True)
     monkeypatch.setattr(Paths, "NAS_ROOT", tmp_path / "nas", raising=False)
     monkeypatch.setattr(Paths, "ANALYZED_OUTPUT", tmp_path / "Analyzed", raising=False)
+    # The review return's pace lists the queues (and may probe them): scratch ones.
+    for q in ("TRIAGE_REVIEW", "DEEP_REVIEW"):
+        (tmp_path / q).mkdir(exist_ok=True)
+        monkeypatch.setattr(Paths, q, tmp_path / q, raising=False)
+    import mousereach.watcher.review_return_pace as rp
+    monkeypatch.setattr(rp, "_fresh_listing", {})
+    monkeypatch.setattr(rp, "PROBE_WAIT_S", 0.0)
 
     def step(name):
         def run(*a, **k):
@@ -292,7 +299,7 @@ def test_a_scan_phase_nobody_stops_runs_every_step_and_hands_the_review_return_i
     assert steps[:2] == ["claims", "parked"] or "claims" in steps
     assert "discover" in steps
     review = [s for s in steps if isinstance(s, tuple)]
-    assert review == [("review", ["cache_path", "should_stop"])]
+    assert review == [("review", ["cache_path", "report", "should_stop", "visit"])]
 
 
 @pytest.mark.parametrize("stop_at, must_not_run", [

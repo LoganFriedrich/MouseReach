@@ -92,6 +92,7 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.max_local_pending - (processing server) how many videos may wait in its local Processing folder before it takes in no more, default 2.
   - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
   - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own, default 1 (one at a time, exactly as before), at most 16 (more counts as 16, with a warning). Text, a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
+  - watcher.review_return_sweep_seconds - (processing server, and the processing half of a single machine) the longest the review return goes without looking at any one bundle of the review queues in full, default 3600 (an hour), at most 86400 (more, or infinity, counts as 86400, with one warning). Between two such looks a bundle is looked at on the first scan after anything the return can see about it changes. 0 or a negative number = every bundle on every return scan, exactly as the return ran before this setting existed. Text, NaN or true/false is refused: the default, with a warning. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "the scan steps look at what changed").
   - watcher.repose_batch - how many re-pose requests a GPU node holds at once, default 2.
   - watcher.dlc_config_path - the DeepLabCut project's config.yaml. Unset = nothing is posed (section 3, step 5).
   - watcher.dlc_shuffle - which trained network of that project is used. Unset = taken from dlc_scorer in pipeline_versions.json.
@@ -2408,6 +2409,96 @@ Tests: `tests/test_watcher_pipeline_lanes.py` (1 lane is today's drain; the same
 files and states serially and with 3 lanes; no video in two lanes at once; a held
 video is never picked; a stop during a laned drain; a lane that dies; lanes that
 cannot start) and `tests/test_pipeline_index_merges_concurrent_saves.py`.
+
+## the scan steps look at what changed
+
+**What was slow.** On the processing server the scan between two drains took 4 to 20 minutes of
+every cycle (the cycle timing line): the review return 120 to 900 s, the posed claims 50 to 690 s,
+and every three hours the collage retirement up to 30 minutes. Most of it was reading, over the
+shared drive, files that had not changed since the last scan:
+
+  * the review return looked at every bundle of both queues on every scan (thousands), and for
+    each bundle it read the hand-score settings and the scores files' stamp again (about 50 ms a
+    bundle: most of a warm pass); listing a queue also asked the share "is this a folder?" for
+    every entry;
+  * the posed-claims sweep opened every claim marker (one per posed video in review, thousands)
+    to learn its holder, every 10 minutes;
+  * the collage retirement read the whole pipeline tree inside the loop.
+
+**What changed.**
+
+  * **Review return, cost per bundle.** The hand-score settings and stamp are read once per return
+    scan, not once per bundle (`review_return._scores_for_this_scan`). A queue is listed with the
+    listing's own folder flags (`_bundles`). What the return does to a bundle is unchanged.
+  * **Review return, which bundles a scan looks at** (`watcher/review_return_pace.py`,
+    `ReturnPacer`). A scan looks at: every bundle that changed since it was last looked at; every
+    bundle the last look asked to see again (a return refused or backing off, a claim another
+    program held, a folder that could not be read, a bundle changed in the last half hour and so
+    not yet compared with the hand scores, a quality re-check the time budget did not reach); and a
+    share of the rest, the ones looked at longest ago, sized so that each bundle is looked at in
+    full at least every `watcher.review_return_sweep_seconds` (default an hour). The scan is the
+    same function with a `visit` filter applied before the per-scan cap of 10 returns, so a bundle
+    it looks at is handled exactly as before, and the caches are still pruned against the whole
+    listing. The whole queue is looked at on the first scan after a start, when the hand scores'
+    stamp changed, when a listing fails, and on every scan when the setting is 0.
+  * **What counts as a change** (all taken from listings, none by opening a bundle): the bundle
+    folder's modified time; the same video's folder in the other queue; the copy of record
+    (`review_records/reviews`: size and time); the ground-truth file (path, size, time); the
+    video's row (state and when it was written). Each is compared for equality with what it was
+    when the bundle was last looked at, never with this machine's clock, so a share clock that
+    runs fast or slow cannot hide a change. A file rewritten in place inside a bundle does not
+    change its folder's time (measured on the lab's share: of every file in both queues only one,
+    a manifest the pipeline itself rewrote, was newer than its folder; review saves rename into
+    place), and a copy restored with its old times looks unchanged: the sweep looks at those
+    within the hour. Nothing of this is kept on disk.
+  * **Whether a listing shows a folder's current time.** On an NTFS volume (local, or shared from a
+    Windows server) a listing gives the time kept in the parent folder's index, and creating a
+    file in a bundle need not update it until something opens the bundle. Once per process and
+    queue the return makes a dot-folder probe in the queue folder, creates a file inside it and
+    lists again (up to 12 s, for a client that caches listings); only if the listing shows the
+    change is it trusted. Otherwise each bundle folder is opened for its own time (cheap on a
+    local disk, about 13 ms a bundle on the lab's share). The probe is removed; a queue that
+    cannot be written counts as "not trusted" (the slow way, never the wrong way). On the lab's
+    share (a Linux NAS) the listing and every folder's own time agreed for all bundles.
+  * **Posed claims.** `claim_marker.sweep_gone` takes `holders`, kept by the watcher between sweeps:
+    a marker whose modified time and size in the listing are unchanged is not opened again. A
+    marker's text is written before it is published and never changed in place; breaking and
+    taking a claim again makes a new file. Before a claim is broken on a kept holder the marker
+    is read again and only what it says then counts. The first sweep after a start reads every
+    marker, as before.
+  * **Collage retirement** runs on a thread of its own (`watcher/background_retire.py`), started
+    when due by the scan; one pass at a time; the next is due 3 hours after the last one ended,
+    as before. It writes no database row and moves only recordings, which the processing server
+    never works on. A stop is seen between two collages; each collage's crop record and its two
+    moves run under a lock, and an exit takes that lock, so it waits only for the collage being
+    moved, never for the reading part of a pass.
+  * **No step is silent.** After each scan one debug line, `Scan pace: ...`, says for each paced
+    step (posed claims, version scan, shared record, parked re-pose check, collage retirement,
+    review return) when it last ran and when it is next due, and what the last review return
+    looked at (`N changed + M from the sweep = K of L bundle(s) looked at, J to look at again`, or
+    "whole queue" and why).
+
+**Measured costs** (read-only timings on the lab's share, warm): listing the triage queue with
+folder times 0.6 to 1.7 s, the deep queue 0.04 to 0.2 s, the copies of record 1.2 to 1.9 s, the
+claim markers 0.7 s; each bundle a scan looks at about 21 ms (its listing and its copy of record).
+A normal cycle's review return is then the listings, the bundles that changed, and the sweep's
+share (with a cycle of about 17 minutes, a quarter of the queue: about 1,000 bundles, about 25 s),
+plus the unfinished-route repair every 10 minutes, which still lists every bundle the scan did
+not (about 15 s). The posed claims are the two listings (about 3 s). The collage retirement is off
+the loop. What a finished review waits for is unchanged: the next return scan after it is saved.
+
+**Rolling out.** Code under `src/mousereach/watcher/`, `config.py` and
+`video_prep/core/collage_provenance.py`: the server needs the stop-flag restart. The graphics-card
+PCs run `DLCOrchestrator`, whose scan phase has no review return, retirement or posed-claim cache;
+`sweep_gone` without `holders` reads every marker as before. No version in
+`pipeline_versions.json` changes.
+
+Tests: `tests/test_review_return_short_pass_matches_whole.py` (the same story played with the whole
+pass and the short pass, compared file by file and row by row after every scan: a bundle answered,
+deleted, added, a re-segmentation bundle released, a ground-truth file rewritten in place, a
+restart under new code, the hand scores changed) and `tests/test_watcher_short_scans.py` (the
+pacer's choices and its sweep, the listing probe, the setting, the claim holders, the retirement
+thread, the pace line, the graphics-card PCs' scan phase).
 
 ## setup keeps every setting, and an unset pipeline root is not guessed
 

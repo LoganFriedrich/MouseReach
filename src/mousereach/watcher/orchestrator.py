@@ -7214,6 +7214,12 @@ class DLCOrchestrator(BaseOrchestrator):
 # PROCESSING ORCHESTRATOR (Processing Server)
 # =============================================================================
 
+def _minutes(seconds: float) -> str:
+    """A duration in words for the log, to the minute: "4 min", "1 h 05 min"."""
+    m = max(0, int(seconds // 60))
+    return "%d min" % m if m < 60 else "%d h %02d min" % (m // 60, m % 60)
+
+
 class ProcessingOrchestrator(BaseOrchestrator):
     """
     Processing server orchestrator.
@@ -8180,13 +8186,17 @@ class ProcessingOrchestrator(BaseOrchestrator):
         if (self.processing_dir and
                 time.monotonic() - self._last_review_return_mono
                 >= self._review_return_min_s):
+            # Which bundles this scan looks at: the ones that changed, and a
+            # share of the rest, each in full at least every
+            # watcher.review_return_sweep_seconds (review_return_pace.py says
+            # why and how a change is seen). The scan itself is the one it
+            # always was.
             try:
-                from mousereach.watcher.review_return import (
-                    review_status_cache_path, scan_review_queues)
+                from mousereach.watcher.review_return import review_status_cache_path
                 with cycle.step("scan/review return"):
-                    scan_review_queues(self.db, self.processing_dir,
-                                       cache_path=review_status_cache_path(),
-                                       should_stop=self._stop_requested)
+                    self._return_pace().run(self.db, self.processing_dir,
+                                            cache_path=review_status_cache_path(),
+                                            should_stop=self._stop_requested)
             except Exception as e:
                 logger.warning(f"Review-return scan failed: {e}")
             finally:
@@ -8205,34 +8215,120 @@ class ProcessingOrchestrator(BaseOrchestrator):
 
         # Periodic collage retirement: move any collage whose offspring have ALL
         # made it through the pipeline (version-current + review-clean) to ultimate
-        # storage (Analyzed/Multi-Animal, backup-synced). Slow cadence.
-        if time.monotonic() - self._last_retire_mono >= self._retire_min_s:
-            try:
-                with cycle.step("scan/collage retirement"):
-                    self._retire_completed_collages()
-            finally:
-                self._last_retire_mono = time.monotonic()
+        # storage (Analyzed/Multi-Animal, backup-synced). Slow cadence, and on
+        # its own thread (background_retire.py says why it is safe there): a
+        # pass reads the whole pipeline tree and took up to half an hour, all
+        # of it time the loop did no work. The next is due one interval after
+        # the last one ENDED, as before.
+        runner = self._retire_runner()
+        if (not runner.running()
+                and time.monotonic() - self._last_retire_mono >= self._retire_min_s):
+            with cycle.step("scan/collage retirement"):
+                runner.start(self._retire_completed_collages,
+                             should_stop=self._stop_requested,
+                             on_done=self._retire_done)
 
-    def _retire_completed_collages(self):
+        # One line about the steps that run on their own pace, so a step that
+        # did not run in this scan is never silent: when it last ran and when
+        # it runs next (debug: the scan comes round every poll when idle).
+        logger.debug(self._pace_line())
+
+    def _retire_completed_collages(self, should_stop=None, move_lock=None):
         """Retire fully-complete collages to ultimate storage. Best-effort; only
         acts on collages every one of whose single-animal offspring is in the final
         Analyzed output, processed with the currently-shipped versions, and with no
-        review pending. Never raises out."""
+        review pending. Never raises out. ``should_stop`` and ``move_lock`` go to
+        retire_completed_collages (the watcher runs this on its own thread:
+        background_retire.RetireRunner)."""
         try:
             from mousereach.config import Paths
             from mousereach.video_prep.core.collage_provenance import (
                 retire_completed_collages, build_downstream_index, build_complete_stems)
             downstream = build_downstream_index()
+            if should_stop is not None and should_stop():
+                logger.info("Collage retirement: stopped (stop requested) before any move")
+                return
             complete = build_complete_stems()
             summ = retire_completed_collages(
                 Paths.MULTI_ANIMAL_SOURCE, downstream,
-                complete_stems=complete, dry_run=False)
+                complete_stems=complete, dry_run=False,
+                should_stop=should_stop, move_lock=move_lock)
             if summ.get("retired"):
                 logger.info(
                     f"Collage retirement: moved {summ['retired']} fully-complete "
                     f"collage(s) to {summ['dest']} (mirrored by the backup watcher)")
+            if summ.get("stopped"):
+                logger.info("Collage retirement: stopped (stop requested) between two "
+                            "collages; the rest wait for the next pass")
         except Exception as e:
             logger.warning(f"Collage retirement scan failed: {e}")
+
+    def _retire_runner(self):
+        runner = getattr(self, "_retire_runner_", None)
+        if runner is None:
+            from mousereach.watcher.background_retire import RetireRunner
+            runner = self._retire_runner_ = RetireRunner()
+        return runner
+
+    def _retire_done(self) -> None:
+        # Stamped when a pass ENDS, as when it ran on the loop: the next is due
+        # one whole interval later.
+        self._last_retire_mono = time.monotonic()
+
+    def _return_pace(self):
+        """The review return's pacer (review_return_pace.ReturnPacer), made on
+        first use with watcher.review_return_sweep_seconds."""
+        pacer = getattr(self, "_return_pacer_", None)
+        if pacer is None:
+            from mousereach.watcher.review_return_pace import ReturnPacer
+            from mousereach.config import DEFAULT_REVIEW_RETURN_SWEEP_SECONDS
+            pacer = self._return_pacer_ = ReturnPacer(getattr(
+                getattr(self, "config", None), "review_return_sweep_seconds",
+                DEFAULT_REVIEW_RETURN_SWEEP_SECONDS))
+        return pacer
+
+    def _pace_line(self) -> str:
+        """"Scan pace: ..." -- for each step of the scan that runs on its own
+        pace, when it last ran and when it is next due (ASCII). Never raises."""
+        def ago(t):
+            return "never" if t is None else _minutes(time.monotonic() - t) + " ago"
+
+        def due(t, every):
+            if t is None:
+                return "next scan"
+            left = every - (time.monotonic() - t)
+            return "next scan" if left <= 0 else "in " + _minutes(left)
+
+        parts = []
+        try:
+            t = getattr(self, "_posed_claim_swept", None)
+            parts.append("posed claims ran %s, next %s"
+                         % (ago(t), due(t, self._POSED_CLAIM_SWEEP_S)))
+            if self.handles_reprocessing:
+                t = getattr(self, "_last_reprocess_scan", None) or None
+                every = getattr(self.config, 'reprocess_scan_interval_seconds', 1800)
+                parts.append("version scan ran %s, next %s" % (ago(t), due(t, every)))
+            t = self._last_shared_record_mono
+            parts.append("shared record re-send ran %s, next %s"
+                         % (ago(t), due(t, self._shared_record_min_s)))
+            t = getattr(self, "_parked_clear_last", None)
+            parts.append("parked re-pose check ran %s, next %s"
+                         % (ago(t), due(t, self._PARKED_CLEAR_INTERVAL_S)))
+            runner = self._retire_runner()
+            if runner.running():
+                parts.append("collage retirement running on its own thread for %s"
+                             % _minutes(time.monotonic() - runner.started_at))
+            else:
+                t = self._last_retire_mono
+                parts.append("collage retirement last ended %s, next %s"
+                             % (ago(t), due(t, self._retire_min_s)))
+            t = self._last_review_return_mono
+            parts.append("review return ran %s, next %s; last one: %s"
+                         % (ago(t or None), due(t or None, self._review_return_min_s),
+                            self._return_pace().says()))
+        except Exception as e:
+            parts.append("(could not say more: %s)" % e)
+        return "Scan pace: " + "; ".join(parts)
 
     # =========================================================================
     # WORK QUEUE
@@ -9423,9 +9519,22 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # Held by another node. If that node has stopped running, its claim is
         # broken and this node may take the video.
         status_dir = node_status.status_dir(Paths.NAS_ROOT)
-        if video_id in claim_marker.sweep_gone(claim_dir, self.hostname, status_dir):
+        if video_id in claim_marker.sweep_gone(claim_dir, self.hostname, status_dir,
+                                               holders=self._claim_holders()):
             return claim_marker.take(claim_dir, video_id, self.hostname)
         return False
+
+    def _claim_holders(self) -> dict:
+        """Who holds each posed claim, as last read, for claim_marker.sweep_gone
+        (its ``holders``): a marker is read again only when its modified time
+        or size changed. WHY: every sweep read every marker over the share --
+        thousands of files, one per video waiting in review -- and that was
+        most of the posed-claims step, a minute and more each time on a busy
+        share, to learn holders that had not changed. Memory only."""
+        holders = getattr(self, "_claim_holders_", None)
+        if holders is None:
+            holders = self._claim_holders_ = {}
+        return holders
 
     def _release_claim(self, video_id: str):
         """Let go of this node's claim on a posed video. Another node's claim
@@ -9483,7 +9592,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
 
         status_dir = node_status.status_dir(Paths.NAS_ROOT)
         if claim_dir.is_dir():
-            claim_marker.sweep_gone(claim_dir, self.hostname, status_dir)
+            claim_marker.sweep_gone(claim_dir, self.hostname, status_dir,
+                                    holders=self._claim_holders())
 
         suffix = ".claimed"
         try:
