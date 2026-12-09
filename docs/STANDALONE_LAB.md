@@ -118,7 +118,7 @@ by default), so a copy still in progress is never picked up half-finished.
 
 ## 5. Run
 
-**In the window**: start `mousereach`, open the **2 - Run Pipeline** tab and
+**In the window**: start `mousereach`, open the **Run Pipeline** tab and
 press **Run the pipeline now**. In a terminal: `mousereach-watch --once`.
 
 One press does everything waiting, in order: cut each recording into

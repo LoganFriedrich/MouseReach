@@ -63,24 +63,35 @@ Video Capture -> Crop -> DLC -> Segment -> Reaches -> Outcomes -> Features -> Ex
 
 ## GUI Tools
 
-Launch with `mousereach` command. Available tabs:
+Launch with the `mousereach` command. The window shows four tabs, in this order (Review Queues is the one shown when it opens):
 
 | Tab | Purpose |
 |-----|---------|
-| **Pipeline Dashboard** | Where the videos are, by place (and by project and cohort); every video, stopped videos and the publication lock are one click away |
-| **0 - Crop Videos** | Crop multi-animal collage to single animals |
-| **1 - DLC Analysis** | Run DeepLabCut pose estimation |
-| **2 - Run Pipeline** | Run the pipeline by hand: one pass of this machine's watcher over everything waiting, in this machine's role. On the processing machine: the same steps, checks and review queues as the automatic watcher, and finished videos are filed. On a pose-only graphics-card PC: cutting and posing only (the analysis runs on the processing machine). The tab says which. No watcher needs to be running. "Run chosen videos..." runs the video files you pick now, through the same steps (`mousereach-run-videos`); on a single machine it poses a video first and cuts a multi-animal recording first. A chosen video whose review is finished is taken back from its review queue and run. A filed or crystallized video, or one whose review is not finished, is not run, with the reason shown. A box puts one animal's videos first (the watcher's own priority, kept until cleared) |
 | **Review Queues** | Buttons: Open Triage Review, Open Re-segmentation Review, Open Re-segmentation, Release finished videos -> back into pipeline, Show and resolve..., Refresh counts |
-| **4 - View Features** | Visualize kinematic features |
-| **GT Tool** | Create ground truth files (for evaluation; cuts, reaches and outcomes you determine there are also used as the video's results) |
+| **Run Pipeline** | Run the pipeline by hand: one pass of this machine's watcher over everything waiting, in this machine's role. On the processing machine: the same steps, checks and review queues as the automatic watcher, and finished videos are filed. On a pose-only graphics-card PC: cutting and posing only (the analysis runs on the processing machine). The tab says which. No watcher needs to be running. "Run chosen videos..." runs the video files you pick now, through the same steps (`mousereach-run-videos`); on a single machine it poses a video first and cuts a multi-animal recording first. A chosen video whose review is finished is taken back from its review queue and run. A filed or crystallized video, or one whose review is not finished, is not run, with the reason shown. A box puts one animal's videos first (the watcher's own priority, kept until cleared) |
+| **Pipeline Dashboard** | Where the videos are, by place (and by project and cohort); every video, stopped videos and the publication lock are one click away |
+| **Export results** | The filed results as a spreadsheet, at the level you pick (the same as `mousereach-results`) |
+
+A small **Advanced tabs** check box in the window's top right corner (off every time `mousereach` starts) adds three more tabs after those:
+
+| Tab | Purpose |
+|-----|---------|
 | **Watcher Control** | Run, monitor and configure this machine's watcher |
 | **Quarantine** | See files held because their names could not be read, correct a name and release the file back to the intake |
 | **Setup** | Set this machine's processing folder and the shared pipeline folder |
-| **DLC Compare** | Compare two DLC models on a video |
-| **FP/FN Review** | Browse false/true positive and missed reach events (read-only) |
 
-(The napari Plugins menu lists the same tools under slightly different titles, e.g. "Step 0 - Crop Videos".)
+Six tools are not tabs; each opens from its own command:
+
+| Tool | Command |
+|-----|---------|
+| Crop multi-animal collage to single animals | `mousereach-crop-window` (command-line version: `mousereach-crop`) |
+| Run DeepLabCut pose estimation | `mousereach-dlc-window` (command-line versions: `mousereach-dlc-batch`, `mousereach-dlc-quality`) |
+| Visualize kinematic features | `mousereach-view-features` |
+| GT Tool: create ground truth files (for evaluation; cuts, reaches and outcomes you determine there are also used as the video's results) | `mousereach-gt` |
+| Compare two DLC models on a video | `mousereach-dlc-compare` |
+| Browse false/true positive and missed reach events (read-only) | `mousereach-fpfn-review` |
+
+(The napari Plugins menu lists these tools under slightly different titles, e.g. "Step 0 - Crop Videos".)
 
 ### Where a correction is saved
 
@@ -101,9 +112,9 @@ The other per-step review commands (`mousereach-review-reaches`, `mousereach-rev
 
 You do not need the automatic watcher. The route that takes a video from recording to filed results by hand is two tabs of the `mousereach` window:
 
-1. **2 - Run Pipeline**: press **Run the pipeline now** (everything waiting; the same as `mousereach-watch --once`), or **Run chosen videos...** (the files you pick; the same as `mousereach-run-videos <file> ...`). A video ends filed, or held in a review queue with the reason.
+1. **Run Pipeline**: press **Run the pipeline now** (everything waiting; the same as `mousereach-watch --once`), or **Run chosen videos...** (the files you pick; the same as `mousereach-run-videos <file> ...`). A video ends filed, or held in a review queue with the reason.
 2. **Review Queues**: answer what the pipeline could not decide (Triage Review), or fix a video's cuts (Re-segmentation).
-3. Back on **2 - Run Pipeline**: press **Run the pipeline now** again to take every finished review back (the tab then shows how many were taken back and how many are not finished), or choose one reviewed video with **Run chosen videos...** to take back just that one.
+3. Back on **Run Pipeline**: press **Run the pipeline now** again to take every finished review back (the tab then shows how many were taken back and how many are not finished), or choose one reviewed video with **Run chosen videos...** to take back just that one.
 
 Nothing takes a reviewed video back by itself unless the automatic watcher is running; every message that says a video moves on names the button. The whole walkthrough for a lab with one PC is [docs/STANDALONE_LAB.md](docs/STANDALONE_LAB.md).
 

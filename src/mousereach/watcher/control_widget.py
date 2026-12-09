@@ -50,10 +50,15 @@ from typing import Iterable, List, Optional, Tuple
 
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout,
-    QLabel, QPushButton, QGroupBox, QTableWidget, QTableWidgetItem,
-    QHeaderView, QTextEdit, QComboBox, QSpinBox, QCheckBox, QLineEdit,
-    QInputDialog, QMessageBox,
+    QPushButton, QGroupBox, QTableWidget, QTableWidgetItem,
+    QHeaderView, QTextEdit, QSpinBox, QCheckBox, QLineEdit,
+    QInputDialog, QMessageBox
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
+from mousereach.ui.panel_fit import show_choice_in_full, group_note as _group_note
 from qtpy.QtCore import Qt, QTimer, QObject, Signal
 from qtpy.QtGui import QColor, QBrush
 
@@ -410,6 +415,8 @@ class WatcherControlWidget(QWidget):
             "(mode in the settings below): Start and Run Once refuse the other one.")
         mode_row.addWidget(self._mode_select, 1)
         cl.addLayout(mode_row)
+        # The drop-down cuts a long entry off; the chosen one is said in full.
+        show_choice_in_full(self._mode_select, cl)
 
         btn_row = QHBoxLayout()
         self._start_btn = QPushButton("Start")
@@ -473,8 +480,11 @@ class WatcherControlWidget(QWidget):
         root.addWidget(stat)
 
         # --- Config editor ---
-        cfg = QGroupBox("Configuration (applies on next start)")
+        # A group title cannot wrap: the part in brackets is a wrapped line
+        # inside the group (ui/panel_fit.py).
+        cfg = QGroupBox("Configuration")
         form = QFormLayout(cfg)
+        form.addRow(_group_note("(applies on next start)"))
         self._f_enabled = QCheckBox()
         self._f_mode = QComboBox()
         self._f_mode.addItems(["dlc_pc", "processing_server", "standalone"])
@@ -533,10 +543,9 @@ class WatcherControlWidget(QWidget):
         form.addRow("Resume after (seconds)", self._f_pause_grace)
         form.addRow("Recording happens only on (days)", self._f_rec_days)
         form.addRow("...between (hours)", self._f_rec_hours)
-        pause_help = QLabel(PAUSE_PROGRAMS_HELP)
-        pause_help.setWordWrap(True)
-        pause_help.setStyleSheet("color:#888;")
-        form.addRow(pause_help)
+        form.addRow(short_note(
+            "While one of these programs is open, this PC starts no new pipeline work.",
+            PAUSE_PROGRAMS_HELP, "Pause while recording"))
 
         cfg_btns = QHBoxLayout()
         reload_btn = QPushButton("Reload")
@@ -550,8 +559,9 @@ class WatcherControlWidget(QWidget):
         root.addWidget(cfg)
 
         # --- Shipped algorithm/model versions (defines what counts as "current") ---
-        ver = QGroupBox("Shipped algorithm versions (editing marks older videos Outdated)")
+        ver = QGroupBox("Shipped algorithm versions")
         vform = QFormLayout(ver)
+        vform.addRow(_group_note("(editing marks older videos Outdated)"))
         self._ver_fields = {}
         for key in ("dlc_scorer", "segmenter", "reach_detector", "outcome_detector", "assignment"):
             fld = QLineEdit()
@@ -574,8 +584,9 @@ class WatcherControlWidget(QWidget):
         # the review tools could disagree about what mattered and nothing said
         # so. Saving here writes priority_order.json on the pipeline drive and
         # every node picks it up.
-        pri = QGroupBox("Work priority (whole lab -- processing AND human review)")
+        pri = QGroupBox("Work priority")
         pform = QFormLayout(pri)
+        pform.addRow(_group_note("(whole lab -- processing AND human review)"))
         self._pri_projects = QLineEdit()
         self._pri_projects.setPlaceholderText("most important first, e.g.  PROJECT_A, PROJECT_B")
         self._pri_cohorts = QLineEdit()
@@ -610,8 +621,9 @@ class WatcherControlWidget(QWidget):
         root.addWidget(pri)
 
         # --- Backups (copy inputs + final outputs to a second drive) ---
-        bkp = QGroupBox("Backups (copy pipeline data to a second drive)")
+        bkp = QGroupBox("Backups")
         bform = QFormLayout(bkp)
+        bform.addRow(_group_note("(copy pipeline data to a second drive)"))
         self._bkp_enabled = QCheckBox()
         self._bkp_source = QLineEdit()
         self._bkp_source.setPlaceholderText(r"e.g. the NAS root")

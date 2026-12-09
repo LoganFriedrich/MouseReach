@@ -85,6 +85,18 @@ class MouseReachStateManager(QObject):
             self._load_data_for_widget(sid, w)
         self.video_changed.connect(on_video_changed)
 
+    def catch_up_widget(self, step_id: str):
+        """Give a widget registered AFTER a video became active what it would
+        have been given when the video changed.
+
+        WHY: the launcher builds each tab the first time it is shown, so a tab
+        can come into being after a video was loaded; without this it would
+        open empty beside the others that already hold the video. Does nothing
+        when no video is active or the id is not registered."""
+        widget = self.widgets.get(step_id)
+        if widget is not None:
+            self._load_data_for_widget(step_id, widget)
+
     def _scan_existing_layers(self):
         """Check for any video layers that already exist."""
         for layer in self.viewer.layers:

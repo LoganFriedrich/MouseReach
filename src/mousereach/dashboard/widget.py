@@ -24,12 +24,16 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea,
-    QComboBox, QGroupBox, QProgressBar, QTabWidget, QTextEdit,
+    QGroupBox, QProgressBar, QTabWidget, QTextEdit,
     QCheckBox, QDialog, QDialogButtonBox, QAbstractItemView,
-    QLineEdit, QInputDialog, QMessageBox, QGridLayout, QToolButton, QSizePolicy,
+    QLineEdit, QInputDialog, QMessageBox, QGridLayout, QToolButton, QSizePolicy
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
 from qtpy.QtCore import Qt, QTimer, QObject, Signal
 from qtpy.QtGui import QColor, QBrush
 
@@ -109,7 +113,6 @@ class _LazySection(QWidget):
         self._on_toggled = on_toggled
         self.built = False
         self.toggle = QToolButton()
-        self.toggle.setText(title)
         self.toggle.setCheckable(True)
         self.toggle.setChecked(False)
         self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -117,6 +120,12 @@ class _LazySection(QWidget):
         self.marked = False
         self.toggle.setStyleSheet(self._STYLE)
         self.toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        # What follows the first colon of the title goes in a wrapped line under
+        # the button: a button caption cannot wrap, and a long one made the
+        # whole panel wider than the side panel (ui/panel_fit.py).
+        self.note = QLabel("")
+        self.note.setStyleSheet("color: #888; padding-left: 18px;")
+        self._set_caption(title)
         self.content = QWidget()
         self.content.setVisible(False)
         self._content_layout = QVBoxLayout(self.content)
@@ -125,9 +134,19 @@ class _LazySection(QWidget):
         lay.setContentsMargins(0, 2, 0, 2)
         lay.setSpacing(2)
         lay.addWidget(self.toggle)
+        lay.addWidget(self.note)
         lay.addWidget(self.content, 1)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.toggle.toggled.connect(self._toggled)
+
+    def _set_caption(self, title: str):
+        """The button shows the words before the first colon; the rest of the
+        title is the wrapped line under it. The whole title is the tooltip."""
+        head, sep, tail = title.partition(": ")
+        self.toggle.setText(head if sep else title)
+        self.toggle.setToolTip(title)
+        self.note.setText(tail)
+        self.note.setVisible(bool(sep))
 
     def _toggled(self, on: bool):
         self.toggle.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
@@ -154,7 +173,7 @@ class _LazySection(QWidget):
     def set_title(self, title: str, marked: bool = False):
         """Change the title (the content is untouched) and, when ``marked``,
         show it in red so it is seen while the section is closed."""
-        self.toggle.setText(title)
+        self._set_caption(title)
         self.marked = bool(marked)
         self.toggle.setStyleSheet(self._STYLE_MARKED if marked else self._STYLE)
 
@@ -958,11 +977,12 @@ class PipelineDashboard(QWidget):
 
         info = QLabel(
             f"Data folder: {self.adapter.processing_root}\n"
-            "Where the videos are, counted from the pipeline folders. Pick a "
-            "project and a cohort to count just those. To see every video, "
-            "re-run one, restart the processor, reprocess outdated videos, change "
-            "the folders or lock a cohort for a paper, open the sections below."
+            "Where the videos are, counted from the pipeline folders."
         )
+        info.setToolTip(
+            "Pick a project and a cohort to count just those. To see every video, "
+            "re-run one, restart the processor, reprocess outdated videos, change "
+            "the folders or lock a cohort for a paper, open the sections below.")
         info.setWordWrap(True)
         info.setStyleSheet("color: #888; font-size: 10px;")
         main_layout.addWidget(info)
@@ -972,12 +992,14 @@ class PipelineDashboard(QWidget):
         pick_row = QHBoxLayout()
         pick_row.addWidget(QLabel("Project:"))
         self.project_combo = QComboBox()
+        self.project_combo.setMinimumContentsLength(6)   # holds a short name
         self.project_combo.setToolTip("Count only this project's videos (All = every project).")
         self.project_combo.addItem("All", None)
         self.project_combo.currentIndexChanged.connect(self._on_project_changed)
         pick_row.addWidget(self.project_combo, 1)
         pick_row.addWidget(QLabel("Cohort:"))
         self.cohort_combo = QComboBox()
+        self.cohort_combo.setMinimumContentsLength(6)   # holds a short name
         self.cohort_combo.setToolTip("Within the chosen project, count only this cohort.")
         self.cohort_combo.addItem("All", None)
         self.cohort_combo.setEnabled(False)
@@ -1018,11 +1040,12 @@ class PipelineDashboard(QWidget):
         self.summary_note.setWordWrap(True)
         self.summary_note.setStyleSheet("color: #888; font-size: 10px; padding: 2px;")
         main_layout.addWidget(self.summary_note)
-        # One plain line: what the summary counts that the per-video table does not.
+        # One short line: what the summary counts that the per-video table does
+        # not. Its tooltip says it in full (_update_summary adds the numbers).
         self.summary_scope = QLabel("")
         self.summary_scope.setWordWrap(True)
         self.summary_scope.setStyleSheet("color: #888; font-size: 10px; padding: 2px;")
-        self.summary_scope.setToolTip(
+        self._scope_tip = (
             "The summary counts every video the folder scan found, once, where it is "
             "(a video in two folders counts once). A recording whose single-animal "
             "videos are all cut already is not counted: its videos are counted where "
@@ -1031,6 +1054,7 @@ class PipelineDashboard(QWidget):
             "support, it lists each recording already cut (with its cutting progress, "
             "to retire it), and it can list a stopped video the folders do not show, "
             "from the watcher's own record.")
+        self.summary_scope.setToolTip(self._scope_tip)
         main_layout.addWidget(self.summary_scope)
         self.summary_status = QLabel("Counting the pipeline folders (about a minute the "
                                      "first time)...")
@@ -1134,36 +1158,46 @@ class PipelineDashboard(QWidget):
         result = summary_mod.summarise(self.all_files, project=project, cohort=cohort,
                                        sheet=getattr(self, "_sheet_info", None))
         self._summary = result
-        headers = ["Where", result.column] + ([result.sheet_column] if result.sheet_column else [])
-        table.setColumnCount(len(headers))
-        table.setHorizontalHeaderLabels(headers)
+        # One number per place: videos. What the tracking sheets say is the one
+        # line under the table (summary.py), not a second column.
+        table.setColumnCount(2)
+        table.setHorizontalHeaderLabels(["Where", result.column])
+        # What the numbers are, for the person who wonders: video counts, and
+        # whether they are held against the tracking sheets (the line under the
+        # table says how the sheets compare).
+        if result.against_sheets:
+            what = ("Videos found in each place. The line under the table says what "
+                    "the tracking sheets list.")
+        elif result.note:
+            what = ("Video counts, not counts against the tracking sheets: " +
+                    result.note_tooltip)
+        else:
+            what = ("Video counts, not counts against the tracking sheets (no tracking "
+                    "sheets are set up for this tool).")
+        table.horizontalHeaderItem(1).setToolTip(what)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for col in range(1, len(headers)):
-            table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
-        rows = list(result.rows) + list(result.sheet_lines)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        rows = result.shown_rows()
         table.setRowCount(len(rows))
-        grey = QBrush(QColor(128, 128, 128))
         for i, r in enumerate(rows):
             label = QTableWidgetItem(r.label)
             label.setData(Qt.UserRole, r.key)
             if r.tooltip:
                 label.setToolTip(r.tooltip)
-            if r in result.sheet_lines:
-                label.setForeground(grey)
             table.setItem(i, 0, label)
-            counts = [r.count] + ([r.sheet_count] if result.sheet_column else [])
-            for col, value in enumerate(counts, start=1):
-                n = QTableWidgetItem("" if value is None else format(value, ","))
-                n.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                if r.tooltip:
-                    n.setToolTip(r.tooltip)
-                if r in result.sheet_lines:
-                    n.setForeground(grey)
-                table.setItem(i, col, n)
+            n = QTableWidgetItem("" if r.count is None else format(r.count, ","))
+            n.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            if r.tooltip:
+                n.setToolTip(r.tooltip)
+            table.setItem(i, 1, n)
         table.resizeRowsToContents()
         self._fit_summary_height()
         self.summary_note.setText(result.note)
-        self.summary_scope.setText(result.scope_note)
+        self.summary_note.setToolTip(result.note_tooltip)
+        self.summary_note.setVisible(bool(result.note))
+        self.summary_scope.setText(
+            "Counts every tray type; the table below lists only the supported ones.")
+        self.summary_scope.setToolTip(result.scope_note + "\n" + "\n" + self._scope_tip)
         import time as _time
         stamp = getattr(self, "_scan_finished_at", None)
         when = "just now" if stamp is None else "at %s" % _time.strftime(
@@ -1317,17 +1351,16 @@ class PipelineDashboard(QWidget):
         self.stage_filter.addItems([label for label, _ in STAGE_FILTERS])
         self.stage_filter.setToolTip("Filter which files to show")
         self.stage_filter.currentTextChanged.connect(self._update_overview_table)
-        filter_layout.addWidget(self.stage_filter)
+        filter_layout.addWidget(self.stage_filter, 1)
 
-        filter_layout.addStretch()
+        layout.addLayout(filter_layout)
 
-        # Quick filter checkboxes
+        # Quick filter checkboxes (their own row: beside the drop-down they were
+        # wider than the side panel)
         self.show_needs_review = QCheckBox("Needs Review Only")
         self.show_needs_review.setToolTip("Show only files that need human review")
         self.show_needs_review.stateChanged.connect(self._update_overview_table)
-        filter_layout.addWidget(self.show_needs_review)
-
-        layout.addLayout(filter_layout)
+        layout.addWidget(self.show_needs_review)
 
         # === Icon Legend ===
         legend = QLabel(
@@ -1626,17 +1659,16 @@ class PipelineDashboard(QWidget):
         seen or selected anywhere, and its reason was only in a terminal."""
         widget = QWidget()
         lay = QVBoxLayout(widget)
-        intro = QLabel(
+        lay.addWidget(short_note(
+            "Videos the pipeline on THIS computer has stopped working on.",
             "Videos the pipeline on THIS computer has stopped working on. 'failed': "
             "a step went wrong and its automatic retries are used up -- fix the cause "
             "in the reason, then press Re-run. 'unresolvable': this computer has no "
             "file for it, usually because another computer holds it or a person set "
             "it aside on purpose; Re-run takes it back only when its file is here. "
             "Other computers' failed videos are counted in the \"Needs your attention\" "
-            "section of this dashboard.")
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color:#888;")
-        lay.addWidget(intro)
+            "section of this dashboard.",
+            "Stopped: needs a person"))
         self.stopped_table = QTableWidget()
         self.stopped_table.setColumnCount(4)
         self.stopped_table.setHorizontalHeaderLabels(["Video", "State", "Since", "Why"])
@@ -1752,13 +1784,12 @@ class PipelineDashboard(QWidget):
         tab with buttons."""
         widget = QWidget()
         lay = QVBoxLayout(widget)
-        intro = QLabel(
+        lay.addWidget(short_note(
+            "Lock a cohort's finished videos so nothing reprocesses them.",
             "Lock a cohort's finished videos so NOTHING ever reprocesses them "
             "-- freeze the exact numbers behind a paper. Nothing is deleted, "
-            "and unlocking allows reprocessing again.")
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color:#888;")
-        lay.addWidget(intro)
+            "and unlocking allows reprocessing again.",
+            "Publication lock"))
 
         row = QHBoxLayout()
         row.addWidget(QLabel("Cohort:"))

@@ -22,10 +22,12 @@ from mousereach.review.causal_review_io import features_segment_span
 import pandas as pd
 from napari.layers import Image, Shapes, Points, Labels
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QSpinBox, QTableWidget, QTableWidgetItem, QProgressBar,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QProgressBar,
     QGroupBox, QCheckBox, QSlider, QScrollArea
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
 from qtpy.QtCore import Qt, QTimer
 from qtpy.QtGui import QFont
 
@@ -132,8 +134,13 @@ class DataViewerWidget(QWidget):
         self.play_btn.clicked.connect(self._toggle_play)
         self.play_btn.setEnabled(False)
         play_row.addWidget(self.play_btn)
+        play_row.addStretch()
+        playback_layout.addLayout(play_row)
 
-        play_row.addWidget(QLabel("Speed:"))
+        # Speed buttons (their own row: beside the Play button they were wider
+        # than the side panel)
+        speed_row = QHBoxLayout()
+        speed_row.addWidget(QLabel("Speed:"))
         self.speed_buttons = {}
         # Slow speeds matter more than fast ones here: a reach lasts a few
         # frames, and this tool could only ever play at 1x or faster.
@@ -144,10 +151,10 @@ class DataViewerWidget(QWidget):
             btn.setMaximumWidth(40)
             btn.clicked.connect(lambda checked, s=speed: self._set_speed(s))
             self.speed_buttons[speed] = btn
-            play_row.addWidget(btn)
+            speed_row.addWidget(btn)
         self.speed_buttons[1].setChecked(True)
-
-        playback_layout.addLayout(play_row)
+        speed_row.addStretch()
+        playback_layout.addLayout(speed_row)
 
         # Frame stepping
         step_row = QHBoxLayout()

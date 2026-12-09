@@ -35,7 +35,7 @@ Command names come from `pyproject.toml:106`, `:113`, `:115-118`.
 Three more files in `review/` are worth naming, and none of them is a review tool:
 
 - `staging.py` — builds a review bundle by running the four algorithms on a video's canonical files (`stage_video`, `staging.py:213`). Run as `python -m mousereach.review.staging --stems <video> ...` (or `--cnt` / `--all`) for bulk staging; no window calls it (the review windows only use its path lookup, `resolve_canonical_paths`). A person's cuts (a segments file marked `boundary_source: "human"`, in the bundle or, for a new bundle, beside the filed video) are kept as they are and the segmenter does not run (before, only the old "manual" markers were recognised and a restage re-cut over the fixer's cuts). It refuses, creating nothing, a video held in deep review when staging into any other queue (deep review supersedes triage) and a video whose bundle the watcher is building in that queue's `.incoming` folder. Into a review queue (the configured triage or deep-review folder, its default) it no longer writes the bundle itself: it builds the four files in a temporary folder and hands them to the watcher's router (`review_gate.route_to_queue`), which records the hold in the watcher database ('triage' / 'deep_review'), refuses a crystallized video and never merges into a live bundle. Before anything is written it refuses: a live bundle of the video in that queue (with or without overwrite -- a reviewer may be working in it), a video the watcher database on this machine does not know, is working on or holds, a crystallized one, and a machine with no readable watcher database. Run it on the processing machine. Any other `--pending-dir` (a scratch folder) is written directly, as before, and the watcher record is left alone.
-- `queue_launcher_widget.py` — the "Review Queues" tab in the `mousereach` launcher (`launcher.py:367-372`). It counts what is waiting in each queue (`:88`, `:105-115`) and opens the right tool in its own napari window (`:118`, `:123`, `:128`). Its "Folders left for a person" panel lists every leftover queue folder kept for a person and every route refused because of a queue folder, and opens the Resolve window over them (`_left_items`, `_open_left_for_a_person`; see "Leftover queue folders").
+- `queue_launcher_widget.py` — the "Review Queues" tab in the `mousereach` launcher (`launcher.py:367-372`). It is the tab shown when the window opens. It counts what is waiting in each queue (`_read_counts`) on a background thread after the tab is drawn, so the window is usable at once on a large queue (the counts, the release check and the leftover-folder count appear when the thread finishes; "(counting...)" shows until then; a second request while one runs makes one more pass), and opens the right tool in its own napari window (`:118`, `:123`, `:128`). Its "Folders left for a person" panel lists every leftover queue folder kept for a person and every route refused because of a queue folder, and opens the Resolve window over them (`_left_items`, `_open_left_for_a_person`; see "Leftover queue folders").
 - `comparison_panel.py` — a shared side-by-side panel used by the outcome step's own review widget (`outcomes/review_widget.py:481-487`), not by anything in this folder.
 
 **Dead or near-dead code in this folder** (see [Declared but does nothing](#declared-but-does-nothing)): `base.py`, the `SavePanel` class in `save_panel.py`, and `unified_widget.py`.
@@ -1298,7 +1298,7 @@ A save never rewrites the ground-truth file in place. The new content is written
 
 **Ground truth (or a review) saved for a video that is already filed.** Once the ground-truth file sits in the video's filed folder (beside its features file), the watcher's version scan notices that it was saved or changed after the video's kinematics were made and re-runs that video's kinematics -- no algorithm, no quality or hand-score check and no review gate runs again, nobody is asked anything and nothing waits in a queue (a person's answer is always applied). A review answer saved for a filed video is applied the same way. The scan runs when the watcher starts and every 30 minutes, so the answer reaches the filed results within about half an hour plus the re-run itself (about a minute). Every pellet your answer decides takes your answer; every pellet nobody answered keeps what was filed. The re-run applies your ground truth: its reach frames replace the detector's, its pellet outcomes replace the algorithm's, and the kinematics are computed over your frames. Nothing to press: it happens on the next scan. How the scan tells: the processing manifest records which ground-truth file the kinematics were actually made with (`applied_ground_truth`, its content fingerprint, or "none"); a filed file whose content differs is owed a re-run, until a re-run has really applied it; so is one beside a manifest with no such record at all (made before the record existed). And whatever the records say, the scan also checks the filed features file itself for every answer a person gave (docs/PIPELINE_AS_BUILT.md, "a person's answer is always applied"). Ground-truth segment boundaries are not applied to a filed video at all: a filed video's cuts, reaches, outcomes and reach assignments are final, and new cuts would need those steps run again. Ground truth kept anywhere else (not beside the filed video) is not watched this way. docs/PIPELINE_AS_BUILT.md, "ground truth saved after filing", has the details.
 
-The video dropdown is filled from the pipeline index (`_populate_video_dropdown`, `:652`) and capped at 30 entries (`:675`); if the index is unavailable the dropdown falls back to "Browse for video..." and the error is shown in the status line (`:699-705`).
+The video dropdown is filled from the pipeline index (`_populate_video_dropdown`, `:652`): at once from what the saved index holds, while the index is brought up to date in the background (`index/refresh.py`, started when the tool opens; the list is made again if folders had changed; the launcher no longer does this at launch) and capped at 30 entries (`:675`); if the index is unavailable the dropdown falls back to "Browse for video..." and the error is shown in the status line (`:699-705`).
 
 `--algo-dir` on the command line changes where the tool reads a segment's decision window and which information panel it shows (`:3028-3033`). It does **not** change where a save writes: `_algo_files_dir()` returns the video's own parent directory unconditionally (`:2030-2039`).
 
@@ -2037,22 +2037,27 @@ scan, the real window).
 
 **Against the tracking sheets.** The rows always count every video found, by
 place, each video in exactly one row. When the lab's settings name a hand-scores
-file (`hand_scores.path`, written by the database tool from the sheets), a second
-column, "On the sheets", counts the *sessions on the sheets* in the same places,
-and four lines of their own follow: the sessions on the sheets, how many of them
-have no video yet, how many videos have no sheet row, and how many videos are not
-expected on the sheets. "No sheet row" counts only
+file (`hand_scores.path`, written by the database tool from the sheets), ONE
+short line under the table says what they list: "Tracking sheets list N
+sessions; K have no video yet." (K: sessions on the sheets with no video on the
+server and none inside a recording waiting to be cut). The line's tooltip holds
+the rest: how many videos have no sheet row and how many videos are not expected
+on the sheets. The table itself shows one number per place, videos; the count of
+sessions on the sheets per place is still computed (`summary.Summary.sheet_count`)
+but is not drawn. "No sheet row" counts only
 videos the file could cover: pillar trays (Easy and Flat are never hand-scored),
 in a required project (when the settings name any), in a cohort that has a sheet
 (when the file says which), and not a suspended session. With no hand-scores
-file, or one that cannot be read, the rows are video counts and one line says
-so. (The census package itself has no sheet denominator.)
+file there is no line; one that cannot be read gives the line "The tracking
+sheets could not be read.", with the reason in its tooltip. (The census package
+itself has no sheet denominator.)
 
 **Closed sections.** Below the summary, two sections stay closed and empty
 until a person opens them: "Needs your attention: problems and videos waiting
 for a person" (the red panel from the watchers' attention lists, the Resolve
 button) and "Every video: Re-run video, Stopped: needs a person, statistics,
-publication lock" (the per-video table with Re-run video, File Details,
+publication lock" (shown as the button "Every video" with the rest of the
+title in a wrapped line under it; the per-video table with Re-run video, File Details,
 Refresh, Rebuild Index, Check versions, Reprocess outdated, Import archive,
 Change folders, Retire collages and Restart processor; Statistics; the Stopped:
 needs a person tab; the Publication Lock tab). Nothing in them is built or
@@ -2063,8 +2068,8 @@ version index, the table, Statistics or the lock list. The folder scan runs once
 and the summary is made from it.
 
 **The number in the "Needs your attention" title.** When something needs a
-person the closed section's title reads `Needs your attention (3): problems and
-videos waiting for a person` and is red; with nothing, there is no number and no
+person the closed section's button reads `Needs your attention (3)` (with
+"problems and videos waiting for a person" on the line under it) and is red; with nothing, there is no number and no
 red. The number counts the red items from the watchers' attention lists
 (`<NAS root>/attention/*.json`) and the nodes' status files (recordings a
 recording PC holds, videos failed on any machine), read by the folder scan's own

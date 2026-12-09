@@ -34,11 +34,16 @@ this tool may read is the hand-scores file the lab names in its settings
 as this pipeline names its video. So, when that file is set up:
 
 * the rows still count every video found, by place (nothing found is left out,
-  whatever the sheets say); a second column counts the SESSIONS ON THE SHEETS in
-  the same places;
-* three lines of their own follow: the sheets' denominator ("sessions on the
-  sheets"), the sheet sessions with no video yet (not in a place, and not inside
-  a recording waiting to be cut), and the videos with no sheet row;
+  whatever the sheets say);
+* WHAT IS SHOWN is one short line under the table (``Summary.note``): "Tracking
+  sheets list N sessions; K have no video yet." (K: sheet sessions in no place
+  and not inside a recording waiting to be cut). Its tooltip
+  (``Summary.note_tooltip``) holds the rest: the videos with no sheet row, and
+  the videos not expected on the sheets.
+* the table itself shows one number per place, videos. The sessions-on-the-sheets
+  count per place (``Row.sheet_count``, ``Summary.sheet_count``) is still
+  computed -- other code and the tests use it -- but is not drawn: a second
+  column of numbers was unreadable.
 * "videos with no sheet row" counts only videos the file could cover: pillar
   trays (Easy and Flat trays are never hand-scored), in a project the lab
   requires scores for (when it names any), in a cohort that has a sheet (when
@@ -46,8 +51,8 @@ as this pipeline names its video. So, when that file is set up:
   is counted on its own ("not expected on the sheets"), so nothing is called
   missing that could never be there.
 
-When no hand-scores file is set up, or it cannot be read, there is no second
-column and ONE line says the rows are video counts.
+When no hand-scores file is set up there is no line at all. When it cannot be
+read, the line says so and its tooltip says why.
 
 This module has no Qt. The sheet file is read by ``read_sheet_info``, which the
 caller runs on its worker thread (the settings can raise and the file's reader
@@ -150,8 +155,15 @@ TOOLTIPS: Dict[str, str] = {
     SET_ASIDE: "Set aside because the file or its name could not be read.",
 }
 
-NO_SHEETS_NOTE = ("No tracking sheets are set up for this tool, so these are video "
-                  "counts, not counts against the sheets.")
+UNREADABLE_SHEETS_NOTE = "The tracking sheets could not be read."
+
+
+def sheets_line(sheet_total: int, no_video: int) -> str:
+    """The one line about the tracking sheets: "Tracking sheets list N sessions;
+    K have no video yet."."""
+    return "Tracking sheets list %s session%s; %s %s no video yet." % (
+        format(sheet_total, ","), "" if sheet_total == 1 else "s",
+        format(no_video, ","), "has" if no_video == 1 else "have")
 
 
 def tray_listed_in_table(info: Mapping) -> bool:
@@ -363,7 +375,8 @@ class Summary:
     column: str = "Videos"
     sheet_column: Optional[str] = None     # "On the sheets" when sheet information is used
     against_sheets: bool = False
-    note: str = ""                         # the one line that says what is counted
+    note: str = ""                         # the one line about the tracking sheets ("" = none)
+    note_tooltip: str = ""                 # what that line leaves out, for its tooltip
     scope_note: str = ""                   # the one line that says what the table leaves out
     unlisted: int = 0                      # videos counted here that the table does not list
     cut_recordings: int = 0                # recordings the table lists that are not counted here
@@ -376,6 +389,12 @@ class Summary:
             if r.key == key:
                 return r
         return None
+
+    def shown_rows(self) -> List[Row]:
+        """The rows the table draws: every main place, and an extra place only
+        when a video is in it (a place that holds only sheet sessions is not
+        drawn: the table counts videos)."""
+        return [r for r in self.rows if not (r.key in EXTRA_PLACES and not r.count)]
 
     def count(self, key: str) -> int:
         """Videos in a place (or on a sheet line that counts videos)."""
@@ -430,10 +449,12 @@ def summarise(files: Mapping[str, Mapping], project: Optional[str] = None,
 
     The rows always count VIDEOS by place, every scanned video in exactly one
     row, so nothing found is left out whatever the sheets say. With usable
-    sheet information a second column counts the SESSIONS ON THE SHEETS in the
-    same places, and extra lines give the sheets' own denominator, the sessions
-    with no video yet and the videos with no sheet row. Without it one line
-    says the rows are video counts, not counts against the sheets.
+    sheet information the sessions on the sheets are also counted per place
+    (``Row.sheet_count``) with lines for the sheets' own denominator, the
+    sessions with no video yet and the videos with no sheet row; what the
+    dashboard shows of it is the one line ``Summary.note`` and its tooltip.
+    Without usable sheet information there is no line (or, if the file could
+    not be read, a line that says so).
     """
     from mousereach.census.locate_sessions import tally
 
@@ -460,12 +481,12 @@ def summarise(files: Mapping[str, Mapping], project: Optional[str] = None,
         result.scope_note = scope_note(unlisted, cut_recordings)
         return result
     if sheet.status == "unreadable":
-        note = ("The tracking sheets could not be read (%s), so these are video counts, "
-                "not counts against the sheets." % (sheet.detail or "no reason given"))
+        note = UNREADABLE_SHEETS_NOTE
+        tip = "Why: %s" % (sheet.detail or "no reason given")
     else:
-        note = NO_SHEETS_NOTE
+        note, tip = "", ""
     return Summary(rows=rows, column="Videos", against_sheets=False,
-                   note=note, total=len(elements), unlisted=unlisted,
+                   note=note, note_tooltip=tip, total=len(elements), unlisted=unlisted,
                    cut_recordings=cut_recordings,
                    scope_note=scope_note(unlisted, cut_recordings))
 
@@ -540,7 +561,13 @@ def _against_sheets(rows, files, project, cohort, sheet) -> Summary:
     ]
     return Summary(
         rows=rows, column="Videos", sheet_column="On the sheets", against_sheets=True,
-        note=("Videos: every video found, by place. On the sheets: the %s sessions the "
-              "tracking sheets list, in the same places (a recording waiting to be cut "
-              "counts there once for each session in it)." % format(sheet_total, ",")),
+        note=sheets_line(sheet_total, no_video),
+        note_tooltip=(
+            "Sessions are the ones the tracking sheets (the hand-scores file) list "
+            "for the project and cohort chosen. 'No video yet' means no video on "
+            "the server and none waiting inside a recording to be cut.\n"
+            "Videos with no sheet row: %s (pillar trays the file could cover).\n"
+            "Videos not expected on the sheets: %s (Easy and Flat trays, projects "
+            "or cohorts without a sheet, suspended sessions)."
+            % (format(no_row, ","), format(not_expected, ","))),
         sheet_total=sheet_total, sheet_lines=lines)

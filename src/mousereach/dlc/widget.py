@@ -23,10 +23,14 @@ import subprocess
 import sys
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QFileDialog, QProgressBar, QGroupBox, QListWidget, QMessageBox,
-    QCheckBox, QScrollArea, QListWidgetItem, QComboBox, QSpinBox
+    QCheckBox, QScrollArea, QListWidgetItem, QSpinBox
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
 from qtpy.QtCore import Qt, Signal, QObject
 
 import napari
@@ -85,16 +89,14 @@ class DLCWidget(QWidget):
         gui_layout = QVBoxLayout()
         gui_group.setLayout(gui_layout)
 
-        gui_info = QLabel(
+        gui_layout.addWidget(short_note(
+            "Create projects, label, train and evaluate models.",
             "Use the DLC GUI to:\n"
             "- Create new projects\n"
             "- Label training data\n"
             "- Train models\n"
-            "- Evaluate model performance"
-        )
-        gui_info.setWordWrap(True)
-        gui_info.setStyleSheet("color: #888;")
-        gui_layout.addWidget(gui_info)
+            "- Evaluate model performance",
+            "DeepLabCut GUI"))
 
         self.launch_dlc_btn = QPushButton("Launch DLC GUI")
         self.launch_dlc_btn.setStyleSheet("font-weight: bold; padding: 8px; background-color: #2d5a27;")
@@ -110,15 +112,13 @@ class DLCWidget(QWidget):
         layout.addWidget(gui_group)
 
         # === Instructions ===
-        instructions = QLabel(
-            "<b>Batch Analysis</b>\n\n"
+        layout.addWidget(short_note(
+            "Batch Analysis: run DLC on multiple videos using a trained model.",
+            "Batch Analysis\n\n"
             "Run DLC on multiple videos using a trained model.\n"
             "Input: .mp4 videos\n"
-            "Output: .h5 tracking files"
-        )
-        instructions.setWordWrap(True)
-        instructions.setStyleSheet("padding: 5px;")
-        layout.addWidget(instructions)
+            "Output: .h5 tracking files",
+            "Batch Analysis", style="padding: 5px;"))
 
         # === DLC Config Selection ===
         config_group = QGroupBox("1. Select DLC Project")

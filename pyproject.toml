@@ -90,6 +90,8 @@ mousereach-index-refresh = "mousereach.index.scanner:cli_refresh"
 
 # Step 0 - Video Prep
 mousereach-crop = "mousereach.video_prep.cli:main_crop"
+# The window version of the cropper (it is not a tab of the mousereach window)
+mousereach-crop-window = "mousereach.launcher:crop_window"
 mousereach-convert = "mousereach.video_prep.cli:main_convert"
 mousereach-prep = "mousereach.video_prep.cli:main_prep"
 mousereach-compress = "mousereach.video_prep.compress:main"
@@ -97,6 +99,8 @@ mousereach-compress = "mousereach.video_prep.compress:main"
 # Step 1 - DLC
 mousereach-dlc-batch = "mousereach.dlc.cli:main_batch"
 mousereach-dlc-quality = "mousereach.dlc.cli:main_quality"
+# The window version of DLC Analysis (it is not a tab of the mousereach window)
+mousereach-dlc-window = "mousereach.launcher:dlc_window"
 mousereach-dlc-compare = "mousereach.dlc_compare.widget:main"
 mousereach-fpfn-review = "mousereach.fpfn_review.widget:main"
 
@@ -162,6 +166,8 @@ mousereach-assign-reaches = "mousereach.assignment.cli:main_batch"
 mousereach-grasp-analyze = "mousereach.kinematics.cli:main_batch"
 mousereach-grasp-triage = "mousereach.kinematics.cli:main_triage"
 mousereach-grasp-review = "mousereach.kinematics.cli:main_review"
+# The feature viewer: plays a video with its reach trajectories (not a tab of the mousereach window)
+mousereach-view-features = "mousereach.launcher:view_features"
 
 # Step 6 - Export
 mousereach-export = "mousereach.export.cli:main_export"

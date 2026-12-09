@@ -1,4 +1,4 @@
-"""The "2 - Run Pipeline" tab runs the watcher's own pass, not a copy of it.
+"""The "Run Pipeline" tab runs the watcher's own pass, not a copy of it.
 
 WHY: running the pipeline by hand from a window must do exactly what the
 automatic watcher does -- same steps, order, gates, holds and outputs. The tab
@@ -195,7 +195,9 @@ def test_chosen_videos_run_through_the_watchers_own_steps(tab, monkeypatch):
     assert got == [["x/A.mp4", "x/B.mp4", "x/C.mp4"]]
     assert "[OK] A: filed" in log and "[NOT RUN] B: filed" in log
     assert "[HELD] C: a pellet to decide" in log
-    labels = " ".join(l.text() for l in w.findChildren(QLabel))
+    # The note under the buttons is one short line; the rest of it (the refusals,
+    # "crystallized" among them) is that line's tooltip and its "?" button.
+    labels = " ".join(l.text() + " " + l.toolTip() for l in w.findChildren(QLabel))
     assert "Run chosen videos" in labels and "crystallized" in labels
     for text in (batch_widget.SELECTION_NOTE, batch_widget.PRIORITY_INTRO):
         text.encode("ascii")

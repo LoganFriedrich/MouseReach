@@ -30,10 +30,15 @@ from pathlib import Path
 from typing import List, Optional
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QGroupBox,
-    QMessageBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGroupBox,
+    QMessageBox
 )
-from qtpy.QtCore import QTimer
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
+from mousereach.ui.panel_fit import group_note as _group_note
+from qtpy.QtCore import QObject, QTimer, Signal
 
 from napari.utils.notifications import show_info, show_error
 
@@ -44,6 +49,11 @@ from mousereach.review.after_release import TAKEN_BACK_HOW
 logger = logging.getLogger(__name__)
 
 
+class _CountsRelay(QObject):
+    """Carries the finished counts from the reading thread to the screen."""
+    done = Signal(object)
+
+
 class ReviewQueuesWidget(QWidget):
     """Launcher tab to open + clear the Triage / Re-segmentation queues."""
 
@@ -51,6 +61,10 @@ class ReviewQueuesWidget(QWidget):
         super().__init__()
         self.viewer = napari_viewer
         self._open_windows: List = []   # keep refs so viewers are not GC'd
+        self._counting = False
+        self._count_again = False
+        self._relay = _CountsRelay()
+        self._relay.done.connect(self._show_counts)
         self._build_ui()
         QTimer.singleShot(150, self._refresh_counts)
 
@@ -107,18 +121,19 @@ Each tool opens in its own window and has its own ? guide.
             pass
         root.addLayout(head)
 
-        intro = QLabel(
+        root.addWidget(short_note(
+            "Clear the pipeline's human-review queues. Each opens in its own window.",
             "Clear the pipeline's human-review queues. Each opens in its own "
             "window. Resolving a triage video (or clearing a re-segmentation video) "
-            "finishes it. " + TAKEN_BACK_HOW
-        )
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color:#888;")
-        root.addWidget(intro)
+            "finishes it. " + TAKEN_BACK_HOW,
+            "Review Queues"))
 
         # --- Triage ---
-        tri = QGroupBox("Triage queue  (per-element questions)")
+        # A group title cannot wrap, so the part in brackets is a wrapped line
+        # inside the group (ui/panel_fit.py).
+        tri = QGroupBox("Triage queue")
         tl = QVBoxLayout(tri)
+        tl.addWidget(_group_note("(per-element questions)"))
         self._triage_count = QLabel("(counting...)")
         self._triage_count.setStyleSheet("font-weight:bold;")
         tl.addWidget(self._triage_count)
@@ -129,8 +144,9 @@ Each tool opens in its own window and has its own ? guide.
         root.addWidget(tri)
 
         # --- Deep review ---
-        deep = QGroupBox("Re-segmentation queue  (bad cuts / escalated)")
+        deep = QGroupBox("Re-segmentation queue")
         dl = QVBoxLayout(deep)
+        dl.addWidget(_group_note("(bad cuts / escalated)"))
         self._deep_count = QLabel("(counting...)")
         self._deep_count.setStyleSheet("font-weight:bold;")
         dl.addWidget(self._deep_count)
@@ -157,7 +173,11 @@ Each tool opens in its own window and has its own ? guide.
         self._release_info.setWordWrap(True)
         self._release_info.setStyleSheet("color:#888;")
         dl.addWidget(self._release_info)
-        self._release_btn = QPushButton("Release finished videos -> back into pipeline")
+        # The caption is short (a button cannot wrap); what it does is said in
+        # full in the line above it and in the tooltip.
+        dl.addWidget(_group_note(
+            "Release finished videos: sends them back into the pipeline."))
+        self._release_btn = QPushButton("Release finished videos")
         self._release_btn.setStyleSheet("background:#0f5a2e; color:white; font-weight:bold;")
         self._release_btn.setToolTip(
             "Removes every FINISHED video from this queue and sends it back "
@@ -177,9 +197,9 @@ Each tool opens in its own window and has its own ? guide.
         root.addWidget(deep)
 
         # --- Folders left for a person ---
-        left = QGroupBox("Folders left for a person  (not a live bundle; a person's "
-                         "work inside)")
+        left = QGroupBox("Folders left for a person")
         ll = QVBoxLayout(left)
+        ll.addWidget(_group_note("(not a live bundle; a person's work inside)"))
         self._left_count = QLabel("(counting...)")
         self._left_count.setWordWrap(True)
         ll.addWidget(self._left_count)
@@ -221,24 +241,78 @@ Each tool opens in its own window and has its own ? guide.
             return n
         except Exception as e:
             logger.debug(f"queue count failed: {e}")
-            return -1
+            self._count_error = str(e)
+            return -2
 
     def _refresh_counts(self):
+        """Count the queues. The counting reads every bundle folder of the
+        queues over the network, which on a large queue takes long enough to
+        freeze the window, so it runs on a thread and the numbers are put on the
+        screen when it is done. A second request while one is running makes one
+        more pass after it, so the numbers shown are never older than the
+        request."""
+        if self._counting:
+            self._count_again = True
+            return
+        self._counting = True
+        import threading
+
+        def job():
+            try:
+                data = self._read_counts()
+            except Exception as e:           # reported on the screen, not lost
+                logger.exception("queue counting failed")
+                data = {"error": str(e)}
+            self._relay.done.emit(data)
+
+        threading.Thread(target=job, daemon=True, name="review-queue-counts").start()
+
+    def _read_counts(self) -> dict:
+        """Everything the tab shows about the queues, read from the folders.
+        Touches no widget, so it can run on a thread."""
         from mousereach.config import Paths
-        for lbl, root, name in (
-            (self._triage_count, getattr(Paths, "TRIAGE_REVIEW", None), "Triage"),
-            (self._deep_count, getattr(Paths, "DEEP_REVIEW", None), "Re-segmentation"),
+        data = {"counts": []}
+        for root, name in (
+            (getattr(Paths, "TRIAGE_REVIEW", None), "Triage"),
+            (getattr(Paths, "DEEP_REVIEW", None), "Re-segmentation"),
         ):
-            n = self._count(root)
-            if n < 0:
-                lbl.setText(f"{name}: (queue not configured -- NAS root unset)")
-            else:
-                lbl.setText(f"{name}: {n} video(s) waiting")
-        self._refresh_release_info()
-        n_left = len(self._left_items())
-        self._left_count.setText(
-            f"{n_left} folder(s) or refused route(s) need a person" if n_left
-            else "Nothing left for a person.")
+            data["counts"].append((name, self._count(root)))
+        try:
+            from mousereach.review.release_cli import classify_queue
+            data["release"] = classify_queue(getattr(Paths, "DEEP_REVIEW", None))
+        except Exception as e:
+            data["release_error"] = str(e)
+        data["left"] = len(self._left_items())
+        return data
+
+    def _show_counts(self, data):
+        """Put the counts read by _read_counts on the screen."""
+        self._counting = False
+        if "error" in data:
+            # Say so on each line, short; the reason is the tooltip.
+            for lbl in (self._triage_count, self._deep_count, self._left_count):
+                lbl.setText("count failed")
+                lbl.setToolTip(data["error"])
+        else:
+            for lbl in (self._triage_count, self._deep_count, self._left_count):
+                lbl.setToolTip("")
+            labels = {"Triage": self._triage_count, "Re-segmentation": self._deep_count}
+            for name, n in data["counts"]:
+                if n == -2:
+                    labels[name].setText(f"{name}: count failed")
+                    labels[name].setToolTip(getattr(self, "_count_error", ""))
+                elif n < 0:
+                    labels[name].setText(f"{name}: (queue not configured -- NAS root unset)")
+                else:
+                    labels[name].setText(f"{name}: {n} video(s) waiting")
+            self._show_release_info(data.get("release"), data.get("release_error"))
+            n_left = data["left"]
+            self._left_count.setText(
+                f"{n_left} folder(s) or refused route(s) need a person" if n_left
+                else "Nothing left for a person.")
+        if self._count_again:
+            self._count_again = False
+            self._refresh_counts()
 
     @staticmethod
     def _left_items() -> list:
@@ -276,18 +350,14 @@ Each tool opens in its own window and has its own ? guide.
                                on_change=self._left_items).exec_()
         self._refresh_counts()
 
-    def _refresh_release_info(self):
+    def _show_release_info(self, classified, error):
         """Populate the release panel: how many videos this button would
         release, and how many it deliberately will not (with why)."""
-        from mousereach.config import Paths
-        queue = getattr(Paths, "DEEP_REVIEW", None)
-        try:
-            from mousereach.review.release_cli import classify_queue
-            self._release_cls = classify_queue(queue)
-        except Exception as e:
-            self._release_info.setText(f"(release check failed: {e})")
+        if classified is None:
+            self._release_info.setText(f"(release check failed: {error})")
             self._release_btn.setEnabled(False)
             return
+        self._release_cls = classified
         c = self._release_cls
         n = len(c["complete"]) + len(c["fixed_release"])
         held = len(c["fixed_held"])
@@ -317,12 +387,10 @@ Each tool opens in its own window and has its own ? guide.
                         f"every cut in the segmentation fixer")
         self._release_info.setText("; ".join(bits) + ".")
         if n:
-            self._release_btn.setText(
-                f"Release {n} finished video(s) -> back into pipeline")
+            self._release_btn.setText(f"Release {n} finished video(s)")
             self._release_btn.setEnabled(True)
         else:
-            self._release_btn.setText(
-                "Release finished videos -> back into pipeline (none right now)")
+            self._release_btn.setText("Release finished videos (none right now)")
             self._release_btn.setEnabled(False)
 
     def _release_finished_clicked(self):

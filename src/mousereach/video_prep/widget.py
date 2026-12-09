@@ -21,10 +21,14 @@ from typing import Optional
 import threading
 
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QFileDialog, QProgressBar, QGroupBox, QListWidget, QMessageBox,
     QCheckBox, QScrollArea, QListWidgetItem
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
 from qtpy.QtCore import Qt, Signal, QObject
 
 import napari
@@ -77,17 +81,15 @@ class VideoPrepWidget(QWidget):
         layout.addWidget(header)
 
         # === Instructions ===
-        instructions = QLabel(
+        layout.addWidget(short_note(
+            "Crop 8-camera collage videos into individual mouse videos.",
             "Crop 8-camera collage videos into individual mouse videos.\n\n"
             "Input: Multi-animal .mkv collages (2x4 grid)\n"
             "Output: Single-animal .mp4 files\n\n"
             "Filename format:\n"
             "  20250704_CNT0101,CNT0205,..._P1.mkv\n"
-            "  → 20250704_CNT0101_P1.mp4, etc."
-        )
-        instructions.setWordWrap(True)
-        instructions.setStyleSheet("color: #888; padding: 5px;")
-        layout.addWidget(instructions)
+            "  → 20250704_CNT0101_P1.mp4, etc.",
+            "Step 0: Video Prep"))
 
         # === Input Selection ===
         input_group = QGroupBox("1. Select Input")

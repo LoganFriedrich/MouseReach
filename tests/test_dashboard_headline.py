@@ -42,29 +42,48 @@ def test_the_headline_is_the_summary_not_one_row_per_video(dash):
     assert d.summary_table.horizontalHeaderItem(1).text() == "Videos"
 
 
-def test_with_no_sheet_one_line_says_these_are_video_counts(dash):
+def test_with_no_sheet_there_is_no_sheet_line(dash):
     d = _ready(dash)
-    assert d.summary_note.text() == (
-        "No tracking sheets are set up for this tool, so these are video counts, "
-        "not counts against the sheets.")
+    assert d.summary_note.text() == ""
+    assert d.summary_note.isHidden()
 
 
-def test_with_the_sheets_known_a_second_column_counts_sessions_on_the_sheets(dash, monkeypatch):
+def test_with_no_sheet_the_header_says_these_are_video_counts(dash):
+    d = _ready(dash)
+    tip = d.summary_table.horizontalHeaderItem(1).toolTip()
+    assert "video counts" in tip.lower() and "not counts against the tracking sheets" in tip
+
+
+def test_the_attention_text_copies_as_the_exact_text(dash):
+    from qtpy.QtWidgets import QLabel
+    d = _ready(dash)
+    d.problems_section.toggle.setChecked(True)
+    path = r"Y:\Some\Very\Long\Folder\Name\That\Goes\On\20250704_ABC0101_P1_extra_long.mkv"
+    text = "Held in " + path
+    d.attention_label.setText(text)
+    assert QLabel.text(d.attention_label) == text
+    d.attention_label.setSelection(0, len(text))
+    assert d.attention_label.selectedText() == text
+
+
+def test_with_the_sheets_known_one_short_line_says_what_they_list(dash, monkeypatch):
     from mousereach.dashboard import summary as sm
     on_sheet = [k for k in dash.files if k.endswith("_P1")][:2]
     monkeypatch.setattr(sm, "read_sheet_info",
                         lambda: sm.SheetInfo(status="ok", sessions=frozenset(on_sheet)))
     d = dash.d
     d._refresh_clicked()
-    assert _until(dash.app, lambda: d.summary_table.columnCount() == 3)
+    assert _until(dash.app, lambda: d.summary_note.text() != "")
     t = d.summary_table
-    assert [t.horizontalHeaderItem(i).text() for i in range(3)] == [
-        "Where", "Videos", "On the sheets"]
+    # one number per place: no second column, and no sheet rows in the table
+    assert t.columnCount() == 2
+    assert [t.horizontalHeaderItem(i).text() for i in range(2)] == ["Where", "Videos"]
     keys = [t.item(i, 0).data(0x0100) for i in range(t.rowCount())]
-    assert keys[-4:] == ["sheet_sessions", "no_video", "no_sheet_row", "not_expected"]
-    sheet_total = int(t.item(keys.index("sheet_sessions"), 2).text())
-    assert sheet_total == 2
+    assert not {"sheet_sessions", "no_video", "no_sheet_row", "not_expected"} & set(keys)
     assert int(t.item(keys.index("filed"), 1).text()) == 3     # every video still counted
+    assert d.summary_note.text() == "Tracking sheets list 2 sessions; 0 have no video yet."
+    assert "Videos with no sheet row" in d.summary_note.toolTip()
+    assert "not expected on the sheets" in d.summary_note.toolTip()
 
 
 def test_the_drop_downs_default_to_all_and_list_what_the_data_holds(dash):

@@ -173,7 +173,7 @@ def triage_results(
 
     NOTE: This function is deprecated. The unified pipeline now keeps all
     files in Processing/ and tracks status via validation_status in JSON.
-    Use the watcher (mousereach-watch, or the "2 - Run Pipeline" tab) instead.
+    Use the watcher (mousereach-watch, or the "Run Pipeline" tab) instead.
 
     Creates no folders and moves no files; updates JSON metadata only.
     """

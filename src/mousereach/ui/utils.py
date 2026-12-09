@@ -309,7 +309,7 @@ Use cohort "00" (e.g., CNT0001) for empty cage positions.
 this run cut in the shared singles folder (`Unanalyzed/Single_Animal`).
 A graphics-card PC's watcher claims each one there and poses it, one
 machine per video. Nothing is copied into a DLC queue, so the
-"1 - DLC Analysis" tab's default folder stays empty.
+DLC Analysis window's default folder stays empty.
 
 To pose them now by hand: on a graphics-card PC, open the Run Pipeline
 tab and press "Run the pipeline now". It claims each video and poses it

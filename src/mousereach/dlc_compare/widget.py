@@ -23,10 +23,12 @@ import numpy as np
 import pandas as pd
 from napari.layers import Image, Points
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QGroupBox, QCheckBox, QRadioButton, QButtonGroup, QScrollArea,
-    QFileDialog,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGroupBox, QCheckBox, QRadioButton, QButtonGroup, QScrollArea,
+    QFileDialog
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
 from qtpy.QtCore import Qt, QTimer
 from qtpy.QtGui import QFont
 

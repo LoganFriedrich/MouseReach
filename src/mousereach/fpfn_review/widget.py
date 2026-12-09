@@ -49,15 +49,18 @@ from qtpy.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
-    QWidget,
+    QWidget
 )
+# WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
+# and its drop-downs do not widen it (ui/panel_fit.py).
+from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
+from mousereach.ui.panel_fit import short_note
 
 
 # Canvas marker placement: small squares in the BOTTOM-LEFT of the frame, laid
@@ -235,13 +238,11 @@ class FPFNReviewWidget(QWidget):
         inner.setLayout(layout)
 
         # ── Instructions ──
-        instr = QLabel(
+        layout.addWidget(short_note(
+            "Load a manifest JSON (see SCHEMA.md), then a video.",
             "Load a manifest JSON (see SCHEMA.md), then a video. "
-            "Red box appears on the canvas while the playhead is inside an FP window."
-        )
-        instr.setWordWrap(True)
-        instr.setStyleSheet("color: #aaa; font-size: 11px;")
-        layout.addWidget(instr)
+            "Red box appears on the canvas while the playhead is inside an FP window.",
+            "FP/FN Review", style="color: #aaa; font-size: 11px;"))
 
         # ── File loading ──
         file_group = QGroupBox("Load")
@@ -517,7 +518,11 @@ class FPFNReviewWidget(QWidget):
         self.gt_set_end_btn.setToolTip("Set selected reach's end_frame to current playhead.")
         self.gt_set_end_btn.clicked.connect(self._gt_set_selected_end)
         gt_action_row.addWidget(self.gt_set_end_btn)
+        gt_action_row.addStretch()
+        gt_layout.addLayout(gt_action_row)
 
+        # Second row: four buttons side by side were wider than the side panel.
+        gt_action_row = QHBoxLayout()
         self.gt_exclude_btn = QPushButton("Toggle Exclude")
         self.gt_exclude_btn.setToolTip(
             "Mark selected reach as excluded from analysis (soft-delete). "
