@@ -176,8 +176,28 @@ def _persons_marks_in_review(bundle: Path, video_id: str, escalation_note: str) 
     return out
 
 
-def resegmentation_refusal(video_id: str, now: Optional[float] = None) -> Optional[str]:
-    """Why this re-segmentation queue video may NOT be re-run from segmentation, or None when it may. Reads only; opens no database.
+def _file_server_now(bundle: Path) -> Optional[float]:
+    """'Now' by the file server's clock (causal_review_io._share_now: a probe file, written and deleted at once, in the review claims folder, else the queue
+    folder; both are skipped by every queue reader as dot-names). None when it cannot be told.
+
+    WHY not this machine's clock: the files' modified times are set by the file server, so "changed in the last 30 minutes" must be measured on its clock; a file
+    server running behind this machine makes a save of a minute ago look old (review_claims judges an idle claim the same way)."""
+    from mousereach.review.causal_review_io import _share_now
+    from mousereach.review import review_claims
+    for folder in (review_claims.claims_dir(bundle), Path(bundle).parent):
+        try:
+            if Path(folder).is_dir():
+                now = _share_now(Path(folder))
+                if now is not None:
+                    return now
+        except OSError:
+            continue
+    return None
+
+
+def resegmentation_refusal(video_id: str, now: Optional[float] = None, own_claim: bool = False) -> Optional[str]:
+    """Why this re-segmentation queue video may NOT be re-run from segmentation, or None when it may. Opens no database; writes nothing but the file server's clock
+    probe (_file_server_now). ``own_claim``: the caller holds the video's review claim itself (take_back), so that claim is not a window's.
 
     Refused: a video that also has a triage folder; one with any file a person made in the bundle (a person's cuts or confirmation in the segments file, a mark in the
     reach, outcome or assignment file, a clear, an earlier clear set aside, ground truth, any file the tool does not know -- review_routing.is_person_file; the review
@@ -202,7 +222,10 @@ def resegmentation_refusal(video_id: str, now: Optional[float] = None) -> Option
     why = _reason_this_rerun_answers(reason)
     if why:
         return why
-    now = time.time() if now is None else now
+    if now is None:
+        now = _file_server_now(bundle)
+        if now is None:
+            return "the file server's clock cannot be read, so whether a person saved into it in the last %d minutes cannot be told" % (RECENT_ACTIVITY_S // 60)
     found: List[str] = []
     newest = 0.0
     review_name = "%s_causal_review.json" % video_id
@@ -253,7 +276,7 @@ def resegmentation_refusal(video_id: str, now: Optional[float] = None) -> Option
     found += _persons_marks_in_review(bundle, video_id, escalation_note)
     from mousereach.review import review_claims
     try:
-        held = review_claims.holder(bundle)
+        held = None if own_claim else review_claims.holder(bundle)
     except Exception as e:
         held = "its claim cannot be read (%s)" % e
     if held:
@@ -305,6 +328,13 @@ def refusal(video_id: str, db, from_resegmentation: bool = False) -> Optional[st
             where = "in the re-segmentation queue (a person cuts it there)" if in_deep else "not in the triage queue"
             return ("%s is %s. Only a video waiting in the triage queue is re-run from segmentation here; a filed video is re-run with \"Re-run video\" on the dashboard."
                     % (video_id, where))
+    else:
+        # A triage folder of a video that is also in the re-segmentation queue is a copy every reader ignores (deep review supersedes triage,
+        # review_routing.superseded_by_deep_review): taking it back would run the video from that stale copy while its live bundle stays in the other queue.
+        from mousereach.watcher.review_routing import in_deep_review
+        if in_deep_review(video_id):
+            return ("%s also has a bundle in the re-segmentation queue, which supersedes its triage folder (a video is in one place only); nothing was done. "
+                    "A person sorts out the two folders first." % video_id)
     row = {}
     try:
         row = db.get_video(video_id) or {}
@@ -412,11 +442,32 @@ def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = Fal
     bundle = _queue_bundle(video_id)
     from mousereach.config import Paths
     from_deep = bool(getattr(Paths, "DEEP_REVIEW", None)) and Path(bundle).parent == Path(Paths.DEEP_REVIEW)
-    routing = None
-    if from_deep:
+    if not from_deep:
+        return _move_back(bundle, video_id, db, processing_dir, None)
+    # A re-segmentation video is a person's to cut. From here to the end of the move this command holds the video's review claim (review/review_claims), so a
+    # review window picking its next video passes it by, and the eligibility is asked once more under that claim. WHY: between the check above and the move a
+    # reviewer could open the video in the fixer and start setting cuts that the move would then take away from under the window.
+    from mousereach.review import review_claims
+    if not review_claims.claim(bundle):
+        return ("%s stays in the re-segmentation queue: it was just opened in a review window (%s); nothing was moved"
+                % (video_id, review_claims.holder(bundle) or "unknown"))
+    try:
+        why = resegmentation_refusal(video_id, own_claim=True)
+        if why:
+            return "%s stays in the re-segmentation queue: %s; nothing was moved" % (video_id, why)
         routing, why = _routing_record(bundle, video_id)
         if why:
             return "%s: %s; nothing was moved" % (video_id, why)
+        return _move_back(bundle, video_id, db, processing_dir, routing)
+    finally:
+        review_claims.release(bundle)
+
+
+def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optional[dict]) -> Optional[str]:
+    """The move of take_back, once every refusal has been asked: keep a copy of the outputs, write the kept reason (``routing`` given: a re-segmentation video) and
+    the run marker into the bundle, and return it to Processing all or nothing. None on success, else why not (nothing moved, nothing written left behind)."""
+    from mousereach.watcher import review_return
+    from_deep = routing is not None
     why = _keep_copy_of_outputs(bundle, video_id, processing_dir)
     if why:
         return why

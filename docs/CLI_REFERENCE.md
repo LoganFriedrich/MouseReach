@@ -2064,7 +2064,9 @@ still lists triage videos only) is taken back the same way when the reason it wa
 without the reviewer's note; `segmentation_failed`; cuts too close for a pellet to be answered) and no person has worked on it there. It stays in the queue, with
 the reason said, when its bundle holds a person's file (cuts set or confirmed by hand, a clear, an earlier clear set aside, ground truth, any unknown file), any
 copy of its review holds an answer, an "uncertain" call, a note, a segment-number correction, an ignore window or a recheck request, a review window or a mover
-holds it, a file in it changed in the last 30 minutes, it also has a folder in the triage queue, or the trial segmenter already cut it. Before the take-back the
+holds it, a file in it changed in the last 30 minutes (by the file server's clock), it also has a folder in the triage queue, or the trial segmenter already cut
+it. During the take-back the command holds the video's review claim, so a review window passes it by, and asks all of this once more. A video with a bundle in
+both queues is refused with or without the flag (the re-segmentation bundle supersedes the triage folder). Before the take-back the
 queue's reason is copied into `<video>_reason_before_rerun_<time>.json` beside the video; that file goes with it into Processing and on to the next queue or the
 filed folder, and the review windows show it. `--preview` says per video what would happen.
 

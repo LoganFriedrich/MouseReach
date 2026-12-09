@@ -258,7 +258,7 @@ def test_a_reason_a_new_cut_does_not_settle_keeps_it_in_the_queue(queues, reason
 def test_a_second_folder_in_triage_keeps_it_in_the_queue(queues):
     env = queues
     reseg_bundle(env)
-    (env["roots"]["TRIAGE_REVIEW"] / V).mkdir(parents=True)     # (a full triage bundle is taken as a triage video, flag or not, as before)
+    (env["roots"]["TRIAGE_REVIEW"] / V).mkdir(parents=True)     # (a full triage bundle beside it is refused too: test_rerun_from_resegmentation_attack)
     assert "also has a folder in the triage queue" in (rr.resegmentation_refusal(V) or "")
 
 
