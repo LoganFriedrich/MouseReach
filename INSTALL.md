@@ -988,6 +988,12 @@ kinematics, holds a video for review when a check needs a person, and files
 finished videos in Analyzed. After each look for new work the processing machine
 goes on with the videos that are ready for up to `drain_seconds` (300 by default;
 0 = one video per look), so a backlog is worked through instead of looked at.
+`pipeline_lanes` (1 by default) runs that many videos at once through the
+pipeline steps and filing, each in its own worker process.
+Each look takes back finished reviews from the review queues: it looks at the
+bundles that changed and at a share of the rest, so that every bundle is looked
+at in full at least every `review_return_sweep_seconds` (3600 by default; 0 =
+every bundle on every look).
 
 **To stop the watcher:** Press **Ctrl+C** in the terminal window.
 

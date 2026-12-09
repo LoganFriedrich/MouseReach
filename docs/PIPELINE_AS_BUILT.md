@@ -91,6 +91,8 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.max_retries - how many times a failed video is tried again, default 3.
   - watcher.max_local_pending - (processing server) how many videos may wait in its local Processing folder before it takes in no more, default 2.
   - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
+  - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own, default 1 (one at a time, exactly as before), at most 16 (more counts as 16, with a warning). Text, a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
+  - watcher.review_return_sweep_seconds - (processing server, and the processing half of a single machine) the longest the review return goes without looking at any one bundle of the review queues in full, default 3600 (an hour), at most 86400 (more, or infinity, counts as 86400, with one warning). Between two such looks a bundle is looked at on the first scan after anything the return can see about it changes. 0 or a negative number = every bundle on every return scan, exactly as the return ran before this setting existed. Text, NaN or true/false is refused: the default, with a warning. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "the scan steps look at what changed").
   - watcher.repose_batch - how many re-pose requests a GPU node holds at once, default 2.
   - watcher.dlc_config_path - the DeepLabCut project's config.yaml. Unset = nothing is posed (section 3, step 5).
   - watcher.dlc_shuffle - which trained network of that project is used. Unset = taken from dlc_scorer in pipeline_versions.json.
@@ -2291,6 +2293,222 @@ Tests: `tests/test_watcher_drains_ready_work.py` (same order and end state as N
 single cycles, the budget, stop flag, pause, a failing and a raising item, setting
 0, a `dlc_pc` node unchanged, a synthetic run: 400 items, 1 s a step, 10 s a scan:
 4410 s and 401 scans before, 420 s and 2 scans after).
+
+## pipeline lanes
+
+**What it is.** `watcher.pipeline_lanes` N (default 1) lets the processing
+watcher's drain run up to N videos at once through the pipeline steps and filing.
+With 1 nothing changes: the drain is the one above, item by item, in the watcher's
+own process. With N > 1 the 'pipeline' and 'archive' items (the first item of a
+cycle and every item of its drain) go to N worker processes, the lanes, each
+running one video at a time with the watcher's own item code
+(`_run_work_item`, `_dispatch_guarded`, the same handlers). The design, and why
+each part is where it is, is in the docstring of `src/mousereach/watcher/lanes.py`.
+
+**Processes, not threads.** The steps are mostly Python and numpy on the CPU, so
+threads would wait on each other for the interpreter lock; and the steps keep
+module state written for one video at a time in a process (the outcome detector's
+cached open video, model caches). A lane is started once with the `spawn` method
+and kept for the watcher's life.
+
+**What stays in the watcher itself, one at a time.** The scan phase, intake
+(the gate `max_local_pending` and its count are unchanged; a video a lane holds
+still counts as 'processing'), re-runs of filed videos ('reprocess'), the review
+return, the pick order and priority, the node status report, the attention
+lists, and the log file (a lane sends its records to the watcher's handlers
+through a queue). Only the watcher picks; a video a lane holds is left out of
+every pick (`_held_by_lanes`), so no video is ever in two lanes. A drain waits
+for every lane to finish before it ends, so a scan never runs beside a lane.
+`mousereach-watch --once` and the GUI's run-once pass stay one at a time.
+
+**The rules of the drain are the same.** Before every pick: the shutdown, the
+budget, the stop flag, the shared drive, the pause; right before an item starts:
+the pause and the stop flag again. A stop is seen within a second or so; the
+items the lanes already have are finished, and nothing new starts. The wait for
+them is limited: a lane still busy 10 minutes after the stop (`lanes.STOP_WAIT_S`;
+well above the longest live item -- a filing can take several minutes -- so a
+stop never cuts a filing or a route off part-way) is taken to be hung, its process is ended (WARNING
+line naming the lanes) and its video put back as after a lane that dies (below),
+without counting towards "died twice". Before, one hung lane held a stopped
+watcher for ever. An item that accomplishes nothing or raises ends the picking and asks
+for the loop's back-off, as before (an exception inside a lane is logged with
+its traceback and counts as "raised").
+
+**A lane that dies.** The watcher notices within a second or two, logs an ERROR
+naming the lane, its exit code and the video, and puts the video back as
+startup recovery would (a filing in hand back to 'processed'; a video in
+'processing' stays there). It is left out of the rest of that drain; a second
+death in a row on the same video marks it failed, so the failed-video retry
+takes it after its wait -- except a filing, which stays 'processed' and waits
+out the filing back-off (the failed retry would run the analysis again on a
+half-filed video). A finished item clears the count. The other lanes go on; a new lane is started for the next item.
+The drain's line says `N lane(s) ended unexpectedly`. A lane ends with the
+watcher process (it watches its parent), so no lane outlives a stopped watcher.
+If no lane can even start, lanes are switched off until the next restart, said
+as an ERROR (`lanes are OFF`), and every item runs in the watcher as with 1.
+
+**Shared files.** The local watcher database: one connection per lane, each
+row written by the lane holding its video. The shared central database and the
+version index: SQLite with a busy timeout, short writes by video.
+`pipeline_index.json` (written by several steps, review windows and the
+scanner): a save used to write its whole copy back through one fixed temp name,
+so concurrent writers lost each other's entries and failed on the temp file
+(seen as `[Index] Failed to save` in a laned run); a save now takes
+`pipeline_index.json.lock`, re-reads the file, puts in only the entries its copy
+changed, and replaces the file in one step (`PipelineIndex.save`; a full
+rebuild uses `start_over`). A save waits at most 10 s for the lock, breaks a
+lock older than 2 minutes (its holder died; a save holds it well under a
+second), and retries the swap only briefly while it holds the lock, so a saver
+that may not replace the file, or a reader holding it open, never keeps the
+other savers -- review windows included -- waiting. A save that fails is a
+WARNING in the log. The
+local notes `pipeline_versions.last_good.json` and `shared_drive_origin.json`
+are replaced in one step. The outcome detector's open video is closed after
+every item, because the video may be filed next by another process and Windows
+refuses to move a file another process holds open.
+
+**Reading it from the log.** At start: `Pipeline lanes: up to N video(s) at once
+through the pipeline and filing, each in its own process`, then one
+`Pipeline lane K started (process P)` per lane. Each drain line ends with
+`Lanes: N, at most M at once`. Nothing is added with 1 lane.
+
+**Measured.** 16 filed videos' pose files and videos, copied to a scratch
+processing root and run through the real pipeline by a real
+ProcessingOrchestrator (local disk, Idle priority, other jobs on the machine):
+
+| lanes | wall time | per pipeline item (mean, max) | videos an hour while draining |
+|---|---|---|---|
+| 1 | 115.7 s | 6.9 s, 26.1 s | about 500 |
+| 2 | 86.4 s | 10.2 s, 44.4 s | about 670 (1.3x) |
+| 4 | 63.9 s | 13.8 s, 55.9 s | about 900 (1.8x) |
+| 8 | 51.0 s | 13.3 s, 41.7 s | about 1130 (2.3x) |
+
+An item gets slower as lanes are added (outcome detection already uses several
+cores through OpenCV and numpy), so lanes give less than N times. The files
+written (Analyzed, the review queues, Processing) and every video's end state
+were the same as a serial run's, except for what differs between two serial
+runs too (times, row ids, one ruler measurement) and the pipeline index (the
+fault fixed above).
+
+**What limits a server's videos an hour.** Its log shows a cycle made of a scan
+(mostly the review return and the posed claims, plus the collage retirement when
+it is due) and a drain that ends on its budget (`drain_seconds`; the filing and
+the routing wait on the shared drive, so an item takes seconds to tens of
+seconds live). How much of the time the watcher works on videos is the drain's
+share of the cycle: the longer the scan, the smaller it is, and a larger
+`drain_seconds` raises it. Lanes shorten only the drain's items: they raise the
+work done inside a drain about 1.5 to 2 times when enough videos are waiting (a
+re-run batch, review returns). For new recordings the intake gate keeps at most
+`max_local_pending` videos in 'processing', so more than 3 or 4 lanes add little
+there. The scan itself, mostly the review return, is the larger limit when the
+review queues are large; it is not changed by lanes. Draining until no video is
+waiting would remove the budget but also delay the review return and posed
+discovery for as long as a batch lasts, so it is not built; moving the review
+return off the cycle (its own thread or its own pace) would be the larger gain.
+
+**Rolling out.** Code under `src/mousereach/watcher/`, `src/mousereach/index/`
+and `config.py`: the server needs the stop-flag restart. GPU PCs never reach it
+(their drain budget is 0). No version in `pipeline_versions.json` changes: no
+step's output is different.
+
+Tests: `tests/test_watcher_pipeline_lanes.py` (1 lane is today's drain; the same
+files and states serially and with 3 lanes; no video in two lanes at once; a held
+video is never picked; a stop during a laned drain; a lane that dies; lanes that
+cannot start) and `tests/test_pipeline_index_merges_concurrent_saves.py`.
+
+## the scan steps look at what changed
+
+**What was slow.** On a processing server with large review queues the scan between two drains
+could take many minutes of every cycle (the cycle timing line shows the steps): the review return,
+the posed claims, and every three hours the collage retirement. Most of it was reading, over the
+shared drive, files that had not changed since the last scan:
+
+  * the review return looked at every bundle of both queues on every scan (thousands), and for
+    each bundle it read the hand-score settings and the scores files' stamp again (about 50 ms a
+    bundle: most of a warm pass); listing a queue also asked the share "is this a folder?" for
+    every entry;
+  * the posed-claims sweep opened every claim marker (one per posed video in review, thousands)
+    to learn its holder, every 10 minutes;
+  * the collage retirement read the whole pipeline tree inside the loop.
+
+**What changed.**
+
+  * **Review return, cost per bundle.** The hand-score settings and stamp are read once per return
+    scan, not once per bundle (`review_return._scores_for_this_scan`). A queue is listed with the
+    listing's own folder flags (`_bundles`). What the return does to a bundle is unchanged.
+  * **Review return, which bundles a scan looks at** (`watcher/review_return_pace.py`,
+    `ReturnPacer`). A scan looks at: every bundle that changed since it was last looked at; every
+    bundle the last look asked to see again (a return refused or backing off, a claim another
+    program held, a folder that could not be read, a bundle changed in the last half hour and so
+    not yet compared with the hand scores, a quality re-check the time budget did not reach); and a
+    share of the rest, the ones looked at longest ago, sized so that each bundle is looked at in
+    full at least every `watcher.review_return_sweep_seconds` (default an hour). The scan is the
+    same function with a `visit` filter applied before the per-scan cap of 10 returns, so a bundle
+    it looks at is handled exactly as before, and the caches are still pruned against the whole
+    listing. The whole queue is looked at on the first scan after a start, when the hand scores'
+    stamp changed, when a listing fails, and on every scan when the setting is 0.
+  * **What counts as a change** (all taken from listings, none by opening a bundle): the bundle
+    folder's modified time; the same video's folder in the other queue; the copy of record
+    (`review_records/reviews`: size and time); the ground-truth file (path, size, time); the
+    video's row (state and when it was written). Each is compared for equality with what it was
+    when the bundle was last looked at, never with this machine's clock, so a share clock that
+    runs fast or slow cannot hide a change. A file rewritten in place inside a bundle does not
+    change its folder's time (checked against a shared queue folder: of every file in both queues
+    only one, a manifest the pipeline itself rewrote, was newer than its folder; review saves rename
+    into place), and a copy restored with its old times looks unchanged: the sweep looks at those
+    within the hour. Nothing of this is kept on disk.
+  * **Whether a listing shows a folder's current time.** On an NTFS volume (local, or shared from a
+    Windows server) a listing gives the time kept in the parent folder's index, and creating a
+    file in a bundle need not update it until something opens the bundle. Once per process and
+    queue the return makes a dot-folder probe in the queue folder, creates a file inside it and
+    lists again (up to 12 s, for a client that caches listings); only if the listing shows the
+    change is it trusted. Otherwise each bundle folder is opened for its own time (cheap on a
+    local disk, tens of milliseconds a bundle on a network share). The probe is removed; a probe left by a
+    process that died before removing it (a `.return-pace-probe-*` folder older than ten minutes
+    holding only the probe's own entries) is removed by the next probe of that queue. A queue that
+    cannot be written counts as "not trusted" (the slow way, never the wrong way).
+  * **A scan that breaks off** (an error raised part-way, from the database or the drive) records
+    every bundle it had looked at as one to look at again, so the bundle it broke off on is retried
+    on the next scan, as before the pace, not left to the hourly sweep. On a share
+    served from a Linux NAS the listing and every folder's own time agreed for all bundles.
+  * **Posed claims.** `claim_marker.sweep_gone` takes `holders`, kept by the watcher between sweeps:
+    a marker whose modified time and size in the listing are unchanged is not opened again. A
+    marker's text is written before it is published and never changed in place; breaking and
+    taking a claim again makes a new file. Before a claim is broken on a kept holder the marker
+    is read again and only what it says then counts. The first sweep after a start reads every
+    marker, as before.
+  * **Collage retirement** runs on a thread of its own (`watcher/background_retire.py`), started
+    when due by the scan; one pass at a time; the next is due 3 hours after the last one ended,
+    as before. It writes no database row and moves only recordings, which the processing server
+    never works on. A stop is seen between two collages; each collage's crop record and its two
+    moves run under a lock, and an exit takes that lock, so it waits only for the collage being
+    moved, never for the reading part of a pass.
+  * **No step is silent.** After each scan one debug line, `Scan pace: ...`, says for each paced
+    step (posed claims, version scan, shared record, parked re-pose check, collage retirement,
+    review return) when it last ran and when it is next due, and what the last review return
+    looked at (`N changed + M from the sweep = K of L bundle(s) looked at, J to look at again`, or
+    "whole queue" and why).
+
+**What a scan costs now.** A normal cycle's review return is the queue listings (with folder
+times), the listing of the copies of record and of the claim markers (each about a second on a
+warm network share), the bundles that changed, and the sweep's share of the rest (each bundle looked
+at costs a few tens of milliseconds: its listing and its copy of record), plus the
+unfinished-route repair every 10 minutes, which still lists every bundle the scan did not look at.
+The posed claims are the two listings. The collage retirement is off the loop. What a finished
+review waits for is unchanged: the next return scan after it is saved.
+
+**Rolling out.** Code under `src/mousereach/watcher/`, `config.py` and
+`video_prep/core/collage_provenance.py`: the server needs the stop-flag restart. The graphics-card
+PCs run `DLCOrchestrator`, whose scan phase has no review return, retirement or posed-claim cache;
+`sweep_gone` without `holders` reads every marker as before. No version in
+`pipeline_versions.json` changes.
+
+Tests: `tests/test_review_return_short_pass_matches_whole.py` (the same story played with the whole
+pass and the short pass, compared file by file and row by row after every scan: a bundle answered,
+deleted, added, a re-segmentation bundle released, a ground-truth file rewritten in place, a
+restart under new code, the hand scores changed) and `tests/test_watcher_short_scans.py` (the
+pacer's choices and its sweep, the listing probe, the setting, the claim holders, the retirement
+thread, the pace line, the graphics-card PCs' scan phase).
 
 ## setup keeps every setting, and an unset pipeline root is not guessed
 

@@ -436,28 +436,73 @@ def holder_gone(host: Optional[str], marker: Path, times: dict,
 
 
 def sweep_gone(claim_dir, me: str, status_dir, suffix: str = ".claimed",
-               gone_after_s: float = GONE_AFTER_S) -> List[str]:
+               gone_after_s: float = GONE_AFTER_S,
+               holders: Optional[dict] = None) -> List[str]:
     """Break every claim in ``claim_dir`` whose holder is gone. Never ``me``'s.
-    Returns the keys whose claims were broken."""
+    Returns the keys whose claims were broken.
+
+    ``holders`` (optional): a dict the caller keeps between sweeps, {marker
+    path: ((modified time ns, size), holder)}. A marker whose time and size,
+    from the folder listing, are what was kept is not opened again: its holder
+    is the one kept. WHY: a marker's text is written once, before it is
+    published (_create), and never changes in place -- breaking and taking a
+    claim again makes a new file, with a new time -- yet every sweep read
+    every marker over the share, thousands of files on the processing server.
+    The times are compared for equality only, never with a clock. A claim is
+    never broken on a kept holder alone: the marker is read again first, and
+    only what it says now counts. None (the default): every marker is read,
+    as before."""
     broken: List[str] = []
     times = status_times(status_dir)
     if not times:
         return broken
     try:
         with os.scandir(claim_dir) as entries:
-            markers = [Path(e.path) for e in entries if e.name.endswith(suffix)]
+            markers = []
+            for e in entries:
+                if not e.name.endswith(suffix):
+                    continue
+                stamp = None
+                if holders is not None:
+                    try:
+                        st = e.stat()
+                        stamp = (st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        stamp = None
+                markers.append((Path(e.path), stamp))
     except OSError:
         return broken
-    for m in markers:
+    if holders is not None:
+        listed = {str(m) for m, _ in markers}
+        for gone in [k for k in holders if k not in listed]:
+            del holders[gone]
+    for m, stamp in markers:
         key = m.name[: -len(suffix)]
-        h = holder(claim_dir, key, suffix)
+        kept = holders.get(str(m)) if (holders is not None and stamp is not None) else None
+        if kept is not None and kept[0] == stamp:
+            h = kept[1]
+        else:
+            kept = None
+            h = holder(claim_dir, key, suffix)
+            if holders is not None:
+                if stamp is not None and h:     # not "" (unreadable): read it again
+                    holders[str(m)] = (stamp, h)
+                else:
+                    holders.pop(str(m), None)
         if h is None or h == me:
             continue
         if not holder_gone(h, m, times, gone_after_s):
             continue
+        if kept is not None:
+            # Decided on the kept holder: read the marker as it is now.
+            h = holder(claim_dir, key, suffix)
+            if h is None or h == me or not holder_gone(h, m, times, gone_after_s):
+                continue
         try:
             m.unlink()
             broken.append(key)
+            if holders is not None:
+                holders.pop(str(m), None)
             logger.info("Broke claim on %s: holder %s has not reported for over %.0f h",
                         key, h or "(unknown)", gone_after_s / 3600)
         except FileNotFoundError:

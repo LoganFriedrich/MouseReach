@@ -111,9 +111,12 @@ def _remember_good(versions_path: Path, data: dict) -> None:
     if p is None:
         return
     try:
-        p.write_text(json.dumps({"source": key,
-                                 "saved_at": datetime.now().isoformat(timespec="seconds"),
-                                 "data": data}, indent=2) + "\n", encoding="utf-8")
+        # Replaced in one step: the watcher's pipeline lanes each write this
+        # file once, and a reader must never meet it half written.
+        from mousereach.pipeline.fsutil import write_text_atomic
+        write_text_atomic(p, json.dumps({"source": key,
+                                         "saved_at": datetime.now().isoformat(timespec="seconds"),
+                                         "data": data}, indent=2) + "\n")
     except Exception as e:
         logger.debug(f"could not keep a local copy of the version declaration: {e}")
 

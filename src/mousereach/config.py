@@ -1010,6 +1010,61 @@ def drain_seconds_from(value, warn: bool = True) -> float:
     return seconds
 
 
+# watcher.pipeline_lanes when the setting is absent: how many videos the
+# processing node's drain runs through the pipeline at the same time
+# (WatcherConfig.pipeline_lanes). 1 = one after another in the watcher's own
+# process, the loop exactly as it was before lanes existed.
+DEFAULT_PIPELINE_LANES = 1
+# The most lanes a drain may use (a larger watcher.pipeline_lanes counts as
+# this). WHY a cap: every lane is a separate process holding its own copy of
+# the analysis code and one video's data (several hundred MB), and the lanes
+# share the machine with people reviewing on it; past this, a lane adds memory
+# and contention for the shared drive and the shared record, not videos.
+MAX_PIPELINE_LANES = 16
+
+
+def pipeline_lanes_from(value, warn: bool = True) -> int:
+    """The watcher.pipeline_lanes in force for a value read from the config file.
+
+    * absent (None): DEFAULT_PIPELINE_LANES (1);
+    * a true/false value, text, a fraction, NaN: refused, 1, with one warning
+      (true would otherwise read as 1 and false as 0 without anyone meaning it);
+    * below 1: 1 (there is always the one lane the watcher itself is);
+    * above MAX_PIPELINE_LANES: MAX_PIPELINE_LANES, with one warning;
+    * otherwise the whole number.
+    ``warn`` False for a caller that asks again after the config was read.
+    Never raises: a hand-edited value must not stop the watcher."""
+    import logging
+    log = logging.getLogger(__name__)
+    if value is None:
+        return DEFAULT_PIPELINE_LANES
+    refused = isinstance(value, (bool, str, bytes))
+    lanes = None
+    if not refused:
+        try:
+            number = float(value)
+            if number != number or number != int(number):      # NaN, or not whole
+                refused = True
+            else:
+                lanes = int(number)
+        except (TypeError, ValueError, OverflowError):
+            refused = True
+    if refused:
+        if warn:
+            log.warning("watcher.pipeline_lanes is %r, which is not a whole number of "
+                        "lanes; using %d (one video at a time)", value,
+                        DEFAULT_PIPELINE_LANES)
+        return DEFAULT_PIPELINE_LANES
+    if lanes < 1:
+        return 1
+    if lanes > MAX_PIPELINE_LANES:
+        if warn:
+            log.warning("watcher.pipeline_lanes is %r, above the most allowed (%d); "
+                        "using %d", value, MAX_PIPELINE_LANES, MAX_PIPELINE_LANES)
+        return MAX_PIPELINE_LANES
+    return lanes
+
+
 def _num(value, default, minimum):
     """A number from the config file, or ``default`` when it is missing or not a
     number; never below ``minimum``. WHY lenient: a hand-edited value that is
@@ -1018,6 +1073,61 @@ def _num(value, default, minimum):
         return max(minimum, float(value)) if value is not None else default
     except (TypeError, ValueError):
         return default
+
+
+# watcher.review_return_sweep_seconds when the setting is absent: the longest
+# the processing node's review return goes without looking at any one bundle
+# of the review queues in full (watcher/review_return_pace.py). Between two
+# such looks a bundle is looked at again as soon as anything the return can see
+# about it changes (its folder, its copy of record, its ground truth, its row,
+# the hand scores). One hour.
+DEFAULT_REVIEW_RETURN_SWEEP_SECONDS = 3600.0
+# The most it may be (a larger value counts as this): a day. WHY a cap: the
+# sweep is the safety net for what the cheap check cannot see (a file
+# rewritten in place inside a bundle, say); a net that comes round less than
+# once a day would leave such a bundle unseen for longer than a person waits.
+MAX_REVIEW_RETURN_SWEEP_SECONDS = 86400.0
+
+
+def review_return_sweep_seconds_from(value, warn: bool = True) -> float:
+    """The watcher.review_return_sweep_seconds in force for a value read from
+    the config file.
+
+    * absent (None): DEFAULT_REVIEW_RETURN_SWEEP_SECONDS (3600);
+    * 0 or a negative number: 0, which means every bundle on every return
+      scan -- the return exactly as it ran before the sweep existed;
+    * true/false, text, NaN: refused, the default, with one warning;
+    * above MAX_REVIEW_RETURN_SWEEP_SECONDS (or infinite): the most, with one
+      warning;
+    * otherwise the number.
+    ``warn`` False for a caller that asks again after the config was read.
+    Never raises: a hand-edited value must not stop the watcher."""
+    import logging
+    import math
+    log = logging.getLogger(__name__)
+    if value is None:
+        return DEFAULT_REVIEW_RETURN_SWEEP_SECONDS
+    seconds = None
+    if not isinstance(value, (bool, str, bytes)):
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError, OverflowError):
+            seconds = None
+    if seconds is None or math.isnan(seconds):
+        if warn:
+            log.warning("watcher.review_return_sweep_seconds is %r, which is not a number "
+                        "of seconds; using the default, %d s", value,
+                        int(DEFAULT_REVIEW_RETURN_SWEEP_SECONDS))
+        return DEFAULT_REVIEW_RETURN_SWEEP_SECONDS
+    if seconds <= 0:
+        return 0.0
+    if seconds > MAX_REVIEW_RETURN_SWEEP_SECONDS:
+        if warn:
+            log.warning("watcher.review_return_sweep_seconds is %r, above the most allowed "
+                        "(%d s); using %d s", value, int(MAX_REVIEW_RETURN_SWEEP_SECONDS),
+                        int(MAX_REVIEW_RETURN_SWEEP_SECONDS))
+        return MAX_REVIEW_RETURN_SWEEP_SECONDS
+    return seconds
 
 
 class WatcherConfig:
@@ -1075,6 +1185,16 @@ class WatcherConfig:
         # its items is a pose that takes many minutes. See
         # BaseOrchestrator.run and ProcessingOrchestrator._drain_budget_seconds.
         self.drain_seconds: float = drain_seconds_from(cfg.get('drain_seconds'))
+        # How many videos a drain runs through the pipeline at the same time,
+        # each in its own worker process (1 = one after another in the
+        # watcher's own process, as before). WHY: on a node with a backlog the
+        # pipeline steps themselves (outcome detection, routing, filing) were
+        # the limit inside a drain, one video at a time on a machine with
+        # dozens of free cores. Read by the processing role only, and only for
+        # the 'pipeline' and 'archive' items of a drain; intake, re-runs of
+        # filed videos and the scan phase stay as they are. See
+        # mousereach/watcher/lanes.py and ProcessingOrchestrator._pipeline_lanes.
+        self.pipeline_lanes: int = pipeline_lanes_from(cfg.get('pipeline_lanes'))
         self.also_process: bool = cfg.get('also_process', False)  # GPU (dlc_pc) nodes also run seg/reach/outcomes
         # How many re-pose requests a GPU node keeps in flight at once. Each
         # one is a large copy into the local queue plus a full pose run, and a
@@ -1191,6 +1311,16 @@ class WatcherConfig:
         self.recording_min_frames: int = int(_num(cfg.get('recording_min_frames'), 3000, 0))
         self.recording_min_kb_per_second: float = _num(
             cfg.get('recording_min_kb_per_second'), 5.0, 0.0)
+        # The longest the processing node's review return goes without looking
+        # at a bundle in full (seconds; 0 = every bundle on every return scan,
+        # as before). WHY: looking at every bundle of a queue of thousands on
+        # every scan cost minutes of each cycle over the share, while between
+        # two scans only a handful of bundles change; a scan now looks at
+        # those, and at a share of the rest so that each is looked at in full
+        # at least this often. Read by the processing role only. See
+        # watcher/review_return_pace.py.
+        self.review_return_sweep_seconds: float = review_return_sweep_seconds_from(
+            cfg.get('review_return_sweep_seconds'))
         # The file these settings were read from, and its modified time then.
         # Set only by load(). WHY: a running watcher re-reads the two recording
         # settings above when that file changes (see
@@ -1231,6 +1361,10 @@ class WatcherConfig:
             'repose_batch': self.repose_batch,
             'pause_resume_grace_seconds': self.pause_resume_grace_seconds,
         }
+        # Only when more than one: a file that never set it keeps saying
+        # nothing about lanes, and 1 is the default.
+        if getattr(self, 'pipeline_lanes', DEFAULT_PIPELINE_LANES) != DEFAULT_PIPELINE_LANES:
+            d['pipeline_lanes'] = self.pipeline_lanes
         # Written only when set, so a node that never configured it keeps a
         # config file that says nothing about recording programs.
         if self.pause_while_running:
@@ -1259,6 +1393,9 @@ class WatcherConfig:
                              ('recording_min_kb_per_second', 5.0)):
             if getattr(self, key) != default:
                 d[key] = getattr(self, key)
+        # Only when changed from the default, like the sender's settings.
+        if self.review_return_sweep_seconds != DEFAULT_REVIEW_RETURN_SWEEP_SECONDS:
+            d['review_return_sweep_seconds'] = self.review_return_sweep_seconds
         if self.dlc_shuffle is not None:
             d['dlc_shuffle'] = self.dlc_shuffle
         if self.dlc_config_path:

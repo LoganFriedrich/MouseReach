@@ -187,13 +187,19 @@ def test_the_automatic_watchers_loop_does_none_of_this():
         for word in ("_person_pass", "forget_return_backoffs", "pass_summary"):
             assert word not in src, (fn.__name__, word)
     # The watcher's own scan keeps the default cap (no ``limit``) and looks at
-    # every bundle (no ``only``): what follows the processing folder is the
-    # cache file and the stop question, nothing else.
+    # no ``only``: it goes through the review return's pace
+    # (review_return_pace.ReturnPacer.run), which hands the scan the cache
+    # file, the stop question and its own ``visit``/``report``, nothing else.
     src = inspect.getsource(ProcessingOrchestrator._scan_phase)
-    call = src[src.index("scan_review_queues(self.db, self.processing_dir"):]
+    call = src[src.index("self._return_pace().run(self.db, self.processing_dir"):]
     call = call[:call.index("should_stop=self._stop_requested)")]
     assert "limit" not in call and "only" not in call
     assert "cache_path=review_status_cache_path()" in call
+    from mousereach.watcher.review_return_pace import ReturnPacer
+    run = inspect.getsource(ReturnPacer.run)
+    call = run[run.index("scan(db, processing_dir"):]
+    call = call[:call.index(")")]
+    assert "limit" not in call and "only" not in call
 
 
 def test_a_scan_by_the_automatic_watcher_still_honours_a_back_off(queues):

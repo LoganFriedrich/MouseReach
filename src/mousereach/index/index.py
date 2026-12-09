@@ -9,13 +9,38 @@ we maintain an index file that tracks:
 - Folder modification times (for smart invalidation)
 
 Read index once (~5ms) instead of scanning folders (~30s).
+
+Several processes write the index (the watcher's pipeline lanes, review
+windows, the scanner), each holding its own copy loaded at some moment. A save
+therefore never writes the whole copy: under the index's lock file it re-reads
+the file on disk and puts in only the entries this copy changed (see save()).
 """
 
 import json
+import logging
 import os
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Any
+
+logger = logging.getLogger(__name__)
+
+
+# A save holds the index lock only while it reads, merges and swaps in the
+# file (well under a second), so a waiter gives up after SAVE_LOCK_WAIT_S and a
+# lock older than SAVE_LOCK_STALE_S was left by a saver that died. WHY not the
+# review corpus's defaults (60 s wait, 10 min stale): review windows save the
+# index on their own thread, and the watcher's lanes save it at every step; a
+# lock left by a killed process then froze every window's Save for a minute and
+# made every step of every lane wait a minute, for ten minutes.
+SAVE_LOCK_WAIT_S = 10.0
+SAVE_LOCK_STALE_S = 120.0
+# The swap is retried only briefly while the lock is held. WHY: a refusal that
+# lasts (another login without the right to replace the file, a reader holding
+# it open) was retried for ~10 s under the lock, and every other saver waited.
+SAVE_REPLACE_ATTEMPTS = 3
+SAVE_REPLACE_BASE_DELAY = 0.2
 
 
 class PipelineIndex:
@@ -57,6 +82,11 @@ class PipelineIndex:
         self._data: Optional[Dict] = None
         self._loaded = False
         self._dirty = False
+        # What this copy changed since it was loaded or last saved: save()
+        # writes only these into the file on disk (see save()).
+        self._touched_videos: set = set()
+        self._touched_stages: set = set()
+        self._replace_all = False
 
     # =========================================================================
     # INDEX FILE I/O
@@ -72,50 +102,123 @@ class PipelineIndex:
             "videos": {},
         }
 
+    def _read_disk(self) -> Dict:
+        """The index file as it is on disk now; an empty index when it is
+        missing, unreadable as JSON or of another version (the file is then
+        rebuilt). An OSError reading it is raised: a file that is there but
+        could not be read this instant is never treated as empty."""
+        if not self.index_path.exists():
+            return self._empty_index()
+        try:
+            with open(self.index_path, 'r') as f:
+                data = json.load(f)
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            logger.warning("Pipeline index %s is corrupt; it is rebuilt: %s",
+                           self.index_path, e)
+            return self._empty_index()
+        if not isinstance(data, dict) or data.get("version") != self.VERSION:
+            logger.warning("Pipeline index %s is of another version; it is "
+                           "rebuilt", self.index_path)
+            return self._empty_index()
+        data.setdefault("videos", {})
+        data.setdefault("folder_mtimes", {})
+        return data
+
     def load(self) -> Dict:
         """Load index from disk. Fast: single file read.
 
         Returns:
             Index data dictionary.
         """
-        if self.index_path.exists():
-            try:
-                with open(self.index_path, 'r') as f:
-                    self._data = json.load(f)
-                # Validate version
-                if self._data.get("version") != self.VERSION:
-                    print(f"[Index] Version mismatch, rebuilding...")
-                    self._data = self._empty_index()
-                    self._dirty = True
-            except (json.JSONDecodeError, KeyError) as e:
-                print(f"[Index] Corrupt index file, rebuilding: {e}")
-                self._data = self._empty_index()
-                self._dirty = True
-        else:
-            self._data = self._empty_index()
+        existed = self.index_path.exists()
+        self._data = self._read_disk()
+        if not existed or not self._data.get("videos"):
             self._dirty = True
-
+        self._touched_videos = set()
+        self._touched_stages = set()
+        self._replace_all = False
         self._loaded = True
         return self._data
 
+    def start_over(self):
+        """Empty this copy; the next save() replaces the whole file with it
+        (a full rebuild), instead of merging into what is on disk."""
+        self._data = self._empty_index()
+        self._loaded = True
+        self._dirty = True
+        self._replace_all = True
+        self._touched_videos = set()
+        self._touched_stages = set()
+
+    def _touch(self, video_id: str):
+        self._touched_videos.add(video_id)
+        self._dirty = True
+
     def save(self):
-        """Write index to disk (atomic write with temp file)."""
+        """Write this copy's changes into the index file on disk.
+
+        WHY a merge under a lock, not a plain write of the copy: several
+        processes write the index (the watcher's pipeline lanes, review
+        windows, the scanner), each with its own copy loaded earlier. Writing
+        the whole copy put back every other writer's entries as they were
+        when this copy was loaded, so their updates were lost, and the shared
+        temp name (pipeline_index.tmp) made concurrent saves fail outright.
+        Now the save takes ``pipeline_index.json.lock`` (the review corpus's
+        lock-file helper: waits, breaks a lock whose holder died), re-reads
+        the file, puts in only the videos and folder times this copy changed
+        (a video this copy removed is removed), and replaces the file in one
+        step with a temp file of its own. After start_over() the whole file
+        is replaced.
+
+        A save that fails is logged as a warning and the index is left as it
+        was; the index is a cache that a rebuild (mousereach-index-rebuild)
+        recreates, so the step that saved it goes on."""
         if not self._loaded:
             return
+        from mousereach.pipeline.fsutil import write_json_atomic
+        from mousereach.review.causal_review_io import (
+            _lock_path, _release_lock, _take_lock)
 
-        self._data["generated_at"] = datetime.now().isoformat()
-
-        # Atomic write: write to temp file then rename
-        temp_path = self.index_path.with_suffix('.tmp')
+        lock = _lock_path(self.index_path)
+        token = uuid.uuid4().hex
         try:
-            with open(temp_path, 'w') as f:
-                json.dump(self._data, f, indent=2)
-            temp_path.replace(self.index_path)
-            self._dirty = False
+            self.root.mkdir(parents=True, exist_ok=True)
+            _take_lock(lock, token, wait_s=SAVE_LOCK_WAIT_S, stale_s=SAVE_LOCK_STALE_S)
         except Exception as e:
-            print(f"[Index] Failed to save: {e}")
-            if temp_path.exists():
-                temp_path.unlink()
+            logger.warning("Pipeline index not saved (%s could not be locked: "
+                           "%s); its changes are written by the next save",
+                           self.index_path.name, e)
+            return
+        try:
+            if self._replace_all:
+                merged = self._data
+            else:
+                merged = self._read_disk()
+                mine = self._data.get("videos", {})
+                for vid in self._touched_videos:
+                    if vid in mine:
+                        merged["videos"][vid] = mine[vid]
+                    else:
+                        merged["videos"].pop(vid, None)
+                my_mtimes = self._data.get("folder_mtimes", {})
+                for stage in self._touched_stages:
+                    if stage in my_mtimes:
+                        merged["folder_mtimes"][stage] = my_mtimes[stage]
+                merged["processing_root"] = str(self.root)
+            merged["generated_at"] = datetime.now().isoformat()
+            write_json_atomic(self.index_path, merged, attempts=SAVE_REPLACE_ATTEMPTS,
+                              base_delay=SAVE_REPLACE_BASE_DELAY, indent=2)
+        except Exception as e:
+            logger.warning("Pipeline index not saved to %s: %s; its changes "
+                           "are written by the next save", self.index_path, e)
+            return
+        finally:
+            _release_lock(lock, token)
+        self._data = merged
+        self._dirty = False
+        self._replace_all = False
+        self._touched_videos = set()
+        self._touched_stages = set()
 
     def _ensure_loaded(self):
         """Load index if not already loaded."""
@@ -533,7 +636,7 @@ class PipelineIndex:
         if metadata:
             video_data["metadata"].update(metadata)
 
-        self._dirty = True
+        self._touch(video_id)
 
     def record_file_created(self, path: Path, metadata: Dict = None):
         """Called when a new file is created (e.g., _segments.json).
@@ -580,7 +683,7 @@ class PipelineIndex:
         if path.exists():
             video_data["mtimes"][path.suffix.lstrip('.')] = path.stat().st_mtime
 
-        self._dirty = True
+        self._touch(video_id)
 
     def record_files_moved(self, video_id: str, from_stage: str, to_stage: str,
                            files: List[str] = None):
@@ -614,7 +717,7 @@ class PipelineIndex:
 
         # Update current stage
         video_data["current_stage"] = to_stage
-        self._dirty = True
+        self._touch(video_id)
 
     def record_validation_changed(self, video_id: str, step: str, status: str,
                                    extra: Dict = None):
@@ -636,7 +739,7 @@ class PipelineIndex:
         if extra:
             video_data["metadata"].update(extra)
 
-        self._dirty = True
+        self._touch(video_id)
 
     def record_gt_created(self, video_id: str, gt_type: str, is_complete: bool = False):
         """Record that a ground truth file was created.
@@ -658,7 +761,7 @@ class PipelineIndex:
         video_data["metadata"][f"{gt_key}_at"] = datetime.now().isoformat()
         video_data["metadata"][f"{gt_type}_gt_complete"] = is_complete
 
-        self._dirty = True
+        self._touch(video_id)
 
     def record_gt_complete(self, video_id: str, gt_type: str, is_complete: bool):
         """Update whether a GT file is complete (all items human_verified).
@@ -675,7 +778,7 @@ class PipelineIndex:
             return
 
         video_data["metadata"][f"{gt_type}_gt_complete"] = is_complete
-        self._dirty = True
+        self._touch(video_id)
 
     def remove_video(self, video_id: str):
         """Remove a video from the index.
@@ -686,7 +789,7 @@ class PipelineIndex:
         self._ensure_loaded()
         if video_id in self._data["videos"]:
             del self._data["videos"][video_id]
-            self._dirty = True
+            self._touch(video_id)
 
     # =========================================================================
     # SMART INVALIDATION
@@ -726,6 +829,7 @@ class PipelineIndex:
         folder_path = self.root / stage
         if folder_path.exists():
             self._data["folder_mtimes"][stage] = folder_path.stat().st_mtime
+            self._touched_stages.add(stage)
             self._dirty = True
 
     def refresh_folder(self, stage: str, progress_callback=None):

@@ -548,7 +548,8 @@ def _completion_results(collage_name: str, downstream: Mapping[str, str]) -> Lis
 
 def retire_completed_collages(source_dir, downstream: Mapping[str, str],
                               complete_stems: Optional[set] = None,
-                              dest_dir=None, dry_run: bool = True) -> Dict:
+                              dest_dir=None, dry_run: bool = True,
+                              should_stop=None, move_lock=None) -> Dict:
     """Move every collage whose offspring have ALL reached the final Analyzed
     output to ultimate storage.
 
@@ -564,7 +565,15 @@ def retire_completed_collages(source_dir, downstream: Mapping[str, str],
     (from ``build_complete_stems``) is the authoritative version-current +
     review-clean completion set -- a collage retires only when EVERY offspring is
     in it. Returns a summary with the list of collages moved (or that would move,
-    when ``dry_run``)."""
+    when ``dry_run``).
+
+    ``should_stop`` (optional): asked before each collage; when it says true
+    the pass ends there, with ``"stopped": True`` in the summary (the rest wait
+    for the next pass). ``move_lock`` (optional, a lock): held while one
+    collage's record is written and its files are moved, so whoever takes it
+    knows no collage is half-moved (the processing watcher runs this pass on
+    its own thread: watcher/background_retire.py). Both None: as before."""
+    import contextlib
     import shutil
     from mousereach.config import Paths
 
@@ -578,6 +587,9 @@ def retire_completed_collages(source_dir, downstream: Mapping[str, str],
     if not dry_run:
         dest_dir.mkdir(parents=True, exist_ok=True)
     for c in collages:
+        if should_stop is not None and should_stop():
+            summary["stopped"] = True
+            break
         summary["scanned"] += 1
         try:
             st = derive_offspring_status(c.name, downstream, complete_stems)
@@ -598,9 +610,14 @@ def retire_completed_collages(source_dir, downstream: Mapping[str, str],
             manifest["retired_at"] = datetime.now().isoformat()
             manifest["offspring_all_complete"] = True
             mpath = crop_manifest_path(c)
-            mpath.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-            shutil.move(str(c), str(dest_dir / c.name))
-            shutil.move(str(mpath), str(dest_dir / mpath.name))
+            with (move_lock if move_lock is not None else contextlib.nullcontext()):
+                if should_stop is not None and should_stop():
+                    summary["moved"].pop()
+                    summary["stopped"] = True
+                    break
+                mpath.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                shutil.move(str(c), str(dest_dir / c.name))
+                shutil.move(str(mpath), str(dest_dir / mpath.name))
             summary["retired"] += 1
         except Exception as e:
             summary["errors"] += 1
