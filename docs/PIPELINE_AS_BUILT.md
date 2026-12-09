@@ -90,7 +90,7 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.stability_wait_seconds - how long a new file's size must stay unchanged before it is used, default 60.
   - watcher.max_retries - how many times a failed video is tried again, default 3.
   - watcher.max_local_pending - (processing server) how many videos may wait in its local Processing folder before it takes in no more, default 2.
-  - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300. 0 = one item per scan, as the loop used to run. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart.
+  - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300. 0 = one item per scan, as the loop used to run. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
   - watcher.repose_batch - how many re-pose requests a GPU node holds at once, default 2.
   - watcher.dlc_config_path - the DeepLabCut project's config.yaml. Unset = nothing is posed (section 3, step 5).
   - watcher.dlc_shuffle - which trained network of that project is used. Unset = taken from dlc_scorer in pipeline_versions.json.
@@ -1649,8 +1649,10 @@ Tests: `tests/test_work_selection_skips_known_pathless.py`.
 
 ## every cycle says where its time went
 
-**What was wrong.** The watcher's loop scans for work, picks ONE item, does it,
-and starts again. None of the scans recorded how long it took. On a
+**What was wrong.** The watcher's loop scanned for work, picked ONE item, did it,
+and started again (the processing role no longer does: see "the processing
+watcher works through ready items between scans"). None of the scans recorded
+how long it took. On a
 processing node, a video's pipeline step could take seconds while the next item
 started many minutes later, and the log showed a version scan followed by
 minutes with no line at all, so the time could not be attributed to any step.
@@ -2175,6 +2177,100 @@ disk), and a single bundle's return.
 
 Tests: `tests/test_review_status_cache_on_disk.py`, `tests/test_filed_hand_scores_cache_on_disk.py`,
 `tests/test_stop_flag_inside_long_scans.py`.
+
+## the processing watcher works through ready items between scans
+
+**What was wrong.** The loop ran its whole scan phase before every single work
+item. On a processing node with a backlog (measured over 98 minutes: 22.5 videos
+an hour) 62% of the time went to scans, 31% to filing to the shared drive and
+under 5% to the videos' own steps. The scan phase has a fixed floor of about 11
+seconds (re-pose adoption, posed discovery and the misfiled-singles check, on a
+posed folder of many thousands of entries) plus the review-return pass (41 to
+180 seconds). A video that ends filed took two cycles: the first ran its steps
+and left the video 'processed', the second (the filing is first in the pick order)
+filed it, each after its own scan.
+
+**What changed.** After a scan, `BaseOrchestrator.run` does the first item and
+then `_drain_ready_work` goes on with the items that are ready, one after another,
+without a scan in between. Every item takes the path the first one takes
+(`_get_next_work_item`, then `_run_work_item`: `_begin_work`, `_dispatch_guarded`,
+`_end_work`), so the pick order, the priority and every guard in the handlers are
+unchanged. Before every pick the drain asks what the top of the loop asks: the
+stop flag, the shared drive, the pause. It ends, and the loop goes on as it always
+did (scan, or the stop, or the pause), when:
+
+  * no item is ready;
+  * `watcher.drain_seconds` (default 300) have passed since the scan ended. An item
+    running at that moment is finished, never cut off, so a drain can overrun by
+    one item (a filing is up to two minutes). The scan therefore comes round at
+    least every drain_seconds plus one item while there is work, and exactly as
+    often as before when there is none;
+  * the stop flag or the pause flag is seen (checked before every pick and again
+    right before the picked item starts, with the checks added for the fast
+    restart), or the shared drive stops answering;
+  * an item accomplishes nothing (its handler returns False: it failed, or was put
+    back after a shared-drive outage). The loop then waits `poll_interval_seconds`
+    and scans, exactly as it did after a failed first item. An exception leaves
+    through the loop's own handler (log, five seconds, next cycle with a scan).
+
+`watcher.drain_seconds` 0 is the old loop, one item per scan. The log says
+`Drain: N more item(s) in S s without a scan between (ended because ...).` when a
+drain did anything; the per-cycle timing line still describes the first item.
+
+**A filed video, both halves.** The second cycle of a filed video only picked the
+video up again as 'processed' and filed it. In a drain that is the next pick, by
+the same pick order (filing comes first), through the same handler; only the scan
+between the two halves is gone. Nothing was special-cased.
+
+**Only the processing role.** `BaseOrchestrator._drain_budget_seconds` says 0 and
+only `ProcessingOrchestrator` overrides it, so a graphics-card node
+(`DLCOrchestrator`, mode `dlc_pc`, with or without `also_process`) runs one item
+per cycle as before: one of its items is a pose of many minutes, and its scan
+(claims, recording pause, hand-offs) must come round between poses. The
+processing half of a single machine (mode `standalone`) is a
+`ProcessingOrchestrator` and drains; its posing half does not.
+
+**What a later scan means, step by step** (each runs in the scan phase, so each
+now waits up to drain_seconds plus one item longer; nothing is skipped and none of their own intervals changed):
+
+  * review return (finished reviews, taken back into Processing): picked up up to
+    5 minutes later than before; its own pace of "not within 120 s of the end of
+    the last pass" is unchanged and now always holds. A reviewer is not waiting on
+    it: the video has left the queue only when it is taken back.
+  * posed discovery (new posed videos become rows) and re-pose adoption: new
+    recordings are registered up to 5 minutes later. Videos already registered
+    ('dlc_complete') are still taken in during the drain, under
+    `max_local_pending`, so the supply does not stop.
+  * posed claim sweep (every 600 s of wall clock), parked re-pose leftovers
+    (hourly), misfiled singles (a video must have sat 30 minutes), shared-record
+    re-send (30 minutes), collage retirement (3 hours), collage index (10 minutes)
+    and the filed hand-score recheck: all paced by the clock, not by the cycle;
+    they run at the first scan after they are due, at most one budget later.
+  * the version scan (every 30 minutes, before the scan phase): the same.
+  * the priority order is not a scan step: the lab's order is re-read at most
+    every 60 seconds (`PRIORITY_REREAD_S`) and the priority animal file at every
+    pick, so a changed priority takes effect inside a drain.
+  * claims and heartbeats: the processing role keeps no claim alive in its scan
+    (the heartbeat of single-video claims and of re-pose requests is the graphics-
+    card role's). What other machines read from a processing node is its status
+    report (`node_status`; silent for more than 90 minutes = not running), which
+    `_begin_work` writes at the start of every item, drain items included.
+    A claim another node holds is broken only when that node's status goes
+    silent, so a 5 minute scan gap changes nothing there. The stop watchdog's
+    "the loop is still coming round" stamp is renewed at every item of a drain.
+
+**Rolling out.** The change is under `src/mousereach/watcher/` and `config.py`, so
+the server needs the stop-flag restart, which costs the first pass after a start
+(see the first-pass note) once. GPU PCs: `BaseOrchestrator.run` is code their
+watcher has loaded, but with a budget of 0 it takes the same turns, so a stop-flag
+restart at the next update is enough; nothing else of the change is reached
+there. No version in `pipeline_versions.json` changes: no step's output is
+different, only when scans run.
+
+Tests: `tests/test_watcher_drains_ready_work.py` (same order and end state as N
+single cycles, the budget, stop flag, pause, a failing and a raising item, setting
+0, a `dlc_pc` node unchanged, a synthetic run: 400 items, 1 s a step, 10 s a scan:
+4410 s and 401 scans before, 420 s and 2 scans after).
 
 ## setup keeps every setting, and an unset pipeline root is not guessed
 

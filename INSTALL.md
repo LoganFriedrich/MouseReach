@@ -985,7 +985,9 @@ single-animal videos, poses them with DLC on the GPU and puts each posed video i
 Processing\Posed. On the processing machine (mode processing_server) it takes posed
 videos from there, runs segmentation, reach detection, outcome detection and
 kinematics, holds a video for review when a check needs a person, and files
-finished videos in Analyzed.
+finished videos in Analyzed. After each look for new work the processing machine
+goes on with the videos that are ready for up to `drain_seconds` (300 by default;
+0 = one video per look), so a backlog is worked through instead of looked at.
 
 **To stop the watcher:** Press **Ctrl+C** in the terminal window.
 

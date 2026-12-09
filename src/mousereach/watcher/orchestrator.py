@@ -56,6 +56,7 @@ from mousereach.watcher.restart_from_recrop import (  # noqa: E402
 QC_RESTARTED = "restarted_from_recrop"
 from mousereach.watcher.work_priority import load_lab_policy, LAB_PRIORITY_HINT
 from mousereach.config import (
+    DEFAULT_DRAIN_SECONDS,
     Paths, WatcherConfig, require_processing_root, parse_tray_type,
     get_video_id, AnimalID, is_outcome_free_tray
 )
@@ -2526,6 +2527,10 @@ class BaseOrchestrator:
                 # Phase A: Scan for new work
                 with self._cycle.step("scan"):
                     self._scan_phase()
+                # The drain's time budget runs from here (see
+                # _drain_ready_work): from the END of the scan, so a slow scan
+                # does not eat the time the items are given.
+                scan_ended_at = time.monotonic()
 
                 # The scans above end early when a stop is asked for (they look
                 # at the flag between their items). Then no new item is
@@ -2574,15 +2579,17 @@ class BaseOrchestrator:
                 # elsewhere collapses (a stuck priority-1 row + a
                 # cycle-counted scan gate = back-to-back long scans all
                 # night, and almost nothing processed).
-                self._begin_work(work)
-                accomplished = False          # stays False if the dispatch raises
-                try:
-                    with self._cycle.step("work"):
-                        accomplished = self._dispatch_guarded(work)
-                finally:
-                    self._end_work(work, accomplished)
+                accomplished = self._run_work_item(work)
                 self._cycle.log_if_slow()
                 if accomplished is False:
+                    shutdown_event.wait(timeout=self.config.poll_interval_seconds)
+                    continue
+
+                # More ready work: keep going without the scan phase in
+                # between (the processing role only; no other role has a
+                # budget). An item that failed ends it, and the loop backs
+                # off exactly as for the first item.
+                if self._drain_ready_work(shutdown_event, scan_ended_at) is False:
                     shutdown_event.wait(timeout=self.config.poll_interval_seconds)
 
             except Exception as e:
@@ -2594,6 +2601,119 @@ class BaseOrchestrator:
         self._report_node_status(node_status.STOPPING, "shutting down")
         self.shutdown()
         logger.info(f"{self.__class__.__name__} stopped")
+
+    def _run_work_item(self, work: dict):
+        """Do one picked work item: mark it in hand, dispatch it, mark it done.
+        Returns what _dispatch_guarded returns. The one code path for an item,
+        used by the first item after a scan and by every item of a drain.
+
+        A dispatch that accomplished nothing returns False and must NOT count
+        as progress: the caller waits (poll_interval_seconds) on False.
+        Without that wait, one row that fails in milliseconds spins the loop
+        at full speed and every cycle-cheap assumption elsewhere collapses (a
+        stuck priority-1 row + a cycle-counted scan gate = back-to-back long
+        scans all night, and almost nothing processed)."""
+        self._begin_work(work)
+        accomplished = False          # stays False if the dispatch raises
+        try:
+            with self._cycle.step("work"):
+                accomplished = self._dispatch_guarded(work)
+        finally:
+            self._end_work(work, accomplished)
+        return accomplished
+
+    def _drain_budget_seconds(self) -> float:
+        """How long, after a scan, the loop may keep working through ready
+        items before it scans again. 0 = one item per scan: the loop as it was.
+
+        0 here, for every role that does not override it: the graphics-card
+        role (DLCOrchestrator) keeps one item per cycle, because one of its
+        items is a pose of many minutes and its scan must come round between
+        poses (its claims, its recording-pause upkeep, its hand-offs).
+        ProcessingOrchestrator overrides it with watcher.drain_seconds."""
+        return 0.0
+
+    def _drain_ready_work(self, shutdown_event: threading.Event,
+                          scan_ended_at: float):
+        """After the first item of a cycle, work through the items that are
+        ready, one after another, WITHOUT the scan phase in between.
+
+        WHY: the scan phase (re-pose adoption, posed discovery, the review
+        return, claims) costs ten seconds to minutes, and it ran before every
+        single item; measured on the processing node it was 62% of the time
+        while the items' own steps were under 5%. The scan exists to find NEW
+        work; between two scans the items already known are ready to be done.
+
+        Each item goes through the same path as the first one of the cycle
+        (_get_next_work_item -> _run_work_item): same pick order and priority,
+        same handler, same guards. Before EVERY pick the loop asks what the
+        top of its cycle asks (stop flag, shared drive, pause), and ends the
+        drain on any of them; the top of the loop then does what it always
+        did about it (exit, wait, report the pause).
+
+        The drain ends when:
+          * no item is ready (the next cycle scans, then waits as before);
+          * ``_drain_budget_seconds`` have passed since the scan ended -- so a
+            scan happens at least that often while there is work, and exactly
+            as often as before when there is none. An item that is running
+            when the budget runs out is finished, never cut off;
+          * the stop flag, the pause or an unavailable shared drive is seen;
+          * an item accomplishes nothing: returns False, which the loop
+            answers with its poll-interval wait (the value returned here).
+
+        An exception from an item leaves through the loop's own handler, like
+        the first item's. Returns False to ask the caller for the back-off,
+        True otherwise."""
+        budget = self._drain_budget_seconds()
+        if budget <= 0:
+            return True
+        began = time.monotonic()
+        done = 0
+        why = "no item was ready"
+        backoff = False
+        try:
+            while True:
+                if shutdown_event.is_set():
+                    why = "the watcher is shutting down"
+                    break
+                if time.monotonic() - scan_ended_at >= budget:
+                    why = "the time budget (%d s) was used up" % int(budget)
+                    break
+                # The watchdog (shared_drive.StopWatchdog) reads this as "the
+                # loop is still coming round".
+                self._loop_turn_at = time.monotonic()
+                if self._stop_requested():
+                    why = "a stop was requested"
+                    break
+                if not self._share_available():
+                    why = "the shared drive is unavailable"
+                    break
+                if self._is_paused():
+                    why = "the watcher is paused"
+                    break
+                work = self._get_next_work_item()
+                if work is None:
+                    break
+                # Asked again right before the item starts, as the loop does:
+                # picking can take long on a shared drive.
+                if self._is_paused():
+                    why = "the watcher is paused"
+                    break
+                if self._stop_requested():
+                    why = "a stop was requested"
+                    break
+                accomplished = self._run_work_item(work)
+                done += 1
+                if accomplished is False:
+                    why = "an item accomplished nothing"
+                    backoff = True
+                    break
+        finally:
+            self._loop_turn_at = time.monotonic()
+            if done:
+                logger.info("Drain: %d more item(s) in %.0f s without a scan between "
+                            "(ended because %s).", done, time.monotonic() - began, why)
+        return False if backoff else True
 
     def run_once(self):
         """Run one full cycle: scan + process all pending items, then exit."""
@@ -7380,6 +7500,23 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 logger.info("Reprocessing scanner enabled")
             except Exception as e:
                 logger.warning(f"Reprocessing scanner not available: {e}")
+
+    def _drain_budget_seconds(self) -> float:
+        """watcher.drain_seconds: how long, after a scan, this node works
+        through the items that are ready before it scans again (default 300;
+        0 = one item per scan, the loop as it was). The processing role only:
+        the base class says 0, and the graphics-card role keeps it.
+
+        What a scan finds is therefore found up to this long later, and
+        nothing else about it changes: the review return (itself paced to
+        every 120 s of wall clock), newly posed videos, claims, the version
+        scan. The order work is picked in is re-resolved at every pick, so a
+        changed priority takes effect within the budget too."""
+        try:
+            value = getattr(self.config, 'drain_seconds', DEFAULT_DRAIN_SECONDS)
+            return max(0.0, float(DEFAULT_DRAIN_SECONDS if value is None else value))
+        except (TypeError, ValueError):
+            return DEFAULT_DRAIN_SECONDS
 
     # =========================================================================
     # SCAN PHASE
