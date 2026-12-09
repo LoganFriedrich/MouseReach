@@ -421,13 +421,15 @@ def is_file_of_video(name: str, video_id: str, include_temp: bool = False) -> bo
     return True
 
 
-# A RUN MARKER is a file the pipeline leaves beside a video in Processing to say how its run is to go: today the one of a person-started re-run from the
-# segmentation step (watcher/rerun_from_segmentation.py; the segmentation step reads it: segmentation/core/batch.py). It belongs to the run, not to the video: it stays in
+# A RUN MARKER is a file the pipeline leaves beside a video in Processing to say how its run is to go: the one of a person-started re-run from the
+# segmentation step (watcher/rerun_from_segmentation.py; the segmentation step reads it: segmentation/core/batch.py), and the one of the same re-run when the person
+# also asked for the trial outcome and assignment steps (trial_steps/apply.py reads it after today's assignment step). It belongs to the run, not to the video: it stays in
 # Processing until the run has reached its end state (filed, or back in a review queue, the re-segmentation queue included) and is removed there. It is never carried
 # out of Processing with the video's files -- not into a queue's bundle, not into the filed folder -- so the movers that take a video's files leave it out
 # (review_routing._bundle_files, archive.core) and the end of the run removes it (remove_run_markers).
 RERUN_MARKER_SUFFIX = "_rerun_from_segmentation.json"
-RUN_MARKER_SUFFIXES = (RERUN_MARKER_SUFFIX,)
+TRIAL_STEPS_MARKER_SUFFIX = "_trial_outcome_steps.json"
+RUN_MARKER_SUFFIXES = (RERUN_MARKER_SUFFIX, TRIAL_STEPS_MARKER_SUFFIX)
 
 
 def is_run_marker(name: str, video_id: str) -> bool:
