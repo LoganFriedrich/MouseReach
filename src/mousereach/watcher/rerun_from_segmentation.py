@@ -36,6 +36,7 @@ THE COMMAND AND THE BUTTON ARE ONE FUNCTION
     mousereach-rerun-from-segmentation --list videos.txt
     mousereach-rerun-from-segmentation --project NAME
     mousereach-rerun-from-segmentation VIDEO [VIDEO ...]       (add --preview to only say what would be taken back)
+    Add --trial-outcome-steps to any of these to run the TRIAL outcome and assignment steps on the videos too (trial_steps/apply.py; off by default).
 The Run Pipeline tab's "Re-run triage videos from segmentation..." button calls rerun_from_segmentation, as this does.
 
 ASCII-only text (it is printed on Windows consoles).
@@ -196,8 +197,11 @@ def _write_marker(bundle: Path, video_id: str) -> Path:
     return path
 
 
-def take_back(video_id: str, db, processing_dir) -> Optional[str]:
-    """Take one video back from the triage queue to Processing, to run from segmentation. None on success, else why not (nothing moved)."""
+def take_back(video_id: str, db, processing_dir, trial_outcome_steps: bool = False) -> Optional[str]:
+    """Take one video back from the triage queue to Processing, to run from segmentation. None on success, else why not (nothing moved).
+
+    ``trial_outcome_steps``: the person also asks for the TRIAL outcome and assignment steps on this run (trial_steps/apply.py): a second run marker
+    (``<video>_trial_outcome_steps.json``) is written beside the first and moves with it. Without it the run uses today's outcome and assignment steps only."""
     from mousereach.config import Paths
     from mousereach.watcher import review_return
     why = refusal(video_id, db)
@@ -208,6 +212,10 @@ def take_back(video_id: str, db, processing_dir) -> Optional[str]:
     if why:
         return why
     marker = _write_marker(bundle, video_id)         # inside the bundle: it moves with the files, all or nothing
+    markers = [marker]
+    if trial_outcome_steps:
+        from mousereach.trial_steps.apply import write_order
+        markers.append(write_order(bundle, video_id, requested_by=os.environ.get("USERNAME", os.environ.get("USER", "unknown"))))
     ok = False
     try:
         ok = review_return._return_to_processing(bundle, video_id, Path(processing_dir), db, "rerun_from_segmentation", resume_from=RESUME_AT)
@@ -215,10 +223,11 @@ def take_back(video_id: str, db, processing_dir) -> Optional[str]:
         logger.exception("re-run from segmentation: take-back of %s failed", video_id)
         why = "the take-back failed (%s)" % e
     if not ok:
-        try:
-            marker.unlink()
-        except OSError:
-            pass
+        for m in markers:
+            try:
+                m.unlink()
+            except OSError:
+                pass
         return why or ("%s could not be taken back (another process holds its bundle, or a file of it is in use, or a different file of the same name is already in "
                        "the processing folder); nothing was moved. The watcher log says which." % video_id)
     return None
@@ -235,9 +244,11 @@ def _watcher_is_running() -> bool:
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ the command
-def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], None]] = None, preview: bool = False) -> List[Dict]:
+def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], None]] = None, preview: bool = False,
+                            trial_outcome_steps: bool = False) -> List[Dict]:
     """Take each named triage video back and run it from segmentation. Returns one dict per video: ``video``, ``did`` ('refused', 'would take back', 'taken back and
-    queued for the watcher', 'taken back and run by hand'), ``said`` (one sentence for a person) and, for a run by hand, ``run`` (run_one's summary). Never raises."""
+    queued for the watcher', 'taken back and run by hand'), ``said`` (one sentence for a person) and, for a run by hand, ``run`` (run_one's summary). Never raises.
+    ``trial_outcome_steps``: the run also uses the TRIAL outcome and assignment steps (take_back says how); off unless asked for."""
     from mousereach.watcher import run_one
     out: List[Dict] = []
 
@@ -273,7 +284,7 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
             if preview:
                 rec.update(did="would take back", said="%s is in the triage queue and can be taken back to run from segmentation." % vid)
                 continue
-            why = take_back(vid, db, processing_dir)
+            why = take_back(vid, db, processing_dir, trial_outcome_steps=trial_outcome_steps)
             if why:
                 rec["said"] = why
                 _say(vid, why)
@@ -324,6 +335,9 @@ def main(argv=None) -> int:
     ap.add_argument("--list", dest="list_file", help="a text file with one video name per line")
     ap.add_argument("--project", "--group", dest="group", help="every triage video of this project (or cohort)")
     ap.add_argument("--preview", action="store_true", help="only say which videos would be taken back; move nothing")
+    ap.add_argument("--trial-outcome-steps", dest="trial_outcome_steps", action="store_true",
+                    help=("also run the TRIAL outcome and assignment steps on these videos (after today's steps, only on pellets they send to a person and "
+                          "no person answered); without it the run uses today's steps only"))
     args = ap.parse_args(argv)
     ids: List[str] = list(args.videos)
     if args.list_file:
@@ -334,7 +348,7 @@ def main(argv=None) -> int:
         print("[NOT DONE] no video was named: give video names, --list FILE or --project NAME (nothing in the triage queue matched)")
         return 1
     bad = 0
-    for rec in rerun_from_segmentation(ids, progress=None, preview=args.preview):
+    for rec in rerun_from_segmentation(ids, progress=None, preview=args.preview, trial_outcome_steps=args.trial_outcome_steps):
         print(_ascii(summary_line(rec)))
         if rec["did"] == "refused" or (rec.get("run") or {}).get("error"):
             bad += 1
