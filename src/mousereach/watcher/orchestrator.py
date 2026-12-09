@@ -2218,8 +2218,8 @@ class BaseOrchestrator:
     def _note_loop_error(self, e: Exception) -> None:
         """Count a main-loop turn that raised, log it, and put the run of
         errors in the node's status report (``loop_errors``: how many in a
-        row, the last error, since when), which mousereach-watch-status and
-        the dashboard show. Never raises."""
+        row, the last error, since when), which mousereach-watch-status
+        shows. Never raises."""
         try:
             prev = getattr(self, '_loop_errors', None) or {}
             n = int(prev.get('in_a_row') or 0) + 1
@@ -8784,6 +8784,16 @@ class ProcessingOrchestrator(BaseOrchestrator):
             (processing_completed_at). WHY: those rows can carry a person's
             work in the processing folder or a run that is not intake's to
             restart; a fresh intake would start them over from the posed copy.
+            Nor a row that was routed to a review queue in this round
+            (held_at_step);
+          * the shared drive does not say it is held or filed
+            (locate.held_or_filed_on_share): no bundle of it in a review
+            queue (or being routed into one), no filed manifest. WHY: a route
+            into a queue that failed after its files had moved leaves the row
+            'failed' with nothing here, and the posed copy stays while a
+            video is held; taking it in again would analyse it a second time
+            beside the bundle a person may be working in. The same question
+            the scan asks before it registers a posed video it has no row for.
 
         WHY: a video that failed for a machine reason before or while it was
         taken in (its pose missing here, an error during intake) has no files
@@ -8798,9 +8808,21 @@ class ProcessingOrchestrator(BaseOrchestrator):
             if not self._failed_wait_over(row):
                 return False
             if (last_filed_at(row) or row.get('reprocess_scope')
-                    or row.get('resume_stage') or row.get('processing_completed_at')):
+                    or row.get('resume_stage') or row.get('processing_completed_at')
+                    or row.get('held_at_step')):
                 return False
-            return not self._runnable_here(row)
+            if self._runnable_here(row):
+                return False
+            from mousereach.watcher.locate import held_or_filed_on_share
+            verdict = held_or_filed_on_share(row['video_id'])
+            if verdict:
+                told = self.__dict__.setdefault('_failed_intake_held_told', set())
+                if row['video_id'] not in told:      # once per run, not per scan
+                    told.add(row['video_id'])
+                    logger.info(f"{row['video_id']}: failed with no files here, but "
+                                f"{verdict[1]}; not taken in again")
+                return False
+            return True
         except Exception:
             return False
 

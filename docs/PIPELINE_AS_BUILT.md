@@ -2485,8 +2485,16 @@ when `ProcessingOrchestrator._failed_intake_due` holds:
     processing folder (otherwise the failed-video retry runs it from there);
   * it is a first pass: never filed, not a filed video's re-run
     (`reprocess_scope`), not back from review or ordered re-run (`resume_stage`),
-    not analysed already (`processing_completed_at`). Those rows can carry a
-    person's work in the processing folder; a fresh intake is not for them.
+    not analysed already (`processing_completed_at`), not routed to a review
+    queue in this round (`held_at_step`). Those rows can carry a person's work in
+    the processing folder; a fresh intake is not for them;
+  * the shared drive does not say the video is held or filed
+    (`locate.held_or_filed_on_share`, the question the scan asks before it
+    registers a posed video it has no row for): no bundle of it in a review queue
+    or being routed into one, no filed manifest. A route into a queue that failed
+    after the files had moved leaves exactly such a row ('failed', nothing here, the
+    posed copy still there, the bundle in the queue); it stays 'failed' and the log
+    says once per run why it is not taken in.
 
 `error_count` is kept, so every try counts against the same limit. The watcher log
 says "failed with no files on this machine (...); its posed files are here, so it

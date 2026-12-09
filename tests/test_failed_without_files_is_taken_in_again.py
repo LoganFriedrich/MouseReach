@@ -33,7 +33,9 @@ def env(tmp_path, monkeypatch):
     work = tmp_path / "work"
     dirs = {"NAS_ROOT": nas, "ANALYZED_OUTPUT": nas / "Analyzed",
             "DLC_STAGING": nas / "Processing" / "Posed",
-            "PROCESSING_ROOT": work, "PROCESSING": work / "Processing"}
+            "PROCESSING_ROOT": work, "PROCESSING": work / "Processing",
+            "TRIAGE_REVIEW": nas / "Processing" / "Review" / "triage",
+            "DEEP_REVIEW": nas / "Processing" / "Review" / "deep_review"}
     for name, d in dirs.items():
         d.mkdir(parents=True, exist_ok=True)
         monkeypatch.setattr(Paths, name, d, raising=False)
@@ -143,6 +145,34 @@ def test_not_a_filed_videos_rerun(env):
     env.db.set_fields(VID, last_error_at=None)
     assert env.state.discover_dlc_staged(env.Paths.DLC_STAGING) == []
     assert env.db.get_video(VID)["state"] == "failed"
+
+
+def test_not_a_row_routed_to_review_in_this_round(env):
+    _posed(env)
+    _failed(env, times=1, ago_s=10 ** 6, held_at_step="outcome")
+    assert env.state.discover_dlc_staged(env.Paths.DLC_STAGING) == []
+    assert env.db.get_video(VID)["state"] == "failed"
+
+
+@pytest.mark.parametrize("queue", ["TRIAGE_REVIEW", "DEEP_REVIEW"])
+def test_not_while_its_bundle_is_in_a_review_queue(env, queue):
+    # A route into a queue that failed after the files had moved: the row is
+    # 'failed' with nothing here, the posed copy is still there, and the
+    # bundle a person may work in is in the queue. Taking it in again would
+    # analyse it a second time beside that bundle.
+    _posed(env)
+    _failed(env, times=1, ago_s=10 ** 6)
+    bundle = getattr(env.Paths, queue) / VID
+    bundle.mkdir(parents=True)
+    (bundle / f"{VID}.mp4").write_bytes(b"v")
+    (bundle / POSE).write_bytes(b"p")
+    (bundle / f"{VID}_segments.json").write_text("{}")
+    assert env.state.discover_dlc_staged(env.Paths.DLC_STAGING) == []
+    assert env.db.get_video(VID)["state"] == "failed"
+    # Once the queue folder is gone, it is taken in as usual.
+    import shutil
+    shutil.rmtree(bundle)
+    assert env.state.discover_dlc_staged(env.Paths.DLC_STAGING) == [VID]
 
 
 def test_another_role_leaves_failed_rows_alone(env):
