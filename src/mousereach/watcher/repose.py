@@ -61,6 +61,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from mousereach.config import Paths
+from mousereach.pipeline.fsutil import glob_in_folder
 from mousereach.watcher.transfer import safe_copy
 
 logger = logging.getLogger(__name__)
@@ -236,7 +237,7 @@ def declared_pose_in_archive(video_id: str, declared: str) -> Optional[Path]:
     if d is None or not d.exists():
         return None
     try:
-        for h5 in d.glob(f"{video_id}DLC*.h5"):
+        for h5 in glob_in_folder(d, f"{video_id}DLC*.h5"):
             if scorer_of(h5) == declared:
                 return h5
     except OSError:

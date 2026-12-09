@@ -34,7 +34,7 @@ VIDEO_EXTENSIONS = {'.mkv', '.avi', '.mp4', '.mov', '.wmv'}
 # rejects these names, so this matters only if that rule is ever widened.
 # (This pipeline's own '.part' files are written into Processing/Posed by
 # DLCOrchestrator._stage_files, not into the singles folder.)
-from mousereach.pipeline.fsutil import TEMP_SUFFIXES  # noqa: E402  (one list)
+from mousereach.pipeline.fsutil import TEMP_SUFFIXES, glob_in_folder  # noqa: E402  (one list)
 
 
 def _scandir_files(folder: Path) -> List[Path]:
@@ -665,7 +665,7 @@ class WatcherStateManager:
         if state == 'archived':
             from mousereach.pipeline.manifest import select_pose_file
             from mousereach.watcher import repose
-            posed_h5 = select_pose_file(staging_dir.glob(f"{video_id}DLC*.h5"),
+            posed_h5 = select_pose_file(glob_in_folder(staging_dir, f"{video_id}DLC*.h5"),
                                         expected_scorer=repose.declared_scorer() or None)
             filed_with = repose._archived_scorer(video_id)
             if not filed_with or posed_h5 is None or repose.scorer_of(posed_h5) != filed_with:
@@ -750,7 +750,7 @@ class WatcherStateManager:
                     from mousereach.pipeline.manifest import select_pose_file
                     from mousereach.watcher import repose
                     chosen = select_pose_file(
-                        staging_dir.glob(f"{video_id}DLC*.h5"),
+                        glob_in_folder(staging_dir, f"{video_id}DLC*.h5"),
                         expected_scorer=repose.declared_scorer() or None) or h5_path
                     self.db.force_state(
                         video_id, 'dlc_complete',
