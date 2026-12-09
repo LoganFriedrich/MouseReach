@@ -221,8 +221,34 @@ def describe(nas_root, color: bool = False) -> str:
         stopped = stopped_text(r)
         if stopped:
             lines.append("  %-20s %s" % ("", stopped))
+        if r.get("running"):
+            errors = loop_errors_text(r)
+            if errors:
+                lines.append("  %-20s %s" % ("", (RED + errors + RESET) if color else errors))
         lines.extend(outbox_lines(r, color=color))
     return "\n".join(lines)
+
+
+# The status-report field a node writes while its main loop keeps failing
+# (orchestrator.BaseOrchestrator._note_loop_error): {"in_a_row", "last", "since"}.
+LOOP_ERRORS_KEY = "loop_errors"
+
+
+def loop_errors_text(record: dict) -> str:
+    """'[!] main loop failed N time(s) in a row since ...; last: ...' for a
+    node whose main loop keeps failing, or ''. Never raises.
+
+    WHY: a node whose every turn failed still said "working", so a fault
+    repeating all day looked like a healthy node."""
+    try:
+        errors = record.get(LOOP_ERRORS_KEY)
+        if not isinstance(errors, dict) or not int(errors.get("in_a_row") or 0):
+            return ""
+        return ("[!] main loop failed %d time(s) in a row since %s; last: %s"
+                % (int(errors["in_a_row"]), errors.get("since") or "?",
+                   errors.get("last") or "?"))
+    except Exception:
+        return ""
 
 
 RED, RESET = "\033[31m", "\033[0m"

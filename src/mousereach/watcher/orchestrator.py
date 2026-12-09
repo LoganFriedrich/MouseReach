@@ -1734,6 +1734,10 @@ class BaseOrchestrator:
 
         # Create state manager and file watcher
         self.state = WatcherStateManager(db, config)
+        # The processing role brings a failed video back to intake from the
+        # posed folder (ProcessingOrchestrator._failed_intake_due); no other
+        # role has that rule, so the scan leaves failed rows alone there.
+        self.state.failed_intake_due = getattr(self, '_failed_intake_due', None)
         self.file_watcher = FileWatcher(config, self.state)
 
         # Working directory for temporary operations
@@ -2203,6 +2207,40 @@ class BaseOrchestrator:
         except Exception as e:
             logger.debug(f"could not write node status: {e}")
 
+    # A main-loop turn that raised waits LOOP_ERROR_WAIT_S before the next
+    # turn, twice as long after each further one in a row, at most
+    # LOOP_ERROR_WAIT_CAP_S. WHY: the loop waited 5 s after every error and
+    # went on reporting "working", so a fault that repeated every turn (a
+    # dozen or more an hour) looked like a healthy node and filled the log.
+    LOOP_ERROR_WAIT_S = 5.0
+    LOOP_ERROR_WAIT_CAP_S = 300.0
+
+    def _note_loop_error(self, e: Exception) -> None:
+        """Count a main-loop turn that raised, log it, and put the run of
+        errors in the node's status report (``loop_errors``: how many in a
+        row, the last error, since when), which mousereach-watch-status
+        shows. Never raises."""
+        try:
+            prev = getattr(self, '_loop_errors', None) or {}
+            n = int(prev.get('in_a_row') or 0) + 1
+            self._loop_errors = {
+                'in_a_row': n,
+                'last': f"{type(e).__name__}: {e}"[:300],
+                'since': prev.get('since') or datetime.now().isoformat(timespec='seconds'),
+            }
+            logger.error(f"Error in main loop ({n} in a row; next turn in "
+                         f"{self._loop_error_wait_s():.0f} s): {e}", exc_info=True)
+            self._report_node_status(
+                node_status.WORKING,
+                f"the main loop failed {n} time(s) in a row: {self._loop_errors['last']}")
+        except Exception:
+            pass
+
+    def _loop_error_wait_s(self) -> float:
+        n = int((getattr(self, '_loop_errors', None) or {}).get('in_a_row') or 1)
+        return float(min(self.LOOP_ERROR_WAIT_S * (2 ** min(max(n, 1) - 1, 16)),
+                         self.LOOP_ERROR_WAIT_CAP_S))
+
     def _work_report(self) -> dict:
         """What this node is doing and has done, for its status report.
 
@@ -2229,6 +2267,10 @@ class BaseOrchestrator:
         stopped = BaseOrchestrator._stopped_counts(self)
         if stopped is not None:
             report["stopped"] = stopped
+        # A run of main-loop errors (_note_loop_error), while it lasts.
+        loop_errors = getattr(self, "_loop_errors", None)
+        if loop_errors:
+            report[node_status.LOOP_ERRORS_KEY] = dict(loop_errors)
         # The last recording-send pass (recording_outbox), kept on self so every
         # status write carries it, not only the one right after the pass.
         outbox = getattr(self, "_outbox_report", None)
@@ -2326,6 +2368,12 @@ class BaseOrchestrator:
             logger.warning(f"Sending recordings failed this pass: {e}")
             self._outbox_report = {"held": [{"name": "(sender)", "reason": str(e)}],
                                    "outbox": str(getattr(config, 'recording_outbox', ''))}
+
+    def _start_picked_item(self, work: dict) -> None:
+        """What a picked item needs written to its row at the moment it starts,
+        not when it is picked (the stop flag and the pause are asked between
+        the two). Nothing here; ProcessingOrchestrator starts a failed
+        video's retry. Called once per item; a second call does nothing."""
 
     def _begin_work(self, work: dict) -> None:
         """Mark an item as in hand and say so on the shared drive before it starts."""
@@ -2488,6 +2536,8 @@ class BaseOrchestrator:
             writer()
 
         while not shutdown_event.is_set():
+            turn_failed = False
+            turn_reached_pick = False
             try:
                 # Asked to stop. Checked here, between work items, so whatever
                 # is in flight has already finished -- a pose is many minutes of
@@ -2561,6 +2611,7 @@ class BaseOrchestrator:
                 # Phase B: Process the highest-priority work item
                 with self._cycle.step("pick"):
                     work = self._get_next_work_item()
+                turn_reached_pick = True
 
                 if work is None:
                     self._cycle.log_if_slow()
@@ -2608,8 +2659,19 @@ class BaseOrchestrator:
                     shutdown_event.wait(timeout=self.config.poll_interval_seconds)
 
             except Exception as e:
-                logger.error(f"Error in main loop: {e}", exc_info=True)
-                time.sleep(5)
+                turn_failed = True
+                self._note_loop_error(e)
+                shutdown_event.wait(timeout=self._loop_error_wait_s())
+            finally:
+                # A turn that got through the scans and the pick without an
+                # error ends a run of errors. A turn cut short before that (a
+                # stop, a pause, the shared drive away) ran none of the code
+                # that failed, so it says nothing and the count stays.
+                if (turn_reached_pick and not turn_failed
+                        and getattr(self, '_loop_errors', None)):
+                    logger.info("Main loop: a turn ended without an error again, after "
+                                f"{self._loop_errors['in_a_row']} that failed in a row")
+                    self._loop_errors = None
 
         if watchdog is not None:
             watchdog.halt()
@@ -2628,6 +2690,7 @@ class BaseOrchestrator:
         at full speed and every cycle-cheap assumption elsewhere collapses (a
         stuck priority-1 row + a cycle-counted scan gate = back-to-back long
         scans all night, and almost nothing processed)."""
+        self._start_picked_item(work)
         self._begin_work(work)
         accomplished = False          # stays False if the dispatch raises
         try:
@@ -2793,6 +2856,7 @@ class BaseOrchestrator:
             # which can take hours, and a recording may start part-way.
             if self._run_once_blocked(f"after {processed} item(s)"):
                 return processed, True
+            self._start_picked_item(work)
             if self._dispatch_guarded(work) is not False:
                 processed += 1
 
@@ -7258,10 +7322,11 @@ class ProcessingOrchestrator(BaseOrchestrator):
     # its limits are right for that loop and wrong for a person who presses
     # "Run the pipeline now" and waits for the result:
     #
-    #   * at most MAX_RETURNS_PER_SCAN returns per queue per scan, so a long
-    #     queue never starves the work loop. A pass scanned ONCE, so a person
-    #     who had finished twelve reviews got ten back and no word about the
-    #     other two until they pressed again;
+    #   * a bounded number of returns per queue per scan (review_return.
+    #     MAX_RETURNS_PER_SCAN), so a long queue never starves the work loop.
+    #     A pass scanned ONCE, so a person who had finished more reviews than
+    #     one scan returns got some back and no word about the others until
+    #     they pressed again;
     #   * a return refused once is not tried again for an hour in the same
     #     open window (review_return.RETURN_RETRY_S). A person who had just
     #     removed what was in the way pressed Run and nothing happened;
@@ -7298,9 +7363,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # video the gate sends straight back to a queue in a state the scan
         # returns again would otherwise keep the pass going for ever.
         try:
-            from mousereach.watcher.review_return import MAX_RETURNS_PER_SCAN
+            # Counted at the returns every scan is allowed whatever they take
+            # (RETURNS_ALWAYS_PER_SCAN): a scan whose time budget runs out
+            # stops there, so the bound must not assume more per scan.
+            from mousereach.watcher.review_return import RETURNS_ALWAYS_PER_SCAN
             waiting = self._live_review_bundles()
-            self._pass_scans_left = waiting // max(1, MAX_RETURNS_PER_SCAN) + 2
+            self._pass_scans_left = waiting // max(1, RETURNS_ALWAYS_PER_SCAN) + 2
         except Exception:
             self._pass_scans_left = 2
         self._person_pass_return_scan()
@@ -7753,6 +7821,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
         outcome detector's open video is closed afterwards
         (lanes.release_open_video says why)."""
         from mousereach.watcher import lanes
+        self._start_picked_item(work)
         if (self._pipeline_lanes() > 1 and not self._is_lane_worker
                 and work.get('type') in lanes.LANE_WORK_TYPES):
             try:
@@ -7935,6 +8004,13 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     why, picking = "a stop was requested", False
                     continue
                 if work.get('type') in lanes.LANE_WORK_TYPES:
+                    try:
+                        self._start_picked_item(work)
+                    except Exception as e:
+                        logger.error(f"Could not start {work.get('type')} "
+                                     f"{work.get('id')}: {e}", exc_info=True)
+                        why, backoff, picking = "an item raised an exception", True, False
+                        continue
                     if not self._lane_submit(pool, work):
                         why, picking = "the pipeline lanes could not start", False
                         continue
@@ -8463,13 +8539,17 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 note = (f"retrying after a failure (attempt {attempt} of "
                         f"{self._max_retries()}); last error: "
                         f"{pick.get('error_message') or '?'}")
-                self.db.update_state(vid, 'processing')
-                self.db.log_step(vid, 'retry', 'started', message=note)
-                logger.info(f"{vid}: {note}")
+                # The row stays 'failed' until the item really starts
+                # (_start_picked_item). WHY: the stop flag and the pause are
+                # asked once more AFTER the pick, and an item not started
+                # then must stay as it was; set to 'processing' here, a
+                # retry picked just before a stop held an intake slot until
+                # the next start.
                 return {
                     'type': 'pipeline',
                     'id': vid,
-                    'data': dict(pick, state='processing')
+                    'data': dict(pick, state='processing'),
+                    'retry_note': note,
                 }
 
         # Priority 2: Intake - videos discovered in staging, not yet copied locally
@@ -8481,17 +8561,11 @@ class ProcessingOrchestrator(BaseOrchestrator):
                   if not self._held_elsewhere_active(v['video_id'])
                   and v['video_id'] not in held]
         if videos:
-            # Check disk space cap
-            # Videos held for their hand scores are analysed already and only
-            # wait in 'processing' (_held_for_hand_scores): they are not work
-            # waiting for the pipeline, so they do not use up the limit.
-            # The same holds for videos whose route into a review queue was
-            # refused (_held_for_refused_route): they wait for a queue folder,
-            # not for the pipeline.
+            # The limit counts only what intake itself put here
+            # (_counts_against_intake says which rows those are).
             processing_count = sum(
                 1 for v in self.db.get_videos_in_state('processing')
-                if not self._held_for_hand_scores(v['video_id'])
-                and not self._held_for_refused_route(v['video_id']))
+                if self._counts_against_intake(v))
             if processing_count >= self.config.max_local_pending:
                 # The normal state, not a fault: the node holds only what it is
                 # about to start (config.max_local_pending), so the pipeline runs
@@ -8591,10 +8665,55 @@ class ProcessingOrchestrator(BaseOrchestrator):
 
         return None
 
-    # How long a failed video waits before it is run again. An hour: long
-    # enough for whatever locked a file or dropped a share to clear, short
-    # enough that a video is not held past the day it was recorded. Not a
-    # setting -- nothing in the lab has needed a different value.
+    def _start_picked_item(self, work: dict) -> None:
+        """A failed video's retry (picked with a 'retry_note') becomes
+        'processing' now, as it starts, with a 'retry' row in the processing
+        log; the note is taken off the item, so a second call does nothing.
+        Any other item: nothing. Raises what the database write raises."""
+        note = work.pop('retry_note', None)
+        if not note:
+            return
+        vid = work['id']
+        self.db.update_state(vid, 'processing')
+        self.db.log_step(vid, 'retry', 'started', message=note)
+        logger.info(f"{vid}: {note}")
+
+    def _counts_against_intake(self, row: dict) -> bool:
+        """Whether a 'processing' row uses up a slot of watcher.max_local_pending.
+
+        The limit is intake's own: how many newly posed videos intake may copy
+        here ahead of the pipeline. So it counts the videos intake brought in
+        and that wait for the pipeline, and nothing else:
+
+          * a video held for its hand scores (_held_for_hand_scores) or whose
+            route into a review queue was refused (_held_for_refused_route) is
+            analysed already and waits for something other than the pipeline;
+          * a video taken back from a review queue or ordered re-run from a
+            step (its row has a resume_stage: review_return and
+            mousereach-rerun-from-segmentation write one) came in through the
+            review return or a person's command, not through intake;
+          * a re-run of a filed video (its row has a reprocess_scope) came in
+            through the re-run step, not through intake.
+
+        WHY: these rows filled the two slots as completely as new recordings
+        would, so a batch of ordered re-runs or finished reviews held every
+        new recording back at the gate until the batch was done, whatever the
+        lab's priority order said (the order ranks only rows already in the
+        pipeline pool). Left out of the count, new recordings are taken in
+        beside them and the priority order decides which runs first. On a
+        node with none of these rows the count is exactly what it was."""
+        vid = row['video_id']
+        if self._held_for_hand_scores(vid) or self._held_for_refused_route(vid):
+            return False
+        if row.get('resume_stage') or row.get('reprocess_scope'):
+            return False
+        return True
+
+    # How long a failed video waits before it is run again the first time. An
+    # hour: long enough for whatever locked a file or dropped a share to
+    # clear, short enough that a video is not held past the day it was
+    # recorded. Each later try waits twice as long as the one before, at most
+    # db.RETRY_WAIT_CAP_S (db.retry_wait_seconds says why). Not a setting.
     RETRY_FAILED_AFTER_S = 3600
 
     def _max_retries(self) -> int:
@@ -8606,27 +8725,104 @@ class ProcessingOrchestrator(BaseOrchestrator):
         True when all of these hold:
           * it has a retry left: error_count < watcher.max_retries (3 by default;
             mark_failed counts one per attempt, see _already_failed);
-          * its wait is over: last_error_at is at least RETRY_FAILED_AFTER_S ago
-            (a row with no last_error_at is due -- there is nothing to wait for);
+          * its wait is over (_failed_wait_over: RETRY_FAILED_AFTER_S after
+            the first failure, growing after each later one);
           * its files are still here: the video and a pose this node can run
-            (resolve_pose_input), so the retry is a real run and not a second
+            (_runnable_here), so the retry is a real run and not a second
             failure for "DLC h5 not found".
+        A failed row whose files are NOT here is taken in again from the
+        posed folder instead (_failed_intake_due).
 
         Never raises: a row this cannot judge is not retried.
         """
         try:
             if int(row.get('error_count') or 0) >= self._max_retries():
                 return False
-            last = row.get('last_error_at')
-            if last:
-                when = datetime.fromisoformat(str(last))
-                if ((now or datetime.now()) - when).total_seconds() < self.RETRY_FAILED_AFTER_S:
-                    return False
+            if not self._failed_wait_over(row, now):
+                return False
+            return self._runnable_here(row)
+        except Exception:
+            return False
+
+    def _failed_wait_over(self, row: dict, now: Optional[datetime] = None) -> bool:
+        """True when a failed row's wait before its next automatic try is
+        over: last_error_at is at least db.retry_wait_seconds(error_count)
+        ago. A row with no last_error_at has nothing to wait for. Raises on
+        a time it cannot read (the callers treat that as "not due")."""
+        from mousereach.watcher.db import retry_wait_seconds
+        last = row.get('last_error_at')
+        if not last:
+            return True
+        when = datetime.fromisoformat(str(last))
+        wait = retry_wait_seconds(row.get('error_count'), self.RETRY_FAILED_AFTER_S)
+        return ((now or datetime.now()) - when).total_seconds() >= wait
+
+    def _runnable_here(self, row: dict) -> bool:
+        """The video and a pose this node can run are in its processing
+        folder. Never raises."""
+        try:
             vid = row['video_id']
             pdir = self.processing_dir
             if not pdir or not (Path(pdir) / f"{vid}.mp4").is_file():
                 return False
             return resolve_pose_input(row.get('dlc_output_path'), vid, pdir) is not None
+        except Exception:
+            return False
+
+    def _failed_intake_due(self, row: dict) -> bool:
+        """Whether a 'failed' row should go back to intake ('dlc_complete')
+        now. Asked by the posed-folder scan (state.discover_dlc_staged) only
+        for a failed row whose video and pose ARE in the posed folder.
+
+        True when all of these hold:
+          * it has a retry left and its wait is over (as _failed_retry_due);
+          * its files are NOT runnable here (_runnable_here): otherwise the
+            failed-video retry runs it from the files it has;
+          * it is a video's first pass: never filed (db.last_filed_at), not a
+            filed video's re-run (reprocess_scope), not a return from review
+            or an ordered re-run (resume_stage), not analysed already
+            (processing_completed_at). WHY: those rows can carry a person's
+            work in the processing folder or a run that is not intake's to
+            restart; a fresh intake would start them over from the posed copy.
+            Nor a row that was routed to a review queue in this round
+            (held_at_step);
+          * the shared drive does not say it is held or filed
+            (locate.held_or_filed_on_share): no bundle of it in a review
+            queue (or being routed into one), no filed manifest. WHY: a route
+            into a queue that failed after its files had moved leaves the row
+            'failed' with nothing here, and the posed copy stays while a
+            video is held; taking it in again would analyse it a second time
+            beside the bundle a person may be working in. The same question
+            the scan asks before it registers a posed video it has no row for.
+
+        WHY: a video that failed for a machine reason before or while it was
+        taken in (its pose missing here, an error during intake) has no files
+        on this disk, so the failed-video retry never picks it up and it stayed
+        'failed' for good, although its posed copy was there the whole time.
+        Never raises: a row this cannot judge stays as it is."""
+        try:
+            if row.get('state') != 'failed':
+                return False
+            if int(row.get('error_count') or 0) >= self._max_retries():
+                return False
+            if not self._failed_wait_over(row):
+                return False
+            if (last_filed_at(row) or row.get('reprocess_scope')
+                    or row.get('resume_stage') or row.get('processing_completed_at')
+                    or row.get('held_at_step')):
+                return False
+            if self._runnable_here(row):
+                return False
+            from mousereach.watcher.locate import held_or_filed_on_share
+            verdict = held_or_filed_on_share(row['video_id'])
+            if verdict:
+                told = self.__dict__.setdefault('_failed_intake_held_told', set())
+                if row['video_id'] not in told:      # once per run, not per scan
+                    told.add(row['video_id'])
+                    logger.info(f"{row['video_id']}: failed with no files here, but "
+                                f"{verdict[1]}; not taken in again")
+                return False
+            return True
         except Exception:
             return False
 
@@ -9851,9 +10047,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     self.db.mark_failed(video_id, why)
                     self.db.log_step(video_id, 'intake', 'failed', message=why)
                 else:
+                    from mousereach.watcher.db import retry_wait_seconds
+                    hours = retry_wait_seconds(
+                        attempt, WatcherStateManager.COPY_RETRY_WAIT_S) / 3600.0
                     why = (f"{INTAKE_MISS_REASON} ({INTAKE_COPY_FAILED} {names}; "
                            f"intake stopped, nothing kept; attempt {attempt} of "
-                           f"{limit}, tried again in about an hour)")
+                           f"{limit}, tried again in about {hours:g} hour(s))")
                     self.db.mark_unresolvable(video_id, why)
                     self.db.set_fields(video_id, error_count=attempt,
                                        last_error_at=self.db._now())

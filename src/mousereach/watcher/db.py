@@ -214,6 +214,30 @@ INTAKE_MISS_REASON = "posed files not all in the posed folder when intake looked
 # again on every pass, for ever.
 INTAKE_COPY_FAILED = "failed to copy"
 
+# The longest wait between two automatic tries of a video that failed for a
+# machine reason (retry_wait_seconds).
+RETRY_WAIT_CAP_S = 8 * 3600
+
+
+def retry_wait_seconds(attempts_so_far, base_s: float = 3600) -> float:
+    """How long a video that failed for a machine reason waits before the
+    next automatic try, given how many tries have failed so far (the row's
+    error_count): base_s after the first, twice that after the second, and
+    so on, at most RETRY_WAIT_CAP_S.
+
+    WHY growing: a cause that clears by itself (a locked file, a share that
+    dropped for a minute) is gone by the first retry, so the first wait stays
+    what it always was; a cause that lasts (a full disk, the share away for
+    the night) is given longer each time, so the few tries watcher.max_retries
+    allows are spread over hours instead of spent in three hours. After the
+    last try the row stays 'failed' and mousereach-watch-status says no
+    automatic try is left. Never raises."""
+    try:
+        n = max(1, int(attempts_so_far or 0))
+    except (TypeError, ValueError):
+        n = 1
+    return float(min(base_s * (2 ** min(n - 1, 16)), max(base_s, RETRY_WAIT_CAP_S)))
+
 # The states in which a row's reprocess_scope means something: a re-run that
 # is owed ('outdated') or under way ('processing', a 'failed' run waiting for
 # its retry, and the 'processed' -> 'archiving' steps of filing it). Entering
@@ -1132,7 +1156,8 @@ class WatcherDB:
 
     @_retry_network_errors
     def force_state(self, video_id: str, new_state: str, reason: str = None,
-                    unlock_crystallized: bool = False, **kwargs):
+                    unlock_crystallized: bool = False, log_level: int = logging.WARNING,
+                    **kwargs):
         """
         Set video state directly, bypassing transition validation.
 
@@ -1141,7 +1166,8 @@ class WatcherDB:
         where this node adopts another node's state, and to unlock 'crystallized'.
 
         This is a deliberate escape hatch from the state machine, so every use is
-        logged at WARNING with the transition it bypassed and why. Without that,
+        logged (at WARNING unless ``log_level`` says otherwise) with the
+        transition it bypassed and why. Without that,
         a bypass is indistinguishable from a legal transition after the fact --
         and the state machine's guarantees are only as good as the visibility of
         the things that skip it.
@@ -1153,6 +1179,12 @@ class WatcherDB:
             unlock_crystallized: True only for the unlock command
                 (pipeline.versions.uncrystallize). Without it a crystallized
                 row is never moved to another state: CrystallizedError.
+            log_level: the level of the line that records the bypass;
+                WARNING unless the caller's move is a routine one that
+                happens for every video (the posed-folder scan registering a
+                newly posed video at 'dlc_complete'). WHY: those were most of
+                the watcher's warnings and buried the real ones; the line is
+                still written, at INFO.
             **kwargs: Additional fields to update
         """
         # Reaching 'archived' ends whatever went wrong before: the row's
@@ -1230,7 +1262,8 @@ class WatcherDB:
             # Make the bypass visible. If this transition would have been legal
             # anyway, say so -- that distinguishes "force_state used where
             # update_state would have done" from a genuine override.
-            logger.warning(
+            logger.log(
+                log_level,
                 "force_state: %s %s -> %s (bypassed validation%s)%s",
                 video_id, current_state, new_state,
                 "; transition was legal anyway" if legal else "",

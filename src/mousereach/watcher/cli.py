@@ -77,10 +77,26 @@ def setup_logging(log_dir: Path, verbose: bool = False, quiet: bool = False):
     # Format
     formatter = logging.Formatter('%(asctime)s %(levelname)-8s %(name)s - %(message)s')
 
-    # Console handler
+    # Console handler. When the output is not a terminal -- the watcher run
+    # hidden with its output appended to a file -- it carries warnings and
+    # errors only. WHY: that file is held open by whatever started the
+    # watcher, so nothing in here can rotate it, and with every INFO line in
+    # it it grew without end (hundreds of MB) as a second, never-trimmed copy
+    # of watcher.log. The full record is watcher.log below, rotated; the file
+    # keeps what a person looks for there (start-up messages, warnings,
+    # errors, a crash's traceback).
+    console_level = level
+    try:
+        redirected = not sys.stdout.isatty()
+    except Exception:
+        redirected = False
+    if redirected and console_level < logging.WARNING:
+        console_level = logging.WARNING
+        print(f"[log] this output carries warnings and errors only; the full log "
+              f"is {log_file} (kept in 10 MB parts, the last 5)")
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setFormatter(formatter)
-    console_handler.setLevel(level)
+    console_handler.setLevel(console_level)
 
     # File handler (rotating, 10MB max, keep 5 backups)
     file_handler = RotatingFileHandler(
@@ -837,7 +853,8 @@ def _held_and_failed(db) -> dict:
         out["errors"].append("filing holds could not be read: %s" % e)
     try:
         out["failed"] = [{"video_id": v.get("video_id"),
-                          "error_message": v.get("error_message")}
+                          "error_message": v.get("error_message"),
+                          "error_count": int(v.get("error_count") or 0)}
                          for v in db.get_videos_in_state("failed")]
     except Exception as e:
         out["errors"].append("failed videos could not be read: %s" % e)
@@ -900,10 +917,28 @@ def _print_held_and_failed(db, limit: int = 20) -> None:
         print()
     failed = data["failed"]
     if failed:
-        print("Failed (%d) -- each waits for a person: fix the cause, then "
-              "mousereach-watch-reprocess <video_id>:" % len(failed))
-        _some(failed, lambda r: "%s: %s" % (r.get("video_id"),
-                                            r.get("error_message") or "no error recorded"))
+        # Which of them the watcher still tries again by itself (a machine
+        # reason: a lock, the share, a file not there yet) and which wait for
+        # a person. WHY: the heading said every failed video waits for a
+        # person, also while the watcher was about to try it again.
+        try:
+            from mousereach.config import WatcherConfig
+            limit = int(getattr(WatcherConfig.load(), "max_retries", 3) or 3)
+        except Exception:
+            limit = 3
+        left = sum(1 for r in failed if int(r.get("error_count") or 0) < limit)
+        print("Failed (%d) -- %d with automatic tries left (the watcher tries again by "
+              "itself, with a longer wait each time, when the video's files are there), "
+              "%d with none left (fix the cause, then "
+              "mousereach-watch-reprocess <video_id>):" % (len(failed), left, len(failed) - left))
+
+        def _failed_line(r):
+            n = int(r.get("error_count") or 0)
+            tries = ("failed %d time(s), tried again by itself, at most %d" % (n, limit)
+                     if n < limit else "no automatic tries left, needs a person")
+            return "%s: %s [%s]" % (r.get("video_id"),
+                                    r.get("error_message") or "no error recorded", tries)
+        _some(failed, _failed_line)
         print()
     unres = data.get("unresolvable") or []
     if unres:

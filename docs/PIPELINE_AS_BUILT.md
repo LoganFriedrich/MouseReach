@@ -89,7 +89,7 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.poll_interval_seconds - how often the watcher looks for work, default 30.
   - watcher.stability_wait_seconds - how long a new file's size must stay unchanged before it is used, default 60.
   - watcher.max_retries - how many times a failed video is tried again, default 3.
-  - watcher.max_local_pending - (processing server) how many videos may wait in its local Processing folder before it takes in no more, default 2.
+  - watcher.max_local_pending - (processing server) how many newly posed videos intake may hold in its local Processing folder, waiting for the pipeline, before it takes in no more, default 2. Videos that came in another way (taken back from a review queue, ordered re-run from a step, a filed video's re-run) and videos held for their hand scores or a refused route are not counted (`_counts_against_intake`; section "the intake limit counts only intake").
   - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
   - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own, default 1 (one at a time, exactly as before), at most 16 (more counts as 16, with a warning). Text, a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
   - watcher.review_return_sweep_seconds - (processing server, and the processing half of a single machine) the longest the review return goes without looking at any one bundle of the review queues in full, default 3600 (an hour), at most 86400 (more, or infinity, counts as 86400, with one warning). Between two such looks a bundle is looked at on the first scan after anything the return can see about it changes. 0 or a negative number = every bundle on every return scan, exactly as the return ran before this setting existed. Text, NaN or true/false is refused: the default, with a warning. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "the scan steps look at what changed").
@@ -388,7 +388,7 @@ A video in state 'failed' is retried by the processing watcher after a wait, up 
 GETTING A TRIAGED VIDEO BACK INTO THE PIPELINE
 The review tool, opened on a bundle, saves the human's answers as {video}_causal_review.json inside that bundle folder (src/mousereach/review/causal_review_widget.py:880-885, :2843-2850). The {video}_triage.json file in the same folder is the automatic quality check's record and plays no part in release.
 
-A watcher in processing-server mode calls the return scan from its scan step every tenth polling cycle - roughly every five minutes at the default 30-second poll - and returns at most 10 bundles per scan so a deep queue does not starve actual processing (orchestrator.py:1388-1397, :1348, src/mousereach/watcher/review_return.py:222). A watcher in dlc_pc mode never calls it (its scan step, orchestrator.py:483-496, does only file discovery and DeepLabCut completion checks), so a GPU machine running with also_process true can put videos into triage but cannot take them out.
+A watcher in processing-server mode calls the return scan from its scan step every tenth polling cycle - roughly every five minutes at the default 30-second poll - and returns a bounded number of bundles per queue per scan (10 whatever they take, then more while the scan has spent under two minutes since its first return, at most 50; see "the review return's budget is time, not only a count") so a deep queue does not starve actual processing (orchestrator.py:1388-1397, :1348, src/mousereach/watcher/review_return.py:222). A watcher in dlc_pc mode never calls it (its scan step, orchestrator.py:483-496, does only file discovery and DeepLabCut completion checks), so a GPU machine running with also_process true can put videos into triage but cannot take them out.
 
 For each bundle in the triage queue the scan recomputes the picture from the bundle's own files and releases it only when there is at least one flagged segment, every flagged segment has an answer whose "reviewed" field is not false, and segmentation reads as sound OR a human's deep-review clear marker is in the bundle (the scan honors {video}_deep_review_cleared.json exactly as the gate does: such a bundle is never diverted to deep review and releases once its segments are answered -- otherwise the gate's honor and the scan's raw seg_failed divert would fight each other and a cleared video would lap the three states indefinitely). Before touching anything it makes sure the video has a row in this machine's watcher database, registering it if the review was cleared on another machine (review_return.py:134-146). It then locates the mp4 and pose file - in the bundle, then via the bundle manifest, then by searching the Analyzed archive - and refuses to return the bundle if no pose file can be found, so a cleared review is not spent on a run guaranteed to fail (review_return.py:40-95, :152-159). The data files are moved into the local Processing directory, the two bookkeeping files are deleted, the state is set to 'processing' (forced if the normal transition is rejected), and the now-empty bundle folder is removed (review_return.py:161-214).
 
@@ -2250,8 +2250,9 @@ now waits up to drain_seconds plus one item longer; nothing is skipped and none 
     5 minutes later than before; its own pace of "not within 120 s of the end of
     the last pass" is unchanged and now always holds. A reviewer is not waiting on
     it: the video has left the queue only when it is taken back. It also takes
-    back at most `MAX_RETURNS_PER_SCAN` (10) bundles per queue per scan, so a large
-    number of finished reviews comes back in steps of ten per queue per scan, and
+    back a bounded number of bundles per queue per scan (see "the review return's
+    budget is time, not only a count"), so a large number of finished reviews
+    comes back in steps per queue per scan, and
     scans are now further apart, so a large batch of cleared reviews takes longer
     to be taken back than it did while the loop scanned before every item. Videos
     already waiting in Processing are not held up by it.
@@ -2399,8 +2400,9 @@ share of the cycle: the longer the scan, the smaller it is, and a larger
 `drain_seconds` raises it. Lanes shorten only the drain's items: they raise the
 work done inside a drain about 1.5 to 2 times when enough videos are waiting (a
 re-run batch, review returns). For new recordings the intake gate keeps at most
-`max_local_pending` videos in 'processing', so more than 3 or 4 lanes add little
-there. The scan itself, mostly the review return, is the larger limit when the
+`max_local_pending` of its own videos in 'processing' (re-runs and review returns
+are not counted, section "the intake limit counts only intake"), so more than 3
+or 4 lanes add little there. The scan itself, mostly the review return, is the larger limit when the
 review queues are large; it is not changed by lanes. Draining until no video is
 waiting would remove the budget but also delay the review return and posed
 discovery for as long as a batch lasts, so it is not built; moving the review
@@ -2415,6 +2417,198 @@ Tests: `tests/test_watcher_pipeline_lanes.py` (1 lane is today's drain; the same
 files and states serially and with 3 lanes; no video in two lanes at once; a held
 video is never picked; a stop during a laned drain; a lane that dies; lanes that
 cannot start) and `tests/test_pipeline_index_merges_concurrent_saves.py`.
+
+## the intake limit counts only intake
+
+**What it is.** The processing server takes a newly posed video in only while fewer
+than `watcher.max_local_pending` (default 2) videos count against the limit
+(`_counts_against_intake`). A video in 'processing' counts when intake brought it
+in and it waits for the pipeline. It does not count when:
+
+  * it is held for its hand scores, or its route into a review queue was refused
+    (both as before: analysed already, waiting for something else);
+  * its row has a `resume_stage`: it was taken back from a review queue
+    (review return) or ordered re-run from a step (`mousereach-rerun-from-segmentation`);
+  * its row has a `reprocess_scope`: a filed video's re-run.
+
+**Why.** Those videos reach 'processing' through the review return, a person's
+command or the re-run step, never through intake, but they used to fill the two
+slots exactly as new recordings do. A batch of ordered re-runs or finished reviews
+then held every new recording back at the gate until the batch was done, whatever
+the work order said: the order ranks only the videos already in the pipeline pool,
+and a new recording never reached that pool. Now new recordings are taken in beside
+such a batch (at most `max_local_pending` of them waiting at a time, as before) and
+the work order decides which runs first.
+
+**What does not change.** On a node with none of these rows the count, and so
+intake, is exactly what it was. Re-runs and review returns were never held by the
+gate, so nothing changes for them; the gate log line ("N video(s) already waiting
+here for the pipeline") now counts only intake's own videos.
+
+Tests: `tests/test_intake_gate_counts_only_intake.py`.
+
+## a failed video's retry starts when the item starts, not when it is picked
+
+**What it is.** The failed-video retry picks a 'failed' row whose wait is over and
+which has retries left. Picking it writes nothing: the row stays 'failed' and the
+pick carries a note. The row is set to 'processing', and the "retry started" line
+is written to the processing log and the watcher log, only when the item really
+starts (`_start_picked_item`, called by `_run_work_item`, by the laned drain just
+before it hands the item to a lane, and by the one-pass drain).
+
+**Why.** The work loop asks the stop flag and the pause once more after the pick,
+and an item not started then must stay as it was. Set to 'processing' at the pick,
+a retry picked just before a stop or a recording pause looked like a video waiting
+for the pipeline: it was not run, but its row was changed and stayed so until the
+next start, holding an intake slot.
+
+**What does not change.** Which row is retried, when, and how many times. A retry
+picked and not started is simply picked again next time, with the same attempt
+number.
+
+Tests: `tests/test_failed_retry_starts_when_the_item_starts.py`.
+
+## a failed video with no files here is taken in again
+
+**What it is.** A video can fail for a machine reason before or while the processing
+server takes it in: its pose is not in the processing folder ("DLC h5 not found"),
+or an error is raised during the copy. Its video and pose are then not on this
+disk, so the failed-video retry (`_failed_retry_due`, which runs only from local
+files) never picked it up, and it stayed 'failed' for good while its posed copy
+sat in the posed folder. Now the posed-folder scan (`state.discover_dlc_staged`)
+puts such a row back to 'dlc_complete', where intake takes it in like a new video,
+when `ProcessingOrchestrator._failed_intake_due` holds:
+
+  * it has a try left: `error_count` below `watcher.max_retries` (3);
+  * its wait is over (below);
+  * its video and pose are in the posed folder, and they are NOT runnable in the
+    processing folder (otherwise the failed-video retry runs it from there);
+  * it is a first pass: never filed, not a filed video's re-run
+    (`reprocess_scope`), not back from review or ordered re-run (`resume_stage`),
+    not analysed already (`processing_completed_at`), not routed to a review
+    queue in this round (`held_at_step`). Those rows can carry a person's work in
+    the processing folder; a fresh intake is not for them;
+  * the shared drive does not say the video is held or filed
+    (`locate.held_or_filed_on_share`, the question the scan asks before it
+    registers a posed video it has no row for): no bundle of it in a review queue
+    or being routed into one, no filed manifest. A route into a queue that failed
+    after the files had moved leaves exactly such a row ('failed', nothing here, the
+    posed copy still there, the bundle in the queue); it stays 'failed' and the log
+    says once per run why it is not taken in.
+
+`error_count` is kept, so every try counts against the same limit. The watcher log
+says "failed with no files on this machine (...); its posed files are here, so it
+is taken in again (automatic try N)" and the processing log gets an 'intake' /
+'retry' row. Only the processing role does this; on a GPU node the scan leaves
+failed rows alone.
+
+**The wait grows.** Every automatic try after a machine-reason failure -- the
+failed-video retry, the new intake try above, and a parked intake whose copy failed
+(`_intake_copy_retry_due`) -- waits `db.retry_wait_seconds(error_count)`: one hour
+after the first failure, two after the second, four after the third, at most
+`db.RETRY_WAIT_CAP_S` (8 hours). A cause that clears by itself is gone by the first
+try, as before; a lasting one (a full disk, the share away for the night) gets the
+few tries spread over hours instead of spent in three. Not a setting.
+
+**What a person sees.** After the last try the row stays 'failed'.
+`mousereach-watch-status` now says, under "Failed (N)", how many still have
+automatic tries left and how many have none, and on each line either "failed n
+time(s), tried again by itself, at most m" or "no automatic tries left, needs a
+person". The JSON output carries `error_count` on each failed row.
+
+Tests: `tests/test_failed_without_files_is_taken_in_again.py`.
+
+## the review return's budget is time, not only a count
+
+**What it is.** One return scan takes back, per queue (triage, re-segmentation):
+
+  * up to `RETURNS_ALWAYS_PER_SCAN` (10) videos, whatever they take -- what every
+    scan did before;
+  * past that, more while less than `RETURN_SECONDS_PER_SCAN` (120 s) has passed
+    since that queue's first return in this scan;
+  * never more than `MAX_RETURNS_PER_SCAN` (50).
+
+The rest are left for later scans ("deferred"), as before. Lifted quality holds
+sent back to the posed folder keep their own count of ten and their own re-check
+time, unchanged. All three numbers are in `watcher/review_return.py`; none is a
+setting.
+
+**Why.** Ten per scan was a count, not a time. When returns were quick (a video and
+a few small files per bundle) a batch of finished reviews came back ten per pass
+while the loop had time to spare, and the videos waited passes for nothing. When
+they are slow, ten was already the most a scan should hold the loop for, and a
+slow scan still stops there.
+
+**What does not change.** A scan that returns ten or fewer behaves exactly as
+before. A pass a person started ("Run the pipeline now") still scans again until a
+scan acts on nothing; its bound on the number of scans counts ten per scan.
+
+Tests: `tests/test_review_return_time_budget.py`; the cap of ten with the time
+budget spent is pinned in `tests/test_run_chosen_takes_back_one_finished_review.py`.
+
+## routine lines are not warnings; output sent to a file is warnings only
+
+**What it is.** The watcher writes its log twice: to `watcher.log` in its log
+folder (every line, DEBUG and up, in 10 MB parts of which the last 5 are kept)
+and to its standard output (INFO and up, or as `--verbose` / `--quiet` say).
+
+  * When standard output is not a terminal -- the watcher started hidden with its
+    output appended to a file -- that output now carries WARNING and up only
+    (`--quiet` keeps it at ERROR), and the first line printed says so and names
+    `watcher.log`. A watcher in a console window prints as before.
+  * Two routine events are logged at INFO, no longer at WARNING: the posed-folder
+    scan registering a newly posed video (`force_state ... discovered ->
+    dlc_complete`; `WatcherDB.force_state` has a `log_level` for such callers,
+    every other bypass is still a WARNING), the scan bringing a parked or failed
+    row back to intake, and "Re-segmentation queue: ... is cleared but not
+    re-segmented" (named again for the same videos after every start).
+
+**Why.** Of the watcher's warnings most were these routine lines, so the few real
+faults (a locked shared database) were buried. And a file that a start script
+appends the output to is held open by that script, so nothing inside the watcher
+can rotate it; with every INFO line in it, it grew without end as a second copy of
+`watcher.log`. Its contents now are what a person looks for there: start-up
+messages, warnings, errors and a crash's traceback.
+
+**What does not change.** `watcher.log` holds everything, as before. The existing
+output file is not touched; whoever starts the watcher still decides where its
+output goes. Rotating that file itself needs the start script to do it.
+
+Tests: `tests/test_routine_lines_are_not_warnings.py`.
+
+## a posed video's registration left half-way is finished by the next scan
+
+**What it is.** The posed-folder scan registers a newly posed video in two writes:
+the row (state 'discovered'), then the move to 'dlc_complete'. If the second failed
+(a locked database) or the watcher stopped between them, the row stayed at
+'discovered', and every later scan skipped it as a video it already knew: nothing
+picked it up. Now the scan treats a row at 'discovered' whose posed video and pose
+are in the posed folder as a registration that did not finish, and finishes it
+(the row is kept; the move is made; the log says "its registration from the posed
+folder did not finish (left at 'discovered'); finishing it now"). Rows in any other
+state are left as before.
+
+Tests: `tests/test_posed_registration_left_half_done_is_finished.py`.
+
+## a main loop that keeps failing says so, and waits longer each time
+
+**What it is.** The watcher's main loop caught every error, logged it, waited 5 s and
+began the next turn, while the node's status report still said "working". A fault that
+came back every turn (a broken database, a file it cannot read) therefore looked like a
+healthy node, and the loop retried it every few seconds for as long as it lasted.
+
+Now the loop counts the turns that failed in a row. Each failure is logged with the
+count and the wait ("Error in main loop (3 in a row; next turn in 20 s)"), and the
+wait doubles from 5 s up to at most 300 s. The node's status report carries
+`loop_errors` (how many in a row, since when, the last error), and the Nodes section of
+`mousereach-watch-status` shows a line "[!] main loop failed N time(s) in a row since
+<time>; last: <error>". The first turn that gets through the scans and the pick without an
+error ends the run (logged once at INFO) and the line goes away. A turn cut short
+before the pick (a stop, a pause, the shared drive away) ran none of the code that
+failed, so it leaves the count as it is. Errors inside a work item are handled by the
+item's own failure path, as before, and do not count here.
+
+Tests: `tests/test_main_loop_errors_are_reported.py`.
 
 ## the scan steps look at what changed
 
@@ -2976,7 +3170,9 @@ What each answer does now:
 Held videos do not count against `max_local_pending` (`_held_for_hand_scores`): they are analysed
 already, and a night of them would otherwise stop all intake until the next sheet import. Videos
 whose route into a review queue was refused are left out of the count for the same reason
-(`_held_for_refused_route`; see "A refused route never fails the video"). They
+(`_held_for_refused_route`; see "A refused route never fails the video"), and so are videos
+that came in through a review return or a re-run (section "the intake limit counts only
+intake"). They
 occupy local disk exactly as the waiting 'processed' videos did before. The list of held videos lived
 only in the watcher's memory: after a restart it was empty, every held video was picked once more,
 ran in full and was checked again. (Changed: the processing server now rebuilds the list from its
@@ -3477,7 +3673,8 @@ detection marks the video 'failed'. `ProcessingOrchestrator._select_work_item` h
 rather than whenever intake and pipeline both happen to come back empty): a 'failed' row is put back to
 'processing' and run when `_failed_retry_due` holds -- `error_count` below
 `watcher.max_retries` (3), at least `RETRY_FAILED_AFTER_S` (one hour) since
-`last_error_at`, and the video and a runnable pose still in this node's
+`last_error_at` after the first failure and a growing wait after later ones (see "a failed
+video with no files here is taken in again"), and the video and a runnable pose still in this node's
 Processing folder. The attempt is written to the processing log as step
 'retry'. A video that has used up its retries stays failed and is listed by
 `mousereach-watch-status`; `mousereach-watch-reprocess` still resets it. The
@@ -6642,7 +6839,8 @@ ended:
   Queues tab). It is not filed until that is resolved.
 - **[FAIL] ...** -- a step failed. The line names both ways to run it again: **Run chosen
   videos...** gives a failed video its retries back and runs it at once; **Run the pipeline now**
-  retries a failed video by itself one hour after it failed, up to `watcher.max_retries`.
+  retries a failed video by itself one hour after it failed (longer after each later failure),
+  up to `watcher.max_retries`.
   (`mousereach-watch-reprocess` gives the retries back without running it.)
 - **[NOT RUN] ...** -- nothing was run or moved; the reason says what to do instead.
 
@@ -8051,8 +8249,9 @@ Tests: `tests/test_run_chosen_takes_back_one_finished_review.py`.
 limits are right for that loop and wrong for a person who presses **Run the pipeline now** and
 waits for the result -- and none of them was shown in the window:
 
-- **Ten per queue per scan.** A scan returns at most `MAX_RETURNS_PER_SCAN` (10) videos from each
-  queue, so a long queue never starves the work loop. A pass scanned once: a person who had
+- **Ten per queue per scan.** A scan returned at most ten videos from each queue (now a time
+  budget on top of ten: see "the review return's budget is time, not only a count"), so a long
+  queue never starves the work loop. A pass scanned once: a person who had
   finished twelve reviews got ten back, and the other two stayed in the queue until the next
   press, with no word.
 - **An hour's wait after a refused return.** A return that cannot go ahead (a file in the way, no
@@ -8069,7 +8268,7 @@ Control's **Run Once**, `mousereach-watch --once`; on a single machine, its proc
 1. The waits after refused returns are forgotten, so each is tried once more at the press.
 2. The review queues are scanned before the scan phase, always, whatever the clock reads.
 3. After everything waiting has been worked, the pass scans the queues again and works again,
-   until a scan acts on nothing. Each scan still returns at most ten per queue, so returning stays
+   until a scan acts on nothing. Each scan still returns a bounded number per queue, so returning stays
    interleaved with running; the pass simply does not stop while finished reviews remain. A video
    whose quality hold a scan lifts goes back to the posed folder and is registered and run in the
    same pass. The number of scans is bounded (enough for every bundle in the queues at the start,
@@ -8083,7 +8282,7 @@ Control's **Run Once**, `mousereach-watch --once`; on a single machine, its proc
    says so.
 
 **The automatic watcher is unchanged.** Its loop (`run`) and its scan phase call none of this:
-one scan every two minutes, ten per queue per scan, an hour's wait after a refused return.
+one scan every two minutes, the per-queue budget of each scan, an hour's wait after a refused return.
 
 Where it lives: `watcher/orchestrator.py` (`run_once`, `_run_once_drain`, the hooks
 `_person_pass_begins` / `_person_pass_after_drain`, `ProcessingOrchestrator.pass_summary_line`),

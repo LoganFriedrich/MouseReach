@@ -91,6 +91,11 @@ class WatcherStateManager:
         """
         self.db = db
         self.config = config
+        # Set by the processing role: function(row) -> True when a 'failed'
+        # row whose posed files are in the posed folder goes back to intake
+        # (orchestrator.ProcessingOrchestrator._failed_intake_due). None: the
+        # posed-folder scan leaves failed rows alone.
+        self.failed_intake_due = None
         # Singles seen in the shared singles folder but not yet stable:
         # {normalised path: (size, modified time ns, when either last changed)}.
         # In memory on purpose: the videos table has no size columns, and a
@@ -623,11 +628,13 @@ class WatcherStateManager:
     def _intake_copy_retry_due(self, row: dict) -> bool:
         """True when an intake parked for a failed copy (db.INTAKE_COPY_FAILED
         in its message) may be tried again: its last attempt
-        (last_error_at) is at least COPY_RETRY_WAIT_S old, and it has an
-        attempt left (error_count < watcher.max_retries). A row with no time
-        recorded is due -- there is nothing to wait for. The same wait and
+        (last_error_at) is old enough -- COPY_RETRY_WAIT_S after the first
+        failed copy, growing after each later one (db.retry_wait_seconds) --
+        and it has an attempt left (error_count < watcher.max_retries). A row
+        with no time recorded is due -- there is nothing to wait for. The same
         limit as a single whose copy into a DLC queue failed
         (_copy_failed_retry_due)."""
+        from mousereach.watcher.db import retry_wait_seconds
         max_retries = getattr(self.config, 'max_retries', 3) or 3
         if int(row.get('error_count') or 0) >= int(max_retries):
             return False
@@ -635,7 +642,8 @@ class WatcherStateManager:
             last = datetime.fromisoformat(row.get('last_error_at') or '')
         except (TypeError, ValueError):
             return True
-        return (datetime.now() - last).total_seconds() >= self.COPY_RETRY_WAIT_S
+        wait = retry_wait_seconds(row.get('error_count'), self.COPY_RETRY_WAIT_S)
+        return (datetime.now() - last).total_seconds() >= wait
 
     def _held_or_filed_instead(self, video_id: str, mp4_path: Path,
                                staging_dir: Path) -> bool:
@@ -730,6 +738,15 @@ class WatcherStateManager:
             # the row would come back only through the re-pose adoption, as a re-run
             # of a filed video in the lowest-priority bucket.
             row = self.db.get_video(video_id)
+            # A row left at 'discovered' is a registration below that did not
+            # finish: the row was written but the move to 'dlc_complete' (a
+            # second write) failed, or the watcher stopped between the two.
+            # Nothing else picks such a row up, so it is registered again here
+            # (register_video keeps the existing row; the move is made now).
+            if row is not None and row.get('state') == 'discovered':
+                logger.info(f"{video_id}: its registration from the posed folder did "
+                            f"not finish (left at 'discovered'); finishing it now")
+                row = None
             if row is not None:
                 message = row.get('error_message') or ''
                 missed = (row.get('state') == 'unresolvable'
@@ -741,11 +758,45 @@ class WatcherStateManager:
                 # limit, so the wait is the only thing to check here.
                 if missed and INTAKE_COPY_FAILED in message:
                     missed = self._intake_copy_retry_due(row)
+                # A video that failed for a machine reason with no files on
+                # this disk (its pose missing here, an error while it was
+                # taken in) is taken in again from here, a few times, with a
+                # growing wait (failed_intake_due says when).
+                failed_back = False
+                if (not missed and row.get('state') == 'failed'
+                        and self.failed_intake_due is not None):
+                    try:
+                        failed_back = bool(self.failed_intake_due(row))
+                    except Exception:
+                        failed_back = False
                 mp4_path = staging_dir / f"{video_id}.mp4"
                 try:
-                    back = missed and mp4_path.is_file()
+                    back = (missed or failed_back) and mp4_path.is_file()
                 except OSError:
                     back = False
+                if back and failed_back:
+                    from mousereach.pipeline.manifest import select_pose_file
+                    from mousereach.watcher import repose
+                    chosen = select_pose_file(
+                        glob_in_folder(staging_dir, f"{video_id}DLC*.h5"),
+                        expected_scorer=repose.declared_scorer() or None) or h5_path
+                    tries = int(row.get('error_count') or 0)
+                    # error_count is kept: it is what bounds the tries.
+                    self.db.force_state(
+                        video_id, 'dlc_complete',
+                        reason=f"failed ({message or 'no error recorded'}); its posed "
+                               f"files are in the posed folder, taken in again "
+                               f"(automatic try {tries + 1})",
+                        dlc_output_path=str(chosen), current_path=str(mp4_path),
+                        error_message=None, log_level=logging.INFO)
+                    self.db.log_step(video_id, 'intake', 'retry',
+                                     message=f"taken in again after a failure: {message}")
+                    newly_registered.append(video_id)
+                    logger.info(f"{video_id}: failed with no files on this machine "
+                                f"({message or 'no error recorded'}); its posed files "
+                                f"are here, so it is taken in again "
+                                f"(automatic try {tries + 1})")
+                    continue
                 if back:
                     from mousereach.pipeline.manifest import select_pose_file
                     from mousereach.watcher import repose
@@ -757,7 +808,7 @@ class WatcherStateManager:
                         reason="its posed files are all in the posed folder now; "
                                "taken in again",
                         dlc_output_path=str(chosen), current_path=str(mp4_path),
-                        error_message=None)
+                        error_message=None, log_level=logging.INFO)
                     newly_registered.append(video_id)
                     logger.info(f"{video_id}: its posed files are back in the posed "
                                 f"folder; ready for intake again")
@@ -804,7 +855,10 @@ class WatcherStateManager:
                     video_id, 'dlc_complete',
                     reason="posed on another machine; found in the posed folder",
                     dlc_output_path=str(h5_path),
-                    current_path=str(mp4_path)
+                    current_path=str(mp4_path),
+                    # Routine: every posed video arrives this way (force_state
+                    # says why the level can be lowered).
+                    log_level=logging.INFO,
                 )
 
                 newly_registered.append(video_id)
