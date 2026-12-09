@@ -5612,7 +5612,11 @@ the cohort exports) and the walk of the whole Analyzed tree (`pipeline.analyzed_
 that a returning legacy review bundle and `archived_pose_candidates` fall back to when the
 video's own folder holds no pose; they run rarely, one video at a time. The review windows
 (`review/`, `segmentation/`, `reach/`, `outcomes/`) find a video's pose file beside the video by
-`glob`, in the bundle or Processing folder a person opened, one video per click.
+`glob` in the folder a person opened (a bundle or the Processing folder), and the ground-truth and
+unified-review tools find a video by a recursive `glob` under the Processing root; these run
+when a person opens one video, not in the watcher, and are not changed.
+A name request is also not used when the folder's path plus the name reaches 260 characters:
+the whole folder is listed then, as before.
 
 **Filing is one step: the filed folder holds the old results or the new ones, never a mix.**
 When a finished video is filed into its Analyzed cohort folder -- the first time, or again

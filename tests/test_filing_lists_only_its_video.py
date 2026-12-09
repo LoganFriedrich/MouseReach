@@ -387,6 +387,39 @@ def test_a_path_of_over_260_characters(tmp_path):
     assert new_t == old_t
 
 
+@pytest.mark.parametrize("length", [225, 240, 250, 255, 258, 259, 262])
+def test_a_folder_path_near_the_260_character_limit(tmp_path, length):
+    """The folder's own path fits the limit but the path of the name request
+    (folder + id + "*") may not: the files must still be found, not lost."""
+    base = os.path.abspath(str(tmp_path))
+    deep = base
+    while len(deep) < length:
+        room = length - len(deep) - 1                  # one separator
+        deep = os.path.join(deep, "d" * min(room, 200))
+    assert len(deep) == length
+    ext = "\\\\?\\" + deep if os.name == "nt" else deep
+    try:
+        os.makedirs(ext)
+        for n in (f"{STEM}.mp4", f"{STEM}_features.json", f"{STEM}0.mp4",
+                  f".{STEM}.mp4.zz.tmp", "other.mp4"):
+            with open(os.path.join(ext, n), "wb") as f:
+                f.write(b"x")
+    except OSError as e:
+        pytest.skip(f"cannot make a path of {length} characters here: {e}")
+    old = old_files_of_video(deep, STEM)
+    new = fsutil.files_of_video(deep, STEM)
+    assert _names(new) == _names(old)
+    if length < 260:
+        assert len(new) == 2, "a folder the old listing could read lost its files"
+    old_t = sorted(p.name for p in Path(deep).glob(glob.escape("." + STEM + ".mp4.") + "*.tmp"))
+    try:
+        new_t = sorted(fsutil.leftover_temp_names(deep, ["." + STEM + ".mp4."]))
+    except OSError:
+        new_t = []
+    assert new_t == old_t
+    assert _names(fsutil.glob_in_folder(deep, f"{STEM}*.mp4")) == _names(Path(deep).glob(f"{STEM}*.mp4"))
+
+
 def test_the_watcher_helpers_find_what_they_found(big):
     from mousereach.watcher import orchestrator as o
     folder, ids = big
