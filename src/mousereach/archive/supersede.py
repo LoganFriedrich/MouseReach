@@ -260,6 +260,7 @@ def supersede_video_outputs(
     only: Optional[set] = None,
     incoming: Optional[Dict[str, Path]] = None,
     keep_source: bool = False,
+    listing: Optional[List[Path]] = None,
 ) -> Dict:
     """Move ``video_id``'s current (about-to-be-superseded) outputs from
     ``source_dir`` into the versioned Archive, checksum-verified, leaving the
@@ -283,6 +284,12 @@ def supersede_video_outputs(
     part-way leaves the old results standing, and a copy of them is already
     kept in the Archive by the time anything in the folder changes.
 
+    ``listing``: ``files_of_video(source_dir, video_id)`` as the caller took it
+    a moment ago, for a caller that has just listed the folder itself and has
+    changed nothing in it since (filing's dry run, archive/core.py): the folder
+    is then not listed a second time, which on a big folder on a share costs
+    seconds. Left out, the folder is listed here, as always.
+
     Returns a summary dict; never raises on an individual file (logs + continues)."""
     source_dir = Path(source_dir)
     archive_root = Path(archive_root) if archive_root else default_archive_root()
@@ -304,7 +311,8 @@ def supersede_video_outputs(
     # The shared rule (pipeline.fsutil.files_of_video): never another video
     # whose stem merely begins with this one, never an unfinished copy.
     from mousereach.pipeline.fsutil import files_of_video
-    candidates = sorted(files_of_video(source_dir, video_id))
+    candidates = sorted(listing if listing is not None
+                        else files_of_video(source_dir, video_id))
     for f in candidates:
         if not f.is_file():
             continue

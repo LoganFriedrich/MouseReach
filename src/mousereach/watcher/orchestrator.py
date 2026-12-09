@@ -41,7 +41,7 @@ from mousereach.watcher.state import WatcherStateManager
 from mousereach.watcher.watcher import FileWatcher
 from mousereach.watcher.router import TrayRouter
 from mousereach.watcher.transfer import safe_copy, safe_move
-from mousereach.pipeline.fsutil import is_file_of_video
+from mousereach.pipeline.fsutil import entries_starting_with, glob_in_folder, is_file_of_video
 from mousereach.watcher import single_claim
 from mousereach.watcher.locate import (
     resolve_pose_input, locate_pose_file, locate_video_file, node_search_dirs,
@@ -144,9 +144,9 @@ def archived_pose_candidates(video_id: str, declared, archive_dir) -> list:
     near = []
     try:
         results = Path(get_archive_destination(video_id))
-        near = sorted(results.glob(pattern))
+        near = sorted(glob_in_folder(results, pattern))
         for model_dir in sorted(results.parent.glob("DLC Model *")):
-            near += sorted((model_dir / results.name).glob(pattern))
+            near += sorted(glob_in_folder(model_dir / results.name, pattern))
     except Exception:
         near = []
     if near and (not declared or any(repose.scorer_of(f) == declared for f in near)):
@@ -593,17 +593,19 @@ def _reprocess_copy_set(source_dirs, pose_dir, video_id):
         # Analyzed holds tens of thousands of files, and Path.is_file() on every
         # entry was one network stat each: minutes of a re-run whose own work
         # takes seconds. DirEntry.is_file() costs no extra round trip
-        # on Windows, and it is asked only of this video's few files.
-        with os.scandir(d) as entries:
-            for e in entries:
-                if not is_file_of_video(e.name, video_id) or not e.is_file():
-                    continue
-                f = Path(e.path)
-                if not f.stem.startswith(video_id):
-                    continue
-                if filter_pose and d == Path(pose_dir) and "DLC" not in f.name:
-                    continue
-                out.append(f)
+        # on Windows, and it is asked only of this video's few files. And the
+        # folder is asked only for names that start with the video's id
+        # (fsutil.entries_starting_with): the file server filters, the whole
+        # folder is not read.
+        for e in entries_starting_with(d, video_id):
+            if not is_file_of_video(e.name, video_id) or not e.is_file():
+                continue
+            f = Path(e.path)
+            if not f.stem.startswith(video_id):
+                continue
+            if filter_pose and d == Path(pose_dir) and "DLC" not in f.name:
+                continue
+            out.append(f)
     # The video itself, when no folder above supplied it. WHY: a
     # video re-posed while held in a review queue (mousereach-repose-videos)
     # has no filed results folder holding its mp4 -- its video sits beside the
@@ -3279,14 +3281,17 @@ class BaseOrchestrator:
         intake whose copying takes seconds."""
         files = []
         try:
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    name = entry.name
-                    # is_file_of_video: the shared rule -- not another
-                    # video whose stem begins with this one (_P1 / _P10).
-                    if (is_file_of_video(name, video_id)
-                            and entry.is_file()):
-                        files.append(Path(entry.path))
+            # Only names that start with the video's id are asked of the
+            # folder (fsutil.entries_starting_with): the posed folder holds
+            # every posed video, and reading all of it for one video cost
+            # more than the filing it belongs to.
+            for entry in entries_starting_with(directory, video_id):
+                name = entry.name
+                # is_file_of_video: the shared rule -- not another
+                # video whose stem begins with this one (_P1 / _P10).
+                if (is_file_of_video(name, video_id)
+                        and entry.is_file()):
+                    files.append(Path(entry.path))
         except FileNotFoundError:
             return []
         return files
@@ -6171,7 +6176,7 @@ class DLCOrchestrator(BaseOrchestrator):
             staging = getattr(self, 'staging_dir', None) or Paths.DLC_STAGING
             posed = Path(staging) / f"{video_id}.mp4" if staging else None
             if (posed is not None and posed.is_file()
-                    and any(Path(staging).glob(f"{video_id}DLC*.h5"))):
+                    and glob_in_folder(staging, f"{video_id}DLC*.h5")):
                 return (f"not posed: it is already in the posed folder ({posed}) for "
                         f"the processing server, and this node holds no claim on its "
                         f"DLC-queue copy", posed)

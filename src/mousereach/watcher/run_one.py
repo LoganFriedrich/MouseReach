@@ -126,6 +126,8 @@ import logging
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
+from mousereach.pipeline.fsutil import glob_in_folder
+
 logger = logging.getLogger(__name__)
 
 # Watcher state -> the watcher's work type for it (ProcessingOrchestrator.
@@ -686,7 +688,7 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
         # the files in the posed folder and the watcher's next scan would
         # have taken it.
         staged = Path(orch.staging_dir)
-        if (staged / f"{video_id}.mp4").is_file() or any(staged.glob(f"{video_id}DLC*.h5")):
+        if (staged / f"{video_id}.mp4").is_file() or glob_in_folder(staged, f"{video_id}DLC*.h5"):
             _p("intake", "looking for it in the posed folder (the watcher's scan)"
                if parked else "registering it from the posed folder (the watcher's scan)")
             orch.state.discover_dlc_staged(orch.staging_dir)

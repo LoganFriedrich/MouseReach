@@ -40,6 +40,7 @@ import os
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
+from mousereach.pipeline.fsutil import glob_in_folder
 from mousereach.pipeline.manifest import select_pose_file
 
 logger = logging.getLogger(__name__)
@@ -327,7 +328,9 @@ def resolve_pose_input(raw, video_id: str, *search_dirs):
         if not d:
             continue
         try:
-            hits = list(Path(d).glob(f"{video_id}DLC*.h5"))
+            # A folder here can be the posed folder or a cohort's filed folder,
+            # tens of thousands of entries on the share: asked by name prefix.
+            hits = glob_in_folder(d, f"{video_id}DLC*.h5")
         except OSError:
             continue
         if hits:

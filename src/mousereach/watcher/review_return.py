@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from ..config import Paths, is_outcome_free_tray
+from ..pipeline.fsutil import glob_in_folder
 from . import claim_marker, node_status
 from ..review.triage_status import TriageStatus, held_for_segmentation, triage_status
 from .review_routing import LEFT_NOTE, _safe_move, same_path as _same_path
@@ -164,7 +165,7 @@ def _resolve_inputs(bundle: Path, stem: str, processing_dir=None,
     if pose is None and getattr(Paths, "DLC_STAGING", None):
         try:
             staging = Path(Paths.DLC_STAGING)
-            hits = [p for p in staging.glob(f"{stem}DLC*.h5") if p.is_file()]
+            hits = [p for p in glob_in_folder(staging, f"{stem}DLC*.h5") if p.is_file()]
             if hits:
                 from mousereach.pipeline.versions import get_current_versions
                 declared = ((get_current_versions(Paths.NAS_ROOT) or {})

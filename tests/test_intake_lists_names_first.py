@@ -8,6 +8,7 @@ The result must be exactly what it was.
 """
 from types import SimpleNamespace
 
+import mousereach.pipeline.fsutil as fsutil
 import mousereach.watcher.orchestrator as orch
 from mousereach.watcher.orchestrator import ProcessingOrchestrator
 
@@ -54,6 +55,10 @@ def test_only_entries_with_the_videos_name_are_asked_about(tmp_path, monkeypatch
         def __exit__(self, *a):
             return False
 
+    # The folder is asked for this video's names first (fsutil.entries_starting_with);
+    # where that cannot be answered the whole folder is listed, and that listing
+    # is the one held to "name first, then is_file" here.
+    monkeypatch.setattr(fsutil, "_find_by_prefix", lambda directory, prefix: None)
     monkeypatch.setattr(orch.os, "scandir", lambda d: Listing())
     got = _o()._get_associated_files(tmp_path, VID)
     assert sorted(asked) == sorted([f"{VID}.mp4", f"{VID}DLC_model.h5"])

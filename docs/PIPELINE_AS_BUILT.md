@@ -5579,6 +5579,45 @@ triage one stage's files (the reach and outcome steps' own batch, advance and tr
 and the re-pose helper (`mousereach-repose-videos`) still take files by the bare name prefix.
 The watcher does not use them to move a video's files.
 
+**Finding one video's files in a big folder asks the folder for that video's names only.**
+A cohort's filed videos sit in one flat folder (the biggest holds tens of thousands of
+entries), and Python can only list a folder whole: it reads every entry over the network share
+and picks out the video's afterwards, which took 4 to 7 seconds per listing. Filing a video
+used to list the filed folder 13 times (once to see whether the video was filed before, once
+per replaced file to look for temporary files a crash left), so 95 MB that copy in under two
+seconds took 50 to 65 seconds, nearly all of it spent reading the folder. Now the folder is
+asked only for names that START WITH the video's name (`pipeline.fsutil.entries_starting_with`,
+a Windows name-pattern request the file server answers itself: about 0.2 seconds on the
+biggest folder), and the exact rule above (`is_file_of_video`: the next character must be `.`,
+`_` or `D`) is then applied to what came back, so `..._P1` still never takes `..._P10`.
+The server's answer is only a first filter: it may hold more names than the rule accepts (it
+ignores upper and lower case, for one), never fewer, and the rule decides. Where the server
+filter cannot be used -- not a Windows machine, the call failed, the folder does not exist or
+is not a folder -- the whole folder is listed as before and gives the same files and the
+same errors. A filing now lists the filed folder by name twice (once to find the video's files,
+once for the temporary files of every replaced file together) and a re-filing three times (the
+last one, after the copies are made, checks that nothing changed meanwhile). The same request is
+used wherever the watcher looks for ONE video's files in a big shared folder: the posed-video
+folder (intake, and the clean-up after filing: `_get_associated_files`; the pose lookups in
+`state.py`, `review_return.py`, `run_one.py` and the "not posed" check) and a cohort's filed folder
+(a filed video's re-run copy-down `_reprocess_copy_set`, the pose lookup `locate.resolve_pose_input`,
+`archived_pose_candidates`, and a re-pose request's `declared_pose_in_archive`). Pattern searches
+such as `<video>DLC*.h5` go through `pipeline.fsutil.glob_in_folder`, which returns what
+`Path.glob` returns.
+
+What still reads a folder whole, because it needs every entry or is not on the watcher's per-video
+path: the scans that find work (the posed-folder intake scan and sweep, the review queues' return
+scan, the dashboard's folder counts, the hand-score walk over filed outcomes, the version scan,
+the cohort exports) and the walk of the whole Analyzed tree (`pipeline.analyzed_tree.iter_files`)
+that a returning legacy review bundle and `archived_pose_candidates` fall back to when the
+video's own folder holds no pose; they run rarely, one video at a time. The review windows
+(`review/`, `segmentation/`, `reach/`, `outcomes/`) find a video's pose file beside the video by
+`glob` in the folder a person opened (a bundle or the Processing folder), and the ground-truth and
+unified-review tools find a video by a recursive `glob` under the Processing root; these run
+when a person opens one video, not in the watcher, and are not changed.
+A name request is also not used when the folder's path plus the name reaches 260 characters:
+the whole folder is listed then, as before.
+
 **Filing is one step: the filed folder holds the old results or the new ones, never a mix.**
 When a finished video is filed into its Analyzed cohort folder -- the first time, or again
 after a re-run -- nothing in that folder changes until every new file is already there:
@@ -5613,7 +5652,9 @@ What is left (a known limit): if the program is killed outright during the renam
 (power cut, ended from Task Manager), the cohort folder can hold part of the new files and no
 features file. Nothing is lost: the earlier results are in `Analyzed/Archive`, every new file
 is still in Processing, and the watcher's retry after it restarts files the rest. Temporary
-`.tmp` files left by such a stop are removed by the next filing of the same video.
+`.tmp` files left by such a stop are removed by the next filing of the same video (only the
+temporary files of the names that filing replaces: a review window may be saving another file of the
+video through a temporary file of its own at that moment).
 
 **The features file is written whole or not at all.** Kinematics write
 `<video>_features.json` in Processing to a temporary file and swap it in, as every other

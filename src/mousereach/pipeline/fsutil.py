@@ -21,6 +21,7 @@ from __future__ import annotations
 import builtins
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -317,15 +318,56 @@ def remove_leftover_temps(path) -> int:
     Only for a writer that knows nobody else is writing ``path`` at the same
     moment (a temporary file in use by a live writer would be deleted under
     it). Returns how many were removed."""
-    path = Path(path)
+    return remove_leftover_temps_for([path])
+
+
+def remove_leftover_temps_for(paths) -> int:
+    """``remove_leftover_temps`` for several files at once: one listing per
+    folder, not one per file (a filing replaces a dozen files in one folder,
+    and a listing of that folder can cost seconds on a share). The same files
+    are removed as by one call per path."""
     n = 0
-    try:
-        for p in path.parent.glob(_glob_escape(_temp_prefix(path)) + "*.tmp"):
-            if _unlink_temp(p):
-                n += 1
-    except OSError:
-        pass
+    by_folder = {}
+    for path in paths:
+        path = Path(path)
+        by_folder.setdefault(path.parent, []).append(_temp_prefix(path))
+    for folder, prefixes in by_folder.items():
+        try:
+            # Listed completely before anything is deleted (as the glob this
+            # replaces did), whatever the listing method.
+            for name in leftover_temp_names(folder, prefixes):
+                if _unlink_temp(folder / name):
+                    n += 1
+        except OSError:
+            pass
     return n
+
+
+def leftover_temp_names(folder, prefixes) -> list:
+    """The names in ``folder`` that are temporary files of any of the
+    ``prefixes`` (each ".<name>." from _temp_prefix): what
+    ``Path(folder).glob(glob.escape(prefix) + "*.tmp")`` returned for each
+    prefix, together. The folder is asked only for names that start with what
+    all the prefixes have in common (entries_starting_with), then each name is
+    tested against every prefix's own pattern. Folders and files alike are
+    returned, as the glob did."""
+    import os
+    matchers = [_temp_name_matcher(pre) for pre in prefixes]
+    found = [e.name for e in
+             entries_starting_with(folder, os.path.commonprefix(list(prefixes)))]
+    return [name for name in found if any(m(name) for m in matchers)]
+
+
+def _temp_name_matcher(prefix: str):
+    """The test ``Path.glob(glob.escape(prefix) + "*.tmp")`` applied to a name:
+    the same pattern translation and case rule (the file system's: ignoring
+    case on Windows), so the names matched are exactly the ones that glob
+    returned. ``*``, ``?`` and ``[`` in the prefix are literal."""
+    import fnmatch
+    import os
+    flags = re.IGNORECASE if os.name == "nt" else 0
+    return re.compile(fnmatch.translate(_glob_escape(prefix) + "*.tmp"),
+                      flags).fullmatch
 
 
 def remove_temp_file(p) -> bool:
@@ -419,16 +461,221 @@ def files_of_video(directory, video_id: str, include_temp: bool = False) -> list
     rule every mover uses (filing, staging, clean-up). A missing folder holds
     nothing. Unfinished copies (TEMP_SUFFIXES) are left out unless asked for.
 
-    The name is tested before asking whether the entry is a file, and the
-    listing's own entry answers that (no extra round trip on Windows): the
-    folders scanned can hold tens of thousands of entries on a share."""
-    import os
+    The folder is asked only for names that START WITH the video's id
+    (entries_starting_with): the folders searched can hold tens of thousands
+    of entries on a share, where reading them all costs seconds per call and
+    asking for a prefix costs a fraction of a second. The name test above is
+    then applied to what came back, exactly as before, so ``_P1`` still never
+    takes ``_P10``'s files. The name is tested before asking whether the entry
+    is a file, and the listing's own entry answers that (no extra round trip
+    on Windows)."""
     out = []
     try:
-        with os.scandir(directory) as entries:
-            for e in entries:
-                if is_file_of_video(e.name, video_id, include_temp) and e.is_file():
-                    out.append(Path(e.path))
+        for e in entries_starting_with(directory, video_id):
+            if is_file_of_video(e.name, video_id, include_temp) and e.is_file():
+                out.append(Path(e.path))
     except (FileNotFoundError, NotADirectoryError):
         return []
     return out
+
+
+# ---------------------------------------------------------------------------
+# LISTING ONLY THE NAMES THAT START WITH A GIVEN TEXT
+#
+# WHY: a video's files are found among the files of every video filed in the
+# same folder -- one flat folder per cohort, tens of thousands of entries on a
+# network share. Python's directory listing (os.scandir, glob, iterdir) always
+# reads the WHOLE folder, and filtering happens afterwards on this side: several
+# seconds per listing over the share, and filing a video asked for one listing
+# per file it moved. Windows can filter a listing on the file server
+# (FindFirstFileEx with a name pattern), which reads only the matching
+# entries. entries_starting_with asks for "<prefix>*" that way.
+#
+# The server's answer is only a PRE-FILTER, never the rule: it may hold more
+# than the exact matches (the file system ignores case; the pattern characters
+# below are cut off the prefix), never fewer. Every caller still applies its own
+# exact name test to the entries, so what a caller ends up with is what it got
+# from the whole listing. Wherever the pattern listing cannot give a clear
+# answer (not Windows, a call that failed, a folder that cannot be opened) the
+# whole folder is listed as before, so errors and results are those of
+# os.scandir.
+
+# Characters the pattern language treats as wildcards or that cannot be in a
+# name; the prefix is cut at the first one (a shorter prefix only lets more
+# names through the pre-filter).
+_PATTERN_STOPS = '*?<>"|/\\:'
+
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_ERROR_FILE_NOT_FOUND = 2
+_ERROR_NO_MORE_FILES = 18
+
+_win_find = []   # [(FIND_DATA, FindFirstFileExW, FindNextFileW, FindClose)] once loaded; [None] = not available
+
+
+class _FoundEntry:
+    """A directory entry found by name: ``name``, ``path`` and ``is_file()``
+    like os.DirEntry, from the attributes the listing returned (no extra
+    round trip). A symbolic link is followed, as os.DirEntry does."""
+    __slots__ = ("name", "path", "_attrs", "_tag")
+
+    def __init__(self, name, path, attrs, tag):
+        self.name = name
+        self.path = path
+        self._attrs = attrs
+        self._tag = tag
+
+    def is_file(self) -> bool:
+        import os
+        import stat
+        if self._attrs & _FILE_ATTRIBUTE_REPARSE_POINT and self._tag == _IO_REPARSE_TAG_SYMLINK:
+            try:
+                return stat.S_ISREG(os.stat(self.path).st_mode)
+            except FileNotFoundError:
+                return False
+        return not self._attrs & _FILE_ATTRIBUTE_DIRECTORY
+
+
+def _load_windows_listing():
+    """The three Windows calls, or None where they are not available."""
+    if not _win_find:
+        api = None
+        import os
+        if os.name == "nt":
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                class FIND_DATA(ctypes.Structure):
+                    _fields_ = [("dwFileAttributes", wintypes.DWORD),
+                                ("ftCreationTime", wintypes.FILETIME),
+                                ("ftLastAccessTime", wintypes.FILETIME),
+                                ("ftLastWriteTime", wintypes.FILETIME),
+                                ("nFileSizeHigh", wintypes.DWORD),
+                                ("nFileSizeLow", wintypes.DWORD),
+                                ("dwReserved0", wintypes.DWORD),
+                                ("dwReserved1", wintypes.DWORD),
+                                ("cFileName", wintypes.WCHAR * 260),
+                                ("cAlternateFileName", wintypes.WCHAR * 14)]
+
+                k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                first = k32.FindFirstFileExW
+                first.argtypes = [wintypes.LPCWSTR, ctypes.c_int,
+                                  ctypes.POINTER(FIND_DATA), ctypes.c_int,
+                                  ctypes.c_void_p, wintypes.DWORD]
+                first.restype = ctypes.c_void_p
+                nxt = k32.FindNextFileW
+                nxt.argtypes = [ctypes.c_void_p, ctypes.POINTER(FIND_DATA)]
+                nxt.restype = wintypes.BOOL
+                close = k32.FindClose
+                close.argtypes = [ctypes.c_void_p]
+                close.restype = wintypes.BOOL
+                api = (FIND_DATA, first, nxt, close)
+            except Exception:
+                api = None
+        _win_find.append(api)
+    return _win_find[0]
+
+
+def _find_by_prefix(directory, prefix):
+    """The entries of ``directory`` whose name starts with ``prefix`` as the
+    file server's own wildcard filter sees it (a superset of the exact
+    matches, see above), or None when this cannot be answered cleanly and the
+    caller must list the folder as before."""
+    import ctypes
+    import os
+    api = _load_windows_listing()
+    if api is None:
+        return None
+    try:
+        folder = os.fspath(directory)
+    except TypeError:
+        return None
+    if not isinstance(folder, str) or not folder or not isinstance(prefix, str):
+        return None
+    literal = prefix
+    for i, ch in enumerate(prefix):
+        if ch in _PATTERN_STOPS or ord(ch) < 32:
+            literal = prefix[:i]
+            break
+    FIND_DATA, first, nxt, close = api
+    data = FIND_DATA()
+    invalid = ctypes.c_void_p(-1).value
+    # FindExInfoBasic (1): no short names; FindExSearchNameMatch (0);
+    # FIND_FIRST_EX_LARGE_FETCH (2).
+    pattern = os.path.join(folder, literal + "*")
+    if len(pattern) >= 260:
+        # Over the classic path limit the name request can fail where the plain
+        # listing of the folder (its path plus "\*.*") still works, depending on
+        # whether this machine allows long paths; let the whole listing answer.
+        return None
+    handle = first(pattern, 1, ctypes.byref(data), 0, None, 2)
+    if handle is None or handle == invalid:
+        # "No file matches" in a folder that exists: nothing found. Any other
+        # failure (no such folder, not a folder, no access, ...) is left to the
+        # whole-folder listing, which raises what it always raised.
+        return [] if ctypes.get_last_error() == _ERROR_FILE_NOT_FOUND else None
+    out = []
+    try:
+        while True:
+            name = data.cFileName
+            if name not in (".", ".."):
+                out.append(_FoundEntry(name, os.path.join(folder, name),
+                                       data.dwFileAttributes, data.dwReserved0))
+            if not nxt(handle, ctypes.byref(data)):
+                if ctypes.get_last_error() == _ERROR_NO_MORE_FILES:
+                    break
+                return None
+    finally:
+        close(handle)
+    return out
+
+
+def _list_whole_folder(directory):
+    """Every entry of ``directory`` (os.scandir), for where a name filter on
+    the file server is not available. The one place filing code reads a whole
+    folder; tests count calls here."""
+    import os
+    with os.scandir(directory) as entries:
+        yield from entries
+
+
+def entries_starting_with(directory, prefix: str):
+    """The entries of ``directory`` whose name starts with ``prefix``, as
+    objects with ``name``, ``path`` and ``is_file()`` (like os.DirEntry). May
+    also hold other entries (see above): the caller applies its own exact name
+    test. Raises what os.scandir would (FileNotFoundError for a missing
+    folder, NotADirectoryError, ...); a generator, so the error comes on the
+    first step of the loop."""
+    found = _find_by_prefix(directory, prefix)
+    if found is not None:
+        yield from found
+    else:
+        yield from _list_whole_folder(directory)
+
+
+def glob_in_folder(directory, pattern: str) -> list:
+    """``list(Path(directory).glob(pattern))`` for a pattern that names files
+    directly in the folder (``<id>DLC*.h5``, ``<id>*.mp4``): the same paths,
+    but a folder that can hold tens of thousands of entries is asked only for
+    the names that start with the pattern's fixed beginning
+    (entries_starting_with), and the whole pattern is then matched against
+    those, with the translation and case rule pathlib uses. A folder that does
+    not exist, is not a folder or cannot be read holds nothing, as for
+    ``glob``. A pattern this does not cover (a path separator, ``**``, no
+    wildcard at all, a drive or stream colon) goes to pathlib unchanged."""
+    import fnmatch
+    import os
+    path = Path(directory)
+    cuts = [pattern.index(c) for c in "*?[" if isinstance(pattern, str) and c in pattern]
+    if (not isinstance(pattern, str) or not cuts or "/" in pattern
+            or "\\" in pattern or ":" in pattern or "**" in pattern):
+        return list(path.glob(pattern))
+    match = re.compile(fnmatch.translate(pattern),
+                       re.IGNORECASE if os.name == "nt" else 0).fullmatch
+    try:
+        names = [e.name for e in entries_starting_with(path, pattern[:min(cuts)])]
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return []
+    return [path / n for n in names if match(n)]
