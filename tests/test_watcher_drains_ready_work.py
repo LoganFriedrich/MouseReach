@@ -362,7 +362,7 @@ def test_drain_seconds_zero_is_the_loop_as_it_was(tmp_path, monkeypatch, caplog)
                      ("scan",), ("pick", "V03"), ("item", "V03"),
                      ("scan",), ("pick", "V04"), ("item", "V04"),
                      ("scan",), ("pick", None)]
-    assert not [r for r in caplog.records if "Drain:" in r.getMessage()]
+    assert [r.getMessage() for r in caplog.records if "Drain:" in r.getMessage()] == ["Drain: off"]
 
 
 def test_a_missing_or_odd_setting_reads_as_the_default_or_off():
@@ -375,14 +375,14 @@ def test_a_missing_or_odd_setting_reads_as_the_default_or_off():
     assert budget(drain_seconds=-5) == 0.0
     assert budget(drain_seconds=45) == 45.0
     assert budget(drain_seconds=None) == DEFAULT_DRAIN_SECONDS
-    assert budget(drain_seconds="soon") == DEFAULT_DRAIN_SECONDS
+    assert budget(drain_seconds="soon") == 0.0
 
 
 def test_the_setting_is_read_from_the_watcher_section():
     assert WatcherConfig({}).drain_seconds == 300.0
     assert WatcherConfig({"drain_seconds": 0}).drain_seconds == 0.0
     assert WatcherConfig({"drain_seconds": 120}).drain_seconds == 120.0
-    assert WatcherConfig({"drain_seconds": "abc"}).drain_seconds == 300.0
+    assert WatcherConfig({"drain_seconds": "abc"}).drain_seconds == 0.0
     assert WatcherConfig({"drain_seconds": -1}).drain_seconds == 0.0
     assert WatcherConfig({"drain_seconds": 90}).to_dict()["drain_seconds"] == 90.0
     assert WatcherConfig(WatcherConfig({"drain_seconds": 90}).to_dict()).drain_seconds == 90.0
@@ -622,3 +622,160 @@ def test_the_real_pick_gives_the_same_order_and_end_state_drained_or_not(
     # one after the other.
     assert end3["V00"] == "archived" and order3.index(("pipeline", "V00")) < order3.index(("archive", "V00"))
     assert scans0 == len(order0) + 1 and scans3 == 1
+
+
+# ------------------------------------------------ the setting is capped and checked
+
+def test_a_value_above_the_cap_counts_as_the_cap_with_one_warning(caplog):
+    for value in (901, 5000, float("inf"), 1e30):
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            assert WatcherConfig({"drain_seconds": value}).drain_seconds == 900.0
+        warned = [r for r in caplog.records if "drain_seconds" in r.getMessage()]
+        assert len(warned) == 1, value
+        assert "900" in warned[0].getMessage()
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert WatcherConfig({"drain_seconds": 900}).drain_seconds == 900.0
+        assert WatcherConfig({"drain_seconds": 899.5}).drain_seconds == 899.5
+    assert not caplog.records, "a value within the cap says nothing"
+
+
+def test_negative_nan_and_text_stay_off(caplog):
+    with caplog.at_level("WARNING"):
+        for value in (-1, -0.5, float("nan"), "soon", "", [], {}):
+            assert WatcherConfig({"drain_seconds": value}).drain_seconds == 0.0, value
+    assert not [r for r in caplog.records if "drain_seconds" in r.getMessage()]
+
+
+def test_a_true_or_false_value_is_refused_with_a_warning_and_never_reads_as_a_second(
+        caplog):
+    for value in (True, False):
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            assert WatcherConfig({"drain_seconds": value}).drain_seconds == DEFAULT_DRAIN_SECONDS
+        warned = [r for r in caplog.records if "drain_seconds" in r.getMessage()]
+        assert len(warned) == 1 and "default" in warned[0].getMessage()
+
+
+def test_the_running_loop_applies_the_same_cap_without_warning_every_cycle(caplog):
+    o = object.__new__(ProcessingOrchestrator)
+    for raw, want in ((5000, 900.0), (float("inf"), 900.0), (True, 300.0), (float("nan"), 0.0)):
+        o.config = SimpleNamespace(drain_seconds=raw)
+        with caplog.at_level("WARNING"):
+            assert o._drain_budget_seconds() == want, raw
+    assert not caplog.records
+
+
+# ------------------------------------------- the log says what the drain did and why
+
+def _drain_lines(caplog):
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("Drain:")]
+
+
+def test_the_setting_in_force_is_logged_once_at_start(tmp_path, monkeypatch, caplog):
+    with caplog.at_level("INFO"):
+        processing(tmp_path, monkeypatch, drain_seconds=300, n_items=2).run()
+    started = [m for m in _drain_lines(caplog) if "between scans" in m and "up to" in m]
+    assert started == ["Drain: up to 300 s of ready work between scans"]
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        processing(tmp_path, monkeypatch, drain_seconds=0, n_items=2).run()
+    assert _drain_lines(caplog) == ["Drain: off"]
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        Harness(DLCOrchestrator, tmp_path, monkeypatch, 300, 2, mode="dlc_pc").run()
+    assert _drain_lines(caplog) == ["Drain: off"], "a graphics-card node says it does not drain"
+
+
+def _ended_because(caplog):
+    lines = [m for m in _drain_lines(caplog) if "ended because" in m]
+    assert lines, "no line about how the drain ended"
+    return lines
+
+
+def test_each_way_a_drain_ends_is_named_in_its_log_line(tmp_path, monkeypatch, caplog):
+    # nothing left
+    with caplog.at_level("INFO"):
+        processing(tmp_path, monkeypatch, n_items=3).run()
+    (line,) = _ended_because(caplog)
+    assert line.startswith("Drain: 2 more item(s) in ") and "no item was ready" in line
+    assert "items " in line and "picking " in line, "its own timing"
+
+    # the budget
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        processing(tmp_path, monkeypatch, drain_seconds=5, n_items=30).run()
+    assert any("the time budget (5 s) was used up" in m for m in _ended_because(caplog))
+
+    # a stop
+    caplog.clear()
+    h = processing(tmp_path, monkeypatch, n_items=6)
+    h.on_item["V02"] = lambda: (tmp_path / "watcher_stop.flag").write_text("s", encoding="ascii")
+    with caplog.at_level("INFO"):
+        h.run()
+    (line,) = _ended_because(caplog)
+    assert "a stop was requested" in line and line.startswith("Drain: 2 more item(s)")
+    (tmp_path / "watcher_stop.flag").unlink()
+
+    # a pause
+    caplog.clear()
+    h = processing(tmp_path, monkeypatch, n_items=6)
+    h.on_item["V01"] = lambda: (tmp_path / "watcher_paused.flag").write_text("p", encoding="ascii")
+    h.o._while_paused = lambda: h.event.set()
+    with caplog.at_level("INFO"):
+        h.run()
+    assert "the watcher is paused" in _ended_because(caplog)[0]
+    (tmp_path / "watcher_paused.flag").unlink()
+
+    # the shared drive
+    caplog.clear()
+    h = processing(tmp_path, monkeypatch, n_items=6)
+    gone = []
+    h.o._share_available = lambda max_age=0.0: not gone
+    h.on_item["V01"] = lambda: (gone.append(1), h.event.set())
+    with caplog.at_level("INFO"):
+        h.run()
+    # the loop's own exit follows; the drain's line comes first and says why
+    assert any("the shared drive is unavailable" in m for m in _ended_because(caplog)) \
+        or any("shutting down" in m for m in _ended_because(caplog))
+
+    # an item that returns False
+    caplog.clear()
+    h = processing(tmp_path, monkeypatch, n_items=6)
+    h.fail["V02"] = False
+    with caplog.at_level("INFO"):
+        h.run()
+    assert "an item returned False" in _ended_because(caplog)[0]
+
+    # an item that raises
+    caplog.clear()
+    h = processing(tmp_path, monkeypatch, n_items=6)
+    h.fail["V02"] = RuntimeError("invented")
+    with caplog.at_level("INFO"):
+        h.run()
+    assert "an item raised an exception" in _ended_because(caplog)[0]
+
+    # a row already run
+    caplog.clear()
+    h = processing(tmp_path, monkeypatch, n_items=3)
+    h.stay_once.add("V01")
+    with caplog.at_level("INFO"):
+        h.run()
+    assert "a row already run was picked again (pipeline V01)" in _ended_because(caplog)[0]
+
+
+def test_the_drain_line_times_the_items_and_the_picks(tmp_path, monkeypatch, caplog):
+    h = processing(tmp_path, monkeypatch, n_items=4)
+    inner = h.o._get_next_work_item
+
+    def slow_pick():
+        h.clock.advance(0.5)
+        return inner()
+    h.o._get_next_work_item = slow_pick
+    with caplog.at_level("INFO"):
+        h.run()
+    (line,) = _ended_because(caplog)
+    # 3 drained items of 1 s, 4 picks of 0.5 s inside the drain (3 + the empty one)
+    assert "3 more item(s) in 5.0 s" in line, line
+    assert "items 3.0 s" in line and "picking 2.0 s" in line, line

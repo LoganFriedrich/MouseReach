@@ -969,6 +969,45 @@ def print_config():
 # watcher.drain_seconds when the setting is absent: how long the processing
 # node works through ready items between two scans (WatcherConfig.drain_seconds).
 DEFAULT_DRAIN_SECONDS = 300.0
+# The most a drain may last (watcher.drain_seconds above it counts as this): the
+# scan phase finds new posed videos and returned reviews, and nothing may wait
+# for it longer than this. 15 minutes.
+MAX_DRAIN_SECONDS = 900.0
+
+
+def drain_seconds_from(value, warn: bool = True) -> float:
+    """The watcher.drain_seconds in force for a value read from the config file.
+
+    * absent (None): DEFAULT_DRAIN_SECONDS;
+    * a true/false value: refused, DEFAULT_DRAIN_SECONDS, with one warning (true
+      would otherwise read as 1 second);
+    * above MAX_DRAIN_SECONDS, or infinite: MAX_DRAIN_SECONDS, with one warning;
+    * negative, not a number (text, NaN): 0, which is the loop with no drain;
+    * otherwise the number.
+    ``warn`` False for a caller that asks on every cycle and has already said it
+    once at start. Never raises: a hand-edited value must not stop the watcher."""
+    import logging
+    import math
+    log = logging.getLogger(__name__)
+    if value is None:
+        return DEFAULT_DRAIN_SECONDS
+    if isinstance(value, bool):
+        if warn:
+            log.warning("watcher.drain_seconds is %r, which is not a number of seconds; "
+                        "using the default, %d s", value, int(DEFAULT_DRAIN_SECONDS))
+        return DEFAULT_DRAIN_SECONDS
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if math.isnan(seconds) or seconds < 0:
+        return 0.0
+    if seconds > MAX_DRAIN_SECONDS:      # includes infinity
+        if warn:
+            log.warning("watcher.drain_seconds is %r, above the most allowed (%d s); "
+                        "using %d s", value, int(MAX_DRAIN_SECONDS), int(MAX_DRAIN_SECONDS))
+        return MAX_DRAIN_SECONDS
+    return seconds
 
 
 def _num(value, default, minimum):
@@ -1035,8 +1074,7 @@ class WatcherConfig:
         # only; a graphics-card node (mode dlc_pc) ignores it, because one of
         # its items is a pose that takes many minutes. See
         # BaseOrchestrator.run and ProcessingOrchestrator._drain_budget_seconds.
-        self.drain_seconds: float = _num(
-            cfg.get('drain_seconds'), DEFAULT_DRAIN_SECONDS, 0.0)
+        self.drain_seconds: float = drain_seconds_from(cfg.get('drain_seconds'))
         self.also_process: bool = cfg.get('also_process', False)  # GPU (dlc_pc) nodes also run seg/reach/outcomes
         # How many re-pose requests a GPU node keeps in flight at once. Each
         # one is a large copy into the local queue plus a full pose run, and a

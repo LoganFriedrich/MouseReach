@@ -56,7 +56,7 @@ from mousereach.watcher.restart_from_recrop import (  # noqa: E402
 QC_RESTARTED = "restarted_from_recrop"
 from mousereach.watcher.work_priority import load_lab_policy, LAB_PRIORITY_HINT
 from mousereach.config import (
-    DEFAULT_DRAIN_SECONDS,
+    DEFAULT_DRAIN_SECONDS, drain_seconds_from,
     Paths, WatcherConfig, require_processing_root, parse_tray_type,
     get_video_id, AnimalID, is_outcome_free_tray
 )
@@ -626,6 +626,10 @@ def _reprocess_copy_set(source_dirs, pose_dir, video_id):
             except OSError:
                 continue
     return out
+
+
+# Why a drain ended when nothing was left to do; also what the log says then.
+REASON_NONE_READY = "no item was ready"
 
 
 class BaseOrchestrator:
@@ -2466,6 +2470,14 @@ class BaseOrchestrator:
                             f"processing log")
         except Exception as e:
             logger.debug(f"Startup: could not clear old errors on archived rows ({e})")
+        # What the loop will do between scans, said once so a deploy can be
+        # checked from the log (see _drain_ready_work).
+        try:
+            drain = self._drain_budget_seconds()
+            logger.info("Drain: up to %d s of ready work between scans" % int(drain)
+                        if drain > 0 else "Drain: off")
+        except Exception as e:
+            logger.debug(f"could not say the drain setting: {e}")
         # The list of filed videos whose re-run failed, rewritten from the rows
         # (processing role only; ProcessingOrchestrator._write_failed_rerun_attention).
         writer = getattr(self, '_write_failed_rerun_attention', None)
@@ -2674,10 +2686,11 @@ class BaseOrchestrator:
             return True
         began = time.monotonic()
         done = 0
+        picking_s = working_s = 0.0
         seen = set()
         if first_work is not None:
             seen.add((first_work.get('type'), first_work.get('id')))
-        why = "no item was ready"
+        why = REASON_NONE_READY
         backoff = False
         try:
             while True:
@@ -2699,12 +2712,14 @@ class BaseOrchestrator:
                 if self._is_paused():
                     why = "the watcher is paused"
                     break
+                t = time.monotonic()
                 work = self._get_next_work_item()
+                picking_s += time.monotonic() - t
                 if work is None:
                     break
                 key = (work.get('type'), work.get('id'))
                 if key in seen:
-                    why = "%s %s was picked again" % key
+                    why = "a row already run was picked again (%s %s)" % key
                     break
                 seen.add(key)
                 # Asked again right before the item starts, as the loop does:
@@ -2715,17 +2730,27 @@ class BaseOrchestrator:
                 if self._stop_requested():
                     why = "a stop was requested"
                     break
-                accomplished = self._run_work_item(work)
-                done += 1
+                t = time.monotonic()
+                why = "an item raised an exception"      # stands if it leaves by one
+                try:
+                    accomplished = self._run_work_item(work)
+                finally:
+                    working_s += time.monotonic() - t
+                    done += 1
+                why = REASON_NONE_READY
                 if accomplished is False:
-                    why = "an item accomplished nothing"
+                    why = "an item returned False (it accomplished nothing)"
                     backoff = True
                     break
         finally:
             self._loop_turn_at = time.monotonic()
-            if done:
-                logger.info("Drain: %d more item(s) in %.0f s without a scan between "
-                            "(ended because %s).", done, time.monotonic() - began, why)
+            # One line per drain that did something or ended for a reason other
+            # than "nothing left", with its own timing (the cycle's timing line
+            # is written after the first item, before the drain starts).
+            if done or why != REASON_NONE_READY:
+                logger.info("Drain: %d more item(s) in %.1f s without a scan between "
+                            "(items %.1f s, picking %.1f s); ended because %s.",
+                            done, time.monotonic() - began, working_s, picking_s, why)
         return False if backoff else True
 
     def run_once(self):
@@ -7525,11 +7550,10 @@ class ProcessingOrchestrator(BaseOrchestrator):
         every 120 s of wall clock), newly posed videos, claims, the version
         scan. The order work is picked in is re-resolved at every pick, so a
         changed priority takes effect within the budget too."""
-        try:
-            value = getattr(self.config, 'drain_seconds', DEFAULT_DRAIN_SECONDS)
-            return max(0.0, float(DEFAULT_DRAIN_SECONDS if value is None else value))
-        except (TypeError, ValueError):
-            return DEFAULT_DRAIN_SECONDS
+        # The same reading as the config's (cap, refusals); it warned when the
+        # file was read, so not again at every cycle.
+        return drain_seconds_from(
+            getattr(self.config, 'drain_seconds', DEFAULT_DRAIN_SECONDS), warn=False)
 
     # =========================================================================
     # SCAN PHASE
