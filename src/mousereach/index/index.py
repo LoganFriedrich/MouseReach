@@ -27,6 +27,22 @@ from typing import Dict, List, Optional, Any
 logger = logging.getLogger(__name__)
 
 
+# A save holds the index lock only while it reads, merges and swaps in the
+# file (well under a second), so a waiter gives up after SAVE_LOCK_WAIT_S and a
+# lock older than SAVE_LOCK_STALE_S was left by a saver that died. WHY not the
+# review corpus's defaults (60 s wait, 10 min stale): review windows save the
+# index on their own thread, and the watcher's lanes save it at every step; a
+# lock left by a killed process then froze every window's Save for a minute and
+# made every step of every lane wait a minute, for ten minutes.
+SAVE_LOCK_WAIT_S = 10.0
+SAVE_LOCK_STALE_S = 120.0
+# The swap is retried only briefly while the lock is held. WHY: a refusal that
+# lasts (another login without the right to replace the file, a reader holding
+# it open) was retried for ~10 s under the lock, and every other saver waited.
+SAVE_REPLACE_ATTEMPTS = 3
+SAVE_REPLACE_BASE_DELAY = 0.2
+
+
 class PipelineIndex:
     """Fast pipeline file index with smart invalidation.
 
@@ -167,7 +183,7 @@ class PipelineIndex:
         token = uuid.uuid4().hex
         try:
             self.root.mkdir(parents=True, exist_ok=True)
-            _take_lock(lock, token)
+            _take_lock(lock, token, wait_s=SAVE_LOCK_WAIT_S, stale_s=SAVE_LOCK_STALE_S)
         except Exception as e:
             logger.warning("Pipeline index not saved (%s could not be locked: "
                            "%s); its changes are written by the next save",
@@ -190,7 +206,8 @@ class PipelineIndex:
                         merged["folder_mtimes"][stage] = my_mtimes[stage]
                 merged["processing_root"] = str(self.root)
             merged["generated_at"] = datetime.now().isoformat()
-            write_json_atomic(self.index_path, merged, indent=2)
+            write_json_atomic(self.index_path, merged, attempts=SAVE_REPLACE_ATTEMPTS,
+                              base_delay=SAVE_REPLACE_BASE_DELAY, indent=2)
         except Exception as e:
             logger.warning("Pipeline index not saved to %s: %s; its changes "
                            "are written by the next save", self.index_path, e)

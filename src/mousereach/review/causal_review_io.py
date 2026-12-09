@@ -3370,7 +3370,8 @@ LOCK_CREATE_REFUSED_TRIES = 8
 LOCK_CREATE_REFUSED_SLEEP_S = 0.05
 
 
-def _take_lock(lock: Path, token: str, wait_s: Optional[float] = None) -> None:
+def _take_lock(lock: Path, token: str, wait_s: Optional[float] = None,
+               stale_s: Optional[float] = None) -> None:
     """Create ``lock`` holding ``token``; wait at most ``wait_s`` for it.
 
     Every pass of the loop ends at the deadline -- including a pass where
@@ -3379,6 +3380,9 @@ def _take_lock(lock: Path, token: str, wait_s: Optional[float] = None) -> None:
     own thread; a loop that could go round without looking at the clock
     froze the window for good."""
     wait_s = INDEX_LOCK_WAIT_S if wait_s is None else wait_s
+    # ``stale_s``: a caller whose lock is only ever held for a moment (the
+    # pipeline index) may break a dead holder's lock sooner than the default.
+    stale_s = INDEX_LOCK_STALE_S if stale_s is None else stale_s
     deadline = time.monotonic() + wait_s
     clock = _ShareClock(lock.parent)
     body = json.dumps({"token": token, "host": socket.gethostname(),
@@ -3408,7 +3412,7 @@ def _take_lock(lock: Path, token: str, wait_s: Optional[float] = None) -> None:
                     raise
                 time.sleep(LOCK_CREATE_REFUSED_SLEEP_S)
                 continue
-            if (_break_if_stale(lock, INDEX_LOCK_STALE_S, clock)
+            if (_break_if_stale(lock, stale_s, clock)
                     and time.monotonic() < deadline):
                 # The lock is gone: try again at once -- but only inside the
                 # wait, so this branch can never loop past the deadline.

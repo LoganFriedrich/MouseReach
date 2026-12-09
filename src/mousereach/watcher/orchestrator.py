@@ -7644,6 +7644,9 @@ class ProcessingOrchestrator(BaseOrchestrator):
         out = {"work": work, "accomplished": False, "error": None,
                "seconds": float(event.get("seconds") or 0.0), "counted": True}
         if kind == "done":
+            # A finished item clears the video's lane deaths: "twice" means
+            # twice in a row, not twice in the watcher's whole life.
+            (getattr(self, '_lane_crashes', None) or {}).pop(vid, None)
             before = (getattr(self, '_score_waits', None) or {}).get(vid)
             lanes.put_video_state(self, vid, event.get("state") or {})
             after = self._score_waits.get(vid)
@@ -7711,7 +7714,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
             if back:
                 self.db.force_state(vid, back, reason="a pipeline lane's process ended "
                                     "while working on it; put back to be done again")
-            if crashes[vid] >= 2:
+            if crashes[vid] >= 2 and back == 'processed':
+                # A filing in hand: never 'failed' (the failed-video retry
+                # runs the ANALYSIS again on a video half filed). It waits
+                # out the filing back-off instead, as a refused filing does.
+                self._note_archive_failure(vid)
+            elif crashes[vid] >= 2:
                 self.db.mark_failed(vid, "a pipeline lane's process ended twice while "
                                          "working on this video (see the watcher log)")
         except Exception as e:

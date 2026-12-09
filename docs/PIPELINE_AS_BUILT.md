@@ -2332,8 +2332,10 @@ its traceback and counts as "raised").
 naming the lane, its exit code and the video, and puts the video back as
 startup recovery would (a filing in hand back to 'processed'; a video in
 'processing' stays there). It is left out of the rest of that drain; a second
-death on the same video marks it failed, so the failed-video retry takes it
-after its wait. The other lanes go on; a new lane is started for the next item.
+death in a row on the same video marks it failed, so the failed-video retry
+takes it after its wait -- except a filing, which stays 'processed' and waits
+out the filing back-off (the failed retry would run the analysis again on a
+half-filed video). A finished item clears the count. The other lanes go on; a new lane is started for the next item.
 The drain's line says `N lane(s) ended unexpectedly`. A lane ends with the
 watcher process (it watches its parent), so no lane outlives a stopped watcher.
 If no lane can even start, lanes are switched off until the next restart, said
@@ -2348,7 +2350,12 @@ so concurrent writers lost each other's entries and failed on the temp file
 (seen as `[Index] Failed to save` in a laned run); a save now takes
 `pipeline_index.json.lock`, re-reads the file, puts in only the entries its copy
 changed, and replaces the file in one step (`PipelineIndex.save`; a full
-rebuild uses `start_over`). A save that fails is a WARNING in the log. The
+rebuild uses `start_over`). A save waits at most 10 s for the lock, breaks a
+lock older than 2 minutes (its holder died; a save holds it well under a
+second), and retries the swap only briefly while it holds the lock, so a saver
+that may not replace the file, or a reader holding it open, never keeps the
+other savers -- review windows included -- waiting. A save that fails is a
+WARNING in the log. The
 local notes `pipeline_versions.last_good.json` and `shared_drive_origin.json`
 are replaced in one step. The outcome detector's open video is closed after
 every item, because the video may be filed next by another process and Windows
