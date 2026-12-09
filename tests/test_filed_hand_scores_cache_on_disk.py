@@ -256,3 +256,15 @@ def test_the_rechecker_hands_its_cache_path_and_stop_question_to_the_run(
                          cache_path=tmp_path / "c.json", should_stop=lambda: False)
     r._thread.join(30)
     assert seen["cache_path"] == tmp_path / "c.json" and callable(seen["should_stop"])
+
+
+def test_a_stop_during_the_walk_is_information_not_a_warning(env, monkeypatch, tmp_path, caplog):
+    """People read the log after a restart looking for what went wrong."""
+    caplog.set_level(logging.INFO, logger="mousereach.watcher.filed_hand_scores")
+    r = fhs.Rechecker()
+    assert r.maybe_start(env.nas, "HOST", env.nas / "Analyzed",
+                         cache_path=tmp_path / "c.json", should_stop=lambda: True)
+    r._thread.join(30)
+    mine = [x for x in caplog.records if x.name == "mousereach.watcher.filed_hand_scores"]
+    assert any("stop was requested" in x.getMessage() for x in mine)
+    assert not [x for x in mine if x.levelno >= logging.WARNING]

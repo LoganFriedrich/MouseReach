@@ -346,6 +346,9 @@ def test_the_fingerprint_changes_with_every_input_of_a_status(world, tmp_path):
     changed("ground truth")
     os.utime(gt, (1, 1))
     changed("ground truth's modified time")
+    gt.write_text('{"a": 1}', encoding="utf-8")
+    os.utime(gt, (1, 1))
+    changed("ground truth's size, with the same modified time")
 
 
 def test_the_fingerprint_follows_the_tray_types_rule(world, monkeypatch):
@@ -447,28 +450,85 @@ def test_a_changed_rule_means_every_bundle_is_read_again(world, caplog, monkeypa
     assert len(_log_lines(caplog, "no statuses")) == 1
 
 
-def test_the_stamp_follows_the_source_of_the_code_that_decides_a_status(world, tmp_path,
-                                                                        monkeypatch):
+def _with_source_edited(monkeypatch, name, edit):
+    """Every read of the source file ``name`` returns ``edit(text)``."""
+    real = Path.read_text
+
+    def read(self, *a, **k):
+        text = real(self, *a, **k)
+        return edit(text) if self.name == name else text
+    monkeypatch.setattr(Path, "read_text", read)
+    rr._code_stamps.clear()
+
+
+def test_the_stamp_follows_the_code_a_status_reaches(world, monkeypatch):
     first = rr._status_code_stamp()
     assert first and first == rr._status_code_stamp()
-    rr._code_stamps.clear()
-    real_read = Path.read_bytes
-
-    def edited(self):
-        data = real_read(self)
-        return data + b"\n# a rule changed" if self.name == "triage_status.py" else data
-    monkeypatch.setattr(Path, "read_bytes", edited)
+    _with_source_edited(monkeypatch, "triage_status.py",
+                        lambda t: t.replace("c <= 0.0", "c <= 0.5"))      # a rule changed
     assert rr._status_code_stamp() != first
+
+
+def test_the_stamp_follows_a_function_of_the_big_module_that_a_status_reaches(
+        world, monkeypatch):
+    first = rr._status_code_stamp()
+    src = Path(crio.__file__).read_text(encoding="utf-8")
+    assert "def review_copy_paths(" in src
+    _with_source_edited(monkeypatch, "causal_review_io.py", lambda t: t.replace(
+        "    out, seen = [], set()\n    for p in paths:",
+        "    out, seen = [], set()\n    paths = list(reversed(paths))\n    for p in paths:"))
+    assert rr._status_code_stamp() != first
+
+
+def test_the_stamp_ignores_a_part_of_the_big_module_that_a_status_never_reaches(
+        world, monkeypatch):
+    """A busy module's other functions (here the one that flags a session) can
+    change without costing a restart an hour. Comments and spacing too."""
+    first = rr._status_code_stamp()
+    _with_source_edited(monkeypatch, "causal_review_io.py", lambda t: t.replace(
+        "def flag_session(", "# a comment\n\n\ndef flag_session(").replace(
+        'def flag_session(video_stem: str, review_root: Path, reason: str = "",',
+        'def flag_session(video_stem: str, review_root: Path, reason: str = "",\n'
+        '                 _extra_unused=None,', 1))
+    assert rr._status_code_stamp() == first
+    _with_source_edited(monkeypatch, "triage_status.py", lambda t: t + "\n\n# only a comment\n")
+    assert rr._status_code_stamp() == first
 
 
 def test_line_endings_do_not_change_the_stamp(world, monkeypatch):
     first = rr._status_code_stamp()
-    rr._code_stamps.clear()
-    real_read = Path.read_bytes
-    monkeypatch.setattr(
-        Path, "read_bytes",
-        lambda self: real_read(self).replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    _with_source_edited(monkeypatch, "triage_status.py",
+                        lambda t: t.replace("\r\n", "\n").replace("\n", "\r\n"))
     assert rr._status_code_stamp() == first
+
+
+def test_the_closure_takes_in_what_the_code_uses_and_only_that():
+    seed = "m.seed"
+    base = {
+        "m.seed": "from .big import used_a\ndef top():\n    return used_a() + K\nK = 1\n",
+        "m.big": ("def used_a():\n    return helper() + 1\n"
+                  "def helper():\n    return 2\n"
+                  "def unrelated():\n    return 3\n"),
+    }
+    stamp = rr._closure_stamp(base, seed)
+
+    def changed(module, old, new):
+        src = dict(base)
+        src[module] = src[module].replace(old, new)
+        return rr._closure_stamp(src, seed) != stamp
+
+    assert changed("m.big", "return 2", "return 22"), "a helper the code calls"
+    assert changed("m.big", "helper() + 1", "helper() + 2"), "a function it calls"
+    assert changed("m.seed", "K = 1", "K = 2"), "a constant it uses"
+    assert not changed("m.big", "return 3", "return 33"), "a function nothing calls"
+    assert not changed("m.big", "def helper():", "# a comment\ndef helper():"), "a comment"
+    assert not changed("m.big", "def unrelated():\n", "def unrelated():\n\n"), "spacing"
+    assert not changed("m.seed", "return used_a() + K", "return used_a()   +   K"), "spacing"
+    moved = {"m.seed": base["m.seed"],
+             "m.big": ("def unrelated():\n    return 3\n"
+                       "def helper():\n    return 2\n"
+                       "def used_a():\n    return helper() + 1\n")}
+    assert rr._closure_stamp(moved, seed) == stamp, "the order of definitions"
 
 
 def test_a_status_worked_out_from_an_unreadable_file_is_never_kept(world):
@@ -504,6 +564,26 @@ def test_the_problems_list_names_what_could_not_be_read(world):
         json.dumps({"segments": [{"segment_num": 3, "outcome": "triaged"}]}), encoding="utf-8")
     ts.triage_status(b, stem, problems=clean)
     assert clean == []
+
+
+def test_a_status_that_would_not_read_back_as_it_is_is_used_but_not_kept(world):
+    """A segments file whose needs_human holds a thing of another kind than
+    the code expects: the status is worked out and acted on, as before, and is
+    not written to the cache file (it would come back as another status)."""
+    world.queue()
+    odd = STEMS["waiting"]
+    seg = world.triage / odd / f"{odd}_segments.json"
+    seg.write_text(json.dumps({"overall_confidence": 0.0, "boundaries": [],
+                               "needs_human": [{"why": 1}, 7]}), encoding="utf-8")
+
+    summary, returned, _ = world.scan()
+
+    assert summary["triage_returned"] == 3 and len(world.reads) == 4
+    kept = world.doc()["statuses"]["entries"]
+    assert str(world.triage / odd) not in kept and len(kept) == 3
+    world.restart()
+    world.scan()
+    assert world.reads == [odd], "read again after a restart, nothing else"
 
 
 # --------------------------------------------------------- the file stays small

@@ -355,7 +355,10 @@ def _gt_signature(stem: str) -> tuple:
     try:
         from mousereach.review.causal_review_io import find_gt
         g = find_gt(stem)
-        return (str(g), Path(g).stat().st_mtime_ns) if g else ()
+        if not g:
+            return ()
+        st = Path(g).stat()
+        return (str(g), st.st_size, st.st_mtime_ns)
     except Exception:
         return ()
 
@@ -462,7 +465,13 @@ def _digest(*parts) -> str:
 # The code that decides a status. A status is a verdict worked out by rules, not
 # a fact read from a file, so a cache of it must not outlive a change to the
 # rules: the stamp of this code is kept with the cache, and a different stamp
-# means every bundle is read again. The modules are the ones triage_status
+# means every bundle is read again. The stamp covers every function, class and
+# constant of the three modules below that triage_status can reach (found by
+# the names each one uses, so it takes in too much rather than too little --
+# _closure_stamp), not the whole files: these are busy files, and a change to
+# a part of them the status never reaches (the review window's saving, say)
+# must not cost an hour. A change of a comment or of the spacing does not
+# change the stamp either. The modules are the ones triage_status
 # reaches while it works a status out. Left out on purpose, and why:
 #   mousereach.config (is_outcome_free_tray): its answer is part of the entry's
 #       fingerprint (_status_digest), so a change of it is noticed per bundle;
@@ -478,22 +487,72 @@ _STATUS_CODE_MODULES = ("mousereach.review.triage_status",
 _code_stamps: Dict[str, Optional[str]] = {}
 
 
+def _closure_stamp(sources: Dict[str, str], seed_module: str) -> str:
+    """Hash of the code ``seed_module`` can reach in ``sources`` ({module name:
+    source text}): every top-level function, class and constant of the seed
+    module, and, repeatedly, every top-level definition of any of the modules
+    whose name the code found so far uses (as a name, an attribute or an
+    imported name). What is hashed is the code's syntax tree: every change to
+    what the code does counts (its docstrings too), a comment, the spacing and
+    the place of a definition in the file do not. A name used by several
+    definitions takes all of them in: more is covered than needed, never less."""
+    import ast
+    import hashlib
+    table: Dict[str, list] = {}
+    for module, text in sources.items():
+        for node in ast.parse(text.replace("\r\n", "\n")).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names = [node.name]
+            elif isinstance(node, ast.Assign):
+                names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names = [node.target.id]
+            else:
+                continue
+            used = set()
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Name):
+                    used.add(sub.id)
+                elif isinstance(sub, ast.Attribute):
+                    used.add(sub.attr)
+                elif isinstance(sub, ast.ImportFrom):
+                    used.update(a.name for a in sub.names)
+            entry = (module, ast.dump(node), used)
+            for name in names:
+                table.setdefault(name, []).append(entry)
+    todo = [name for name, entries in table.items()
+            if any(e[0] == seed_module for e in entries)]
+    taken: Dict[tuple, str] = {}
+    seen = set()
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for module, dumped, used in table.get(name, ()):
+            taken[(module, name, dumped)] = dumped
+            todo.extend(u for u in used if u in table and u not in seen)
+    h = hashlib.sha256(str(STATUS_CACHE_FORMAT).encode("ascii"))
+    for module, name, dumped in sorted(taken):
+        h.update(f"{module}\0{name}\0{dumped}\0".encode("utf-8"))
+    return h.hexdigest()
+
+
 def _status_code_stamp() -> Optional[str]:
-    """Hash of the source of _STATUS_CODE_MODULES (line endings ignored), or
-    None when it cannot be taken (no source file: nothing is then kept)."""
+    """Stamp of the code that decides a status (_closure_stamp over
+    _STATUS_CODE_MODULES), or None when it cannot be taken (no source file:
+    nothing is then kept)."""
     if "status" not in _code_stamps:
         stamp = None
         try:
-            import hashlib
             import importlib
-            h = hashlib.sha256(str(STATUS_CACHE_FORMAT).encode("ascii"))
+            sources = {}
             for name in _STATUS_CODE_MODULES:
                 src = Path(importlib.import_module(name).__file__)
                 if src.suffix != ".py":
                     raise ValueError(f"{name} has no source file ({src.name})")
-                h.update(name.encode("ascii"))
-                h.update(src.read_bytes().replace(b"\r\n", b"\n"))
-            stamp = h.hexdigest()
+                sources[name] = src.read_text(encoding="utf-8")
+            stamp = _closure_stamp(sources, _STATUS_CODE_MODULES[0])
         except Exception as err:
             logger.warning("Review return: cannot stamp the code that decides a status "
                            "(%s); statuses are not kept between runs", err)
@@ -626,9 +685,22 @@ class _DiskCache:
 
     # -- writing ------------------------------------------------------------
     def remember_status(self, bundle: str, digest: str, st) -> None:
+        """Keep ``st`` for ``bundle`` -- only if it reads back from JSON exactly
+        as it is. A status with something in it that JSON or from_dict would
+        change (a file that holds a value of another kind than the code
+        expects) is used for this scan, as always, and not kept. Never raises
+        into the scan."""
         if _status_code_stamp() is None:
             return
-        self.statuses[bundle] = {"d": digest, "s": st.to_dict()}
+        try:
+            written = st.to_dict()
+            if TriageStatus.from_dict(json.loads(json.dumps(written))) != st:
+                raise ValueError("it does not read back as it is")
+        except Exception as err:
+            logger.debug("%s: status not kept on disk: %s", getattr(st, "video_id", bundle), err)
+            self.forget_status(bundle)
+            return
+        self.statuses[bundle] = {"d": digest, "s": written}
         self.dirty = True
         self._maybe_flush()
 

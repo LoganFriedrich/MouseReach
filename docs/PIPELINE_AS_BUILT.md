@@ -2100,13 +2100,21 @@ interrupted work, version scan, posed-claim sweep, intake of newly posed videos,
   copy); the stricter one is the price of trusting a file after a restart, when a review may have
   been saved while nothing watched.
 * **The rules count too.** A verdict is the result of rules, not a fact read from a file. The file
-  carries a stamp of the source of the code that decides it (`triage_status.py`,
-  `causal_review_io.py`, `bundle_media.py`; for the hand-score fact, the two small functions that
-  read it) and of the file format. After a deploy that changes those, nothing in the file is used
-  and every bundle is read once. A deploy that changes anything else keeps the file.
+  carries a stamp of the code that decides it and of the file format. The stamp covers every
+  function, class and constant of `triage_status.py`, `causal_review_io.py` and `bundle_media.py`
+  that a status can reach (found from the names each piece of code uses, so it takes in too much
+  rather than too little; for the hand-score fact, the two small functions that read it). A change
+  to what such code does -- or to its docstring -- changes the stamp, and after that deploy nothing
+  in the file is used and every bundle is read once. A change to the rest of those busy files (the
+  review window's saving, the session flags), a comment, spacing or the order of definitions keeps
+  the file. On master's last 60 days, 33 commits changed the code a status reaches (69 touched the
+  three files); each of them would have cost one full first scan, which is right: the rules had
+  changed.
 * **What is never kept.** A verdict worked out while an input could not be read (a file that was
   there but did not parse, or a share that did not answer) -- the read counts as "absent", which is
-  right for acting now and wrong to remember. It is read again at the next start.
+  right for acting now and wrong to remember -- and a verdict that would not read back from the file
+  exactly as it is (a value in a bundle's files of another kind than the code expects). Both are
+  used for the scan as before, and read again at the next start.
 * **A bundle that is new, changed, or whose entry does not read back whole is read in full**,
   exactly as without the file. A missing, damaged or foreign file is one log line ("status cache
   ... not used" or "no status cache ... yet") and a full scan; it is rewritten whole afterwards.
@@ -2143,11 +2151,19 @@ first, as before: a pose is never thrown away to stop. What a stopped scan did n
 by the next start (the claim sweep and the intake start from the folder as it is; the version scan
 has kept what it read).
 
-**Rolling out.** The change is under `src/mousereach/watcher/`, so a GPU PC needs the stop-flag
-restart. `BaseOrchestrator.run` (the new look at the flag before a work item) and
-`_maybe_review_reprocess_scan` / `ReprocessingScanner.scan` (the stop question) are shared with the
-GPU role; the review return, the posed-folder intake, the claim sweep and the hand-score walk are
-processing-server code only.
+**Rolling out.** The change is under `src/mousereach/watcher/`, so every machine needs the
+stop-flag restart. Which code a graphics-card machine (`DLCOrchestrator`) runs of it, settled by
+class: `BaseOrchestrator.run` -- one more look at the flag after the scans, before a work item is
+started -- on every such machine; `_maybe_review_reprocess_scan` and `ReprocessingScanner.scan`
+(the stop question) only on one with `also_process` on, the only kind that runs the version scan.
+`causal_review_io.review_copies` (now reading the places `review_copy_paths` lists, the same
+places) and the optional arguments of `triage_status` and `gt_resolved_segments` are loaded by the
+gate on such a machine, with unchanged behaviour. The review return, the posed-folder intake, the
+claim sweep, the hand-score walk and both caches are processing-server code, never reached from
+`DLCOrchestrator`. Steps that are still not interruptible, so the stop can wait for them: the
+archive listing and review index the version scan builds first, the start-up put-back of
+interrupted work, the ground-truth index built once per start (on the processing folder, local
+disk), and a single bundle's return.
 
 Tests: `tests/test_review_status_cache_on_disk.py`, `tests/test_filed_hand_scores_cache_on_disk.py`,
 `tests/test_stop_flag_inside_long_scans.py`.

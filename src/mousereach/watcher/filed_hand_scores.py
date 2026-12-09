@@ -195,6 +195,11 @@ class ListNotWritten(RuntimeError):
     scan (it does not mark the scores-file stamp done)."""
 
 
+class WalkStopped(ListNotWritten):
+    """The watcher was asked to stop while the walk ran. Not a problem: the
+    list is left as it was, and the next start goes on from what was read."""
+
+
 def _walk(analyzed_root, should_stop=None, cache_path=None,
           seen_keys: Optional[set] = None) -> Tuple[Dict[str, dict], int]:
     """(never-scored candidates, number of outcomes files seen at all).
@@ -211,8 +216,8 @@ def _walk(analyzed_root, should_stop=None, cache_path=None,
         if should_stop is not None and should_stop():
             if cache_path is not None and _new_since_flush[0]:
                 _save_verdicts(cache_path)
-            raise ListNotWritten("a stop was requested; the walk of the filed outcomes "
-                                 "files was left part-way and the list as it was")
+            raise WalkStopped("a stop was requested; the walk of the filed outcomes "
+                              "files was left part-way and the list as it was")
         seen += 1
         p = Path(e.path)
         try:
@@ -403,6 +408,8 @@ class Rechecker:
                         logger.warning(f"{len(items)} item(s) about filed videos never "
                                        f"compared with their hand scores (attention list "
                                        f"{hostname}_{LIST_KIND}.json)")
+                except WalkStopped as e:
+                    logger.info(f"Filed hand-score recheck: {e}")
                 except Exception as e:
                     logger.warning(f"Could not compare filed never-scored videos with "
                                    f"their hand scores: {e}")
