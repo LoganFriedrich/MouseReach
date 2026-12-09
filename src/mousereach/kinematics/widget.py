@@ -13,6 +13,7 @@ No editing - just for exploration and presentation.
 """
 
 import json
+import sys
 from pathlib import Path
 from typing import Optional, Dict, List
 
@@ -287,8 +288,12 @@ class DataViewerWidget(QWidget):
 
         if not features_file:
             return
+        self._load_features_file(Path(features_file))
 
-        self.features_path = Path(features_file)
+    def _load_features_file(self, features_path):
+        """Open one *_features.json and the files beside it (the chosen file
+        from the dialog, or the one named on the command line)."""
+        self.features_path = Path(features_path)
         video_name = self.features_path.stem.replace('_features', '')
         base_dir = self.features_path.parent
 
@@ -749,6 +754,15 @@ def main():
     viewer = napari.Viewer(title="MouseReach Step 5: Feature Viewer")
     widget = DataViewerWidget(viewer)
     viewer.window.add_dock_widget(widget, name="Step 5 - View Features", area="right")
+
+    # mousereach-view-features FILE: open that features file (the first argument
+    # that is an existing file; anything else on the line is ignored).
+    named = next((Path(a) for a in sys.argv[1:] if not a.startswith("-") and Path(a).is_file()), None)
+    if named is not None:
+        try:
+            widget._load_features_file(named)
+        except Exception as e:
+            print(f"Could not open {named}: {e}")
 
     print("\nStep 5: Feature Viewer")
     print("=" * 40)

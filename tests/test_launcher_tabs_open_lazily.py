@@ -50,6 +50,11 @@ def launched_run_pipeline_step(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
+def launched_on_a_graphics_card_pc(tmp_path_factory):
+    return run_probe(tmp_path_factory.mktemp("launch_dlcpc"), mode="dlcpc")
+
+
+@pytest.fixture(scope="module")
 def launched_with_a_slow_scan(tmp_path_factory):
     return run_probe(tmp_path_factory.mktemp("launch_slow"), mode="slowscan")
 
@@ -150,6 +155,17 @@ def test_no_other_tabs_modules_are_imported_at_launch(launched, first_tab_alone)
 
 def test_the_dashboard_counts_the_folders_at_launch_on_a_worker_thread(launched):
     assert "folder-scan" in launched["after_launch"]["threads"]
+
+
+def test_a_graphics_card_pc_shows_not_counted_and_counts_only_when_asked(launched_on_a_graphics_card_pc):
+    """A walk of the shared drive from a graphics-card PC starves its watcher."""
+    report = launched_on_a_graphics_card_pc
+    assert report["threads_at_launch"] == []
+    assert report["rows"] == ["not_counted"]
+    assert report["status"].startswith("Not counted")
+    assert report["button"] == "Count"
+    assert report["count_started_by_the_button"]
+    assert report["finished"]
 
 
 def test_a_slow_count_does_not_hold_up_the_window(launched_with_a_slow_scan):

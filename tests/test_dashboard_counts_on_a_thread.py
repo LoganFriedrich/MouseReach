@@ -84,6 +84,8 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(w.PipelineDashboard, "_watcher_db", lambda self: object())
     monkeypatch.setattr(w, "_make_dashboard_adapter", lambda: adapter)
     monkeypatch.setattr(w, "FolderScanAdapter", SlowAdapter)
+    roles = {"counts": True}
+    monkeypatch.setattr(w, "auto_count_allowed", lambda: roles["counts"])
     monkeypatch.setattr(sm, "read_sheet_info", lambda: sm.SheetInfo(status="none"))
     monkeypatch.setattr(sm, "settings_projects", lambda: [])
     monkeypatch.setattr(w, "show_info", shown.append)
@@ -96,7 +98,8 @@ def rig(tmp_path, monkeypatch):
         made.append(d)
         return d, time.time() - t0
 
-    yield type("Rig", (), dict(app=app, adapter=adapter, shown=shown, build=staticmethod(build)))
+    yield type("Rig", (), dict(app=app, adapter=adapter, shown=shown, roles=roles, w=w,
+                               build=staticmethod(build)))
     adapter.gate.set()
     for d in made:
         d._closed = True
@@ -164,16 +167,19 @@ def test_a_failed_count_says_so_with_the_reason_as_its_tip_and_can_be_tried_agai
     assert d.summary_status.toolTip() == "" and "filed" in _keys(d)
 
 
-def test_a_second_request_while_counting_does_not_start_a_second_scan(rig):
+def test_a_refresh_during_a_count_is_remembered_and_runs_once_when_it_ends(rig):
     d, _ = rig.build()
     assert _pump(rig.app, 10, until=lambda: rig.adapter.calls == 1)
     d._start_folder_scan()
     d._start_folder_scan()
-    assert rig.adapter.calls == 1
-    assert d.summary_status.text().startswith("Already counting")
+    d._start_folder_scan()
+    assert rig.adapter.calls == 1                       # never two at once
+    assert "waiting to start" in d.summary_status.text()   # the status shows it
     rig.adapter.gate.set()
-    assert _pump(rig.app, 10, until=lambda: d._scan_finished)
-    assert rig.adapter.calls == 1
+    assert _pump(rig.app, 10, until=lambda: rig.adapter.calls == 2 and d._scan_finished
+                 and not d._scanning)
+    _pump(rig.app, 0.5)
+    assert rig.adapter.calls == 2                       # one pending at most: three requests, one more count
 
 
 def test_a_scan_that_ends_after_the_tab_is_closed_changes_nothing_and_raises_nothing(rig, monkeypatch):
@@ -186,3 +192,72 @@ def test_a_scan_that_ends_after_the_tab_is_closed_changes_nothing_and_raises_not
     _pump(rig.app, 1.0)
     assert errors == []
     assert not d._scan_finished
+
+
+def test_a_failed_recount_after_a_good_one_says_so_and_keeps_the_numbers(rig):
+    rig.adapter.gate.set()
+    d, _ = rig.build()
+    assert _pump(rig.app, 10, until=lambda: d._scan_finished)
+    assert d.summary_status.text().startswith("Counted")
+    rig.adapter.fail = "the share is away"
+    d._refresh_clicked()
+    assert _pump(rig.app, 10, until=lambda: d._scan_error is not None)
+    _pump(rig.app, 0.2)
+    text = d.summary_status.text()
+    assert text.startswith("Count failed (showing ") and text.endswith(" numbers).")
+    assert "the share is away" in d.summary_status.toolTip()
+    assert "filed" in _keys(d)                                       # the earlier numbers stay
+    d._update_summary()                                              # redrawn: still says so
+    assert d.summary_status.text().startswith("Count failed (showing ")
+    rig.adapter.fail = None
+    d._refresh_clicked()
+    assert _pump(rig.app, 10, until=lambda: d._scan_error is None and d._scan_finished
+                 and not d._scanning)
+    assert d.summary_status.text().startswith("Counted")
+    assert d.summary_status.toolTip() == ""
+
+
+# ---------------------------------------------------------------- the machine's role
+
+def test_a_graphics_card_pc_does_not_count_the_pipeline_tree_until_a_person_asks(rig):
+    rig.roles["counts"] = False
+    d, _ = rig.build()
+    _pump(rig.app, 0.6)
+    assert rig.adapter.calls == 0 and not d._scanning
+    assert _keys(d) == ["not_counted"]
+    assert d.summary_table.item(0, 0).text() == "Not counted"
+    assert d.summary_status.text().startswith("Not counted")
+    assert d.refresh_counts_btn.text() == "Count"
+    d.refresh_counts_btn.click()                                    # a person presses Count
+    assert _pump(rig.app, 10, until=lambda: rig.adapter.calls == 1)
+    assert d.refresh_counts_btn.text() == "Refresh counts"
+    rig.adapter.gate.set()
+    assert _pump(rig.app, 10, until=lambda: d._scan_finished)
+    assert "filed" in _keys(d)
+
+
+@pytest.mark.parametrize("mode,counts", [
+    ("processing_server", True), ("standalone", True), ("dlc_pc", False),
+    ("something_new", False), (None, False)])
+def test_only_the_processing_server_and_a_single_machine_count_by_themselves(mode, counts, monkeypatch):
+    import mousereach.dashboard.widget as w
+    from mousereach import config
+
+    class Cfg:
+        pass
+
+    cfg = Cfg()
+    cfg.mode = mode
+    monkeypatch.setattr(config.WatcherConfig, "load", classmethod(lambda cls: cfg))
+    assert w.auto_count_allowed() is counts
+
+
+def test_a_role_that_cannot_be_read_does_not_count_by_itself(monkeypatch):
+    import mousereach.dashboard.widget as w
+    from mousereach import config
+
+    def boom(cls):
+        raise OSError("settings file locked")
+
+    monkeypatch.setattr(config.WatcherConfig, "load", classmethod(boom))
+    assert w.auto_count_allowed() is False

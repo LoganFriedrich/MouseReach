@@ -145,7 +145,11 @@ KEY DESIGN DECISIONS
    that cannot be built says why in its place. The dashboard is drawn at once
    with "counting..." in its table; it counts the pipeline folders on a worker
    thread and fills the numbers in when that finishes (a failed count says so,
-   with the reason as a tooltip), so the window is usable while it counts.
+   with the reason as a tooltip), so the window is usable while it counts. Only
+   a processing server or a single machine counts by itself: on a graphics-card
+   PC (or when the role cannot be read) the table says "Not counted" and the
+   Count button counts when a person presses it, because a walk of the whole
+   shared drive from there starves that PC's watcher.
    Review Queues, when first shown, counts its queues the same way.
 
    The saved pipeline index (the list of videos per stage) is not refreshed at
@@ -201,13 +205,13 @@ THE TABS
 ### Tools that open in a window of their own
 
 Six tools are not tabs of the `mousereach` window. Each opens from its own
-command (run it from the MouseReach environment):
+command (run it from the MouseReach environment; `--help` prints a short usage for the three window commands, and any other argument is ignored):
 
 | Tool | Command | What it opens |
 |---|---|---|
 | Crop Videos | `mousereach-crop-window` | the cropping window (`mousereach-crop` is the command-line version) |
 | DLC Analysis | `mousereach-dlc-window` | the DeepLabCut window (`mousereach-dlc-batch` and `mousereach-dlc-quality` are the command-line versions) |
-| View Features | `mousereach-view-features` | the feature viewer: a video with its reach trajectories (`mousereach-grasp-review` prints a text summary of a features file) |
+| View Features | `mousereach-view-features [FILE]` | the feature viewer (opens FILE, a `*_features.json`, when one is given): a video with its reach trajectories (`mousereach-grasp-review` prints a text summary of a features file) |
 | GT Tool | `mousereach-gt` (also `mousereach-unified-review`) | the ground-truth tool |
 | DLC Compare | `mousereach-dlc-compare` | two DLC models side by side on one video |
 | FP/FN Review | `mousereach-fpfn-review` | false and true positive and missed reach events against ground truth |

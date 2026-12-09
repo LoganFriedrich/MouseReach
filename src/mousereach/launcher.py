@@ -57,7 +57,11 @@ KEY DESIGN DECISIONS
    that cannot be built says why in its place. The dashboard is drawn at once
    with "counting..." in its table; it counts the pipeline folders on a worker
    thread and fills the numbers in when that finishes (a failed count says so,
-   with the reason as a tooltip), so the window is usable while it counts.
+   with the reason as a tooltip), so the window is usable while it counts. Only
+   a processing server or a single machine counts by itself: on a graphics-card
+   PC (or when the role cannot be read) the table says "Not counted" and the
+   Count button counts when a person presses it, because a walk of the whole
+   shared drive from there starves that PC's watcher.
    Review Queues, when first shown, counts its queues the same way.
 
    The saved pipeline index (the list of videos per stage) is not refreshed at
@@ -622,7 +626,7 @@ def launch(video_path=None, steps=None):
     napari.run()
 
 
-def _open_alone(module_path, command, what):
+def _open_alone(module_path, command, what, takes_file=False):
     """Open one tool in a window of its own, the way its module's own main()
     does. ``--help`` / ``-h`` print a short usage and exit without opening
     anything. The napari plugin search is switched off first: on a network
@@ -630,8 +634,12 @@ def _open_alone(module_path, command, what):
     import argparse
     import os
     from importlib import import_module
-    argparse.ArgumentParser(
-        prog=command, description="Open %s in a window of its own." % what).parse_args()
+    parser = argparse.ArgumentParser(
+        prog=command, description="Open %s in a window of its own." % what)
+    if takes_file:
+        parser.add_argument("file", nargs="?", help="a features file to open (*_features.json)")
+    # Anything else on the line is ignored, as it always was; only -h/--help acts.
+    parser.parse_known_args()
     os.environ.setdefault('NAPARI_DISABLE_PLUGIN_AUTOLOAD', '1')
     os.environ.setdefault('NAPARI_DISABLE_PLUGINS', '1')
     import_module(module_path).main()
@@ -654,7 +662,8 @@ def view_features():
     """mousereach-view-features: the feature viewer in a window of its own (it
     is not a tab; mousereach-grasp-review prints a text summary of a features
     file)."""
-    _open_alone("mousereach.kinematics.widget", "mousereach-view-features", "the feature viewer")
+    _open_alone("mousereach.kinematics.widget", "mousereach-view-features", "the feature viewer",
+                takes_file=True)
 
 
 def main():

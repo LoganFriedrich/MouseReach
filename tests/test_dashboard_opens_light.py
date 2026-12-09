@@ -125,6 +125,7 @@ def dash(tmp_path, monkeypatch):
     monkeypatch.setattr(w, "show_info", shown.append)
     monkeypatch.setattr(w, "show_error", shown.append)
 
+    monkeypatch.setattr(w, "auto_count_allowed", lambda: True)    # a counting role
     d = w.PipelineDashboard(None)
     yield type("T", (), dict(d=d, app=app, calls=calls, log=log, shown=shown,
                              files=files, w=w, bw=batch_widget, threads=threads,
@@ -305,6 +306,7 @@ def test_the_title_count_is_made_off_the_screens_thread_also_without_a_folder_sc
     import pytest as _pytest
     mp = _pytest.MonkeyPatch()
     mp.setattr(w, "_make_dashboard_adapter", lambda: PlainAdapter())
+    mp.setattr(w, "auto_count_allowed", lambda: True)
     d2 = w.PipelineDashboard(None)
     try:
         assert _until(t.app, lambda: "(2)" in d2.problems_section.toggle.text())

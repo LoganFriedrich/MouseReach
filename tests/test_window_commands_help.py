@@ -50,3 +50,46 @@ def test_the_commands_are_the_ones_pyproject_names():
     text = PYPROJECT.read_text(encoding="utf-8")
     for command, func in COMMANDS.items():
         assert re.search(r'^%s\s*=\s*"mousereach\.launcher:%s"' % (command, func), text, re.M)
+
+
+MODULES = {
+    "mousereach-crop-window": "mousereach.video_prep.widget",
+    "mousereach-dlc-window": "mousereach.dlc.widget",
+    "mousereach-view-features": "mousereach.kinematics.widget",
+}
+
+
+@pytest.mark.parametrize("command", sorted(COMMANDS))
+def test_other_arguments_are_accepted_and_ignored_as_before(command, monkeypatch):
+    import types
+    from mousereach import launcher
+    opened = []
+    monkeypatch.setattr(sys, "argv", [command, "somefile.mp4", "--whatever", "7"])
+    monkeypatch.setitem(sys.modules, MODULES[command],
+                        types.SimpleNamespace(main=lambda: opened.append(command)))
+    getattr(launcher, COMMANDS[command])()
+    assert opened == [command]                       # the window opens; nothing is refused
+
+
+def test_view_features_opens_the_features_file_it_is_given(tmp_path, monkeypatch):
+    pytest.importorskip("napari")
+    import napari
+    from mousereach.kinematics import widget as kw
+    features = tmp_path / "20990101_ABC0101_P1_features.json"
+    features.write_text("{}")
+    viewer = napari.Viewer(show=False)
+    loaded = []
+    monkeypatch.setattr(napari, "Viewer", lambda **kwargs: viewer)
+    monkeypatch.setattr(napari, "run", lambda *a, **k: None)
+    monkeypatch.setattr(kw.DataViewerWidget, "_load_features_file",
+                        lambda self, path: loaded.append(path))
+    monkeypatch.setattr(sys, "argv", ["mousereach-view-features", str(features)])
+    kw.main()
+    assert loaded == [features]
+    # no file, or one that does not exist: just the window, as before
+    loaded.clear()
+    for argv in (["mousereach-view-features"], ["mousereach-view-features", str(tmp_path / "nope.json")]):
+        monkeypatch.setattr(sys, "argv", argv)
+        kw.main()
+    assert loaded == []
+    viewer.close()

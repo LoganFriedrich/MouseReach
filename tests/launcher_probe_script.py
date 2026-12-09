@@ -14,6 +14,9 @@ mode "launch"  : run launcher.launch() offscreen, then look at what it built,
                  tab to measure it.
 mode "unconfigured" : run launcher.launch() with nothing configured and report
                  which windows opened.
+mode "dlcpc"   : like "launch" on a machine whose role is a graphics-card PC: the
+                 dashboard must not count the pipeline tree by itself; report what
+                 it shows and whether pressing Count starts the count.
 mode "slowscan" : like "launch", but the dashboard's folder scan takes seconds;
                  report how long the window took to build and what the dashboard
                  showed meanwhile.
@@ -46,7 +49,9 @@ with open(J("home", ".mousereach", "config.json"), "w", encoding="utf-8") as fh:
     if mode == "unconfigured":
         json.dump({}, fh)
     else:
-        json.dump({"nas_drive": J("nas"), "processing_root": J("nas", "pipeline")}, fh)
+        # the machine's role: a graphics-card PC for mode "dlcpc", else a single machine
+        json.dump({"nas_drive": J("nas"), "processing_root": J("nas", "pipeline"),
+                   "watcher": {"mode": "dlc_pc" if mode == "dlcpc" else "standalone"}}, fh)
 
 os.environ.update({
     "QT_QPA_PLATFORM": "offscreen",
@@ -278,6 +283,21 @@ def slowscan_checks(add_tabs_seconds):
     result["rows_when_counted"] = [table.item(i, 0).data(0x0100) for i in range(table.rowCount())]
 
 
+def dlcpc_checks():
+    tabs = launcher.last_launch["tabs"]
+    dash = tabs[0].lazy.widget
+    pump(1.5)
+    table = dash.summary_table
+    result["threads_at_launch"] = [n for n in started if n == "folder-scan"]
+    result["rows"] = [table.item(i, 0).data(0x0100) for i in range(table.rowCount())]
+    result["status"] = dash.summary_status.text()
+    result["button"] = dash.refresh_counts_btn.text()
+    dash.refresh_counts_btn.click()
+    result["count_started_by_the_button"] = pump_until(
+        lambda: len([n for n in started if n == "folder-scan"]) == 1)
+    result["finished"] = pump_until(lambda: dash._scan_finished, timeout=40)
+
+
 def unconfigured_checks():
     viewer = napari.current_viewer()
     result["setup_docks"] = list(viewer.window._dock_widgets)
@@ -293,6 +313,8 @@ def fake_run(*a, **k):
     try:
         if mode == "unconfigured":
             unconfigured_checks()
+        elif mode == "dlcpc":
+            dlcpc_checks()
         elif mode == "slowscan":
             slowscan_checks(TIMING.get("add_tabs"))
         elif mode == "video":

@@ -193,6 +193,25 @@ class _BackfillWorker(QObject):
     done = Signal(dict)
 
 
+# The machine roles (watcher mode) whose dashboard counts the pipeline folders by
+# itself when it opens. A graphics-card PC (mode dlc_pc) shares one network
+# session between its watcher and everything else on it, and a walk of the
+# whole pipeline tree from there starves the watcher: it counts only when a
+# person presses "Count". An unknown role is treated as that one.
+AUTO_COUNT_ROLES = ("processing_server", "standalone")
+
+
+def auto_count_allowed() -> bool:
+    """True when this machine's role is one that counts the pipeline folders at
+    launch (the role is read the way the watcher reads it: WatcherConfig.load();
+    unset reads as a graphics-card PC, and so does anything that cannot be read)."""
+    try:
+        from mousereach.config import WatcherConfig
+        return WatcherConfig.load().mode in AUTO_COUNT_ROLES
+    except Exception:
+        return False
+
+
 class _FolderScanWorker(QObject):
     """Carries folder-scan progress + completion from the worker thread to the GUI."""
     progress = Signal(str)
@@ -761,7 +780,10 @@ class PipelineDashboard(QWidget):
         self._details_built = False
         self._scan_finished = False
         self._scan_error = None
+        self._scanning = False
+        self._rescan_pending = False
         self._closed = False
+        self._scan_allowed = auto_count_allowed()
         self._sheet_info = None
         self._scan_finished_at = None
         self._catalog = {}
@@ -780,7 +802,10 @@ class PipelineDashboard(QWidget):
         adapter, else the fast index/DB refresh."""
         try:
             if isinstance(self.adapter, FolderScanAdapter):
-                self._start_folder_scan()
+                if self._scan_allowed:
+                    self._start_folder_scan()
+                else:
+                    self._show_not_counted()
             elif self.adapter.processing_root.exists():
                 self._refresh_data()
         except Exception:
@@ -793,13 +818,18 @@ class PipelineDashboard(QWidget):
         pop-up). One scan at a time. The worker touches no Qt object: it sets plain
         attributes and emits signals, which reach this widget on its own thread."""
         if getattr(self, "_scan_thread", None) and self._scan_thread.is_alive():
-            self.summary_status.setText("Already counting the pipeline folders...")
+            # One more count is remembered, to run when this one ends (one at most).
+            self._rescan_pending = True
+            self.summary_status.setText("Counting the pipeline folders... (another "
+                                        "count is waiting to start after this one)")
             return
-        self._scan_error = None
+        self._scanning = True
+        self.refresh_counts_btn.setText("Refresh counts")
+        self.refresh_counts_btn.setToolTip("Look in the pipeline folders again and recount.")
+        self._update_summary()                 # the table's own state first
         self.summary_status.setText("Counting the pipeline folders (about a minute the "
                                     "first time)...")
-        self.summary_status.setToolTip("")
-        self._update_summary()
+        self.summary_status.setToolTip(self._scan_error or "")   # a past failure stays until one succeeds
         worker = _FolderScanWorker()
         worker.progress.connect(self._on_scan_progress)
         worker.done.connect(self._on_folder_scan_done)
@@ -853,14 +883,19 @@ class PipelineDashboard(QWidget):
         """The scan could not be made: say so, short, with the reason as the tip."""
         if self._closed:
             return
+        self._scanning = False
         self._scan_error = reason
         self.summary_status.setText("Count failed. Press Refresh counts to try again.")
         self.summary_status.setToolTip(reason)
-        self._update_summary()
+        self._update_summary()     # with earlier numbers on show it says "(showing HH:MM numbers)"
+        self._run_pending_scan()
 
     def _on_folder_scan_done(self):
         if self._closed:
             return
+        self._scanning = False
+        self._scan_error = None
+        self.summary_status.setToolTip("")
         import time as _time
         self._scan_finished = True
         self._scan_finished_at = _time.time()      # when the folders were last read
@@ -869,6 +904,22 @@ class PipelineDashboard(QWidget):
         if not self.problems_section.built:
             _show_attention_count(self, getattr(self, "_cheap_attention", None))
         self._refresh_data()        # fills the table and the "Counted ..." status line
+        self._run_pending_scan()
+
+    def _run_pending_scan(self):
+        """A Refresh pressed during a count runs once when that count has ended."""
+        if self._rescan_pending and not self._closed:
+            self._rescan_pending = False
+            QTimer.singleShot(0, self._start_folder_scan)
+
+    def _show_not_counted(self):
+        """A machine that does not count by itself (graphics-card PC): say so and
+        offer the button; nothing is read until a person presses it."""
+        self.refresh_counts_btn.setText("Count")
+        self.refresh_counts_btn.setToolTip("Count the pipeline folders now. This reads the "
+                                           "whole pipeline tree over the network.")
+        self.summary_status.setText("Not counted. Press Count to count the pipeline folders.")
+        self._update_summary()
 
     def closeEvent(self, event):
         # A scan that ends after the tab is closed finds nothing to fill in.
@@ -1195,10 +1246,13 @@ class PipelineDashboard(QWidget):
         if not getattr(self, "_scan_finished", False):
             # Not counted yet (or the count failed): one row says so, and the
             # numbers fill in when the count is done.
-            failed = bool(getattr(self, "_scan_error", None))
+            failed = bool(getattr(self, "_scan_error", None)) and not self._scanning
+            idle = (not self._scan_allowed) and not self._scanning and not failed
             table.setRowCount(1)
-            label = QTableWidgetItem("Count failed" if failed else "Counting...")
-            label.setData(Qt.UserRole, "count_failed" if failed else "counting")
+            label = QTableWidgetItem("Count failed" if failed else
+                                     "Not counted" if idle else "Counting...")
+            label.setData(Qt.UserRole, "count_failed" if failed else
+                          "not_counted" if idle else "counting")
             if failed:
                 label.setToolTip(self._scan_error)
             table.setItem(0, 0, label)
@@ -1253,6 +1307,14 @@ class PipelineDashboard(QWidget):
         stamp = getattr(self, "_scan_finished_at", None)
         when = "just now" if stamp is None else "at %s" % _time.strftime(
             "%H:%M", _time.localtime(stamp))
+        if self._scanning:
+            return                  # the status line says what the count is doing
+        if self._scan_error:
+            # A later count failed: these numbers are the earlier ones.
+            self.summary_status.setText("Count failed (showing %s numbers)."
+                                        % when.replace("at ", ""))
+            self.summary_status.setToolTip(self._scan_error)
+            return
         self.summary_status.setText(
             "Counted %s: %s videos%s." % (
                 when, format(result.total, ","),

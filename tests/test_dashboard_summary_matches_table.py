@@ -101,6 +101,7 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setattr(sm, "settings_projects", lambda: [])
     monkeypatch.setattr(w, "show_info", lambda *a, **k: None)
     monkeypatch.setattr(w, "show_error", lambda *a, **k: None)
+    monkeypatch.setattr(w, "auto_count_allowed", lambda: True)    # a counting role
     dash = w.PipelineDashboard(None)
     yield type("T", (), dict(d=dash, app=app, files=files))
     if getattr(dash, "_attention_timer", None) is not None:
