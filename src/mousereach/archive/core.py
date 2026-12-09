@@ -567,7 +567,7 @@ def archive_video(
     # out of sight while the others change.
     from mousereach.pipeline.fsutil import (
         files_of_video as _fov, stage_copy, aside_path, rename_with_retry,
-        remove_leftover_temps, remove_temp_file, retry_transient)
+        remove_leftover_temps_for, remove_temp_file, retry_transient)
     last_names = (f"{video_id}_processing_manifest.json",
                   f"{video_id}_features.json")
     identical = {f.name for f in files
@@ -576,7 +576,13 @@ def archive_video(
         identical -= set(last_names)
     changing = [f for f in files if f.name not in identical]
     incoming = {f.name: f for f in changing}
-    refiling = bool(changing) and bool(_fov(dest, video_id))
+    # The filed folder is listed once here (only the names of this video, see
+    # fsutil.entries_starting_with); the dry run below reuses that listing, taken
+    # a moment ago with nothing changed in the folder since. The later, real
+    # supersede run lists the folder again on purpose: it is the check that
+    # nothing changed while the copies were made.
+    filed_before = _fov(dest, video_id) if changing else []
+    refiling = bool(filed_before)
 
     if refiling:
         # A person's cuts in the filed folder are never overwritten by an
@@ -588,7 +594,8 @@ def archive_video(
             from mousereach.archive.supersede import supersede_video_outputs
             pre = supersede_video_outputs(video_id, dest, archive_root,
                                           only=set(incoming),
-                                          incoming=incoming, dry_run=True)
+                                          incoming=incoming, dry_run=True,
+                                          listing=filed_before)
         except Exception as e:
             result["error"] = f"refusing to archive: superseding failed ({e})"
             if verbose:
@@ -617,8 +624,10 @@ def archive_video(
     # refuses while the watcher runs). Only those names: a review or
     # ground-truth file that is not changing may be being saved this moment
     # by a review window, through a temporary file of its own.
-    for f in changing:
-        remove_leftover_temps(dest / f.name)
+    # One listing of the filed folder for all of them, not one per file: the
+    # same temporary files are removed (fsutil.remove_leftover_temps_for), and
+    # all of them before the first copy, as before.
+    remove_leftover_temps_for([dest / f.name for f in changing])
     staged = {}
     for f in changing:
         try:
