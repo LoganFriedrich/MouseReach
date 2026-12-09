@@ -96,12 +96,22 @@ def qc_hold_findings(bundle: Path, stem: str) -> list:
 
 def describe_routing_reason(bundle: Path, stem: str) -> str:
     """The routed reason for showing to a person: for a quality-check hold,
-    followed by what the check found (qc_hold_findings)."""
+    followed by what the check found (qc_hold_findings), and by why it was in
+    a queue before a re-run from segmentation took it back, when one did
+    (review_routing.kept_reasons_text: a reviewer's escalation note stays in
+    view)."""
     reason = _routing_reason(bundle, stem)
     if reason == QC_HOLD_REASON:
         found = qc_hold_findings(bundle, stem)
         if found:
-            return "%s (the quality check found: %s)" % (reason, "; ".join(found))
+            reason = "%s (the quality check found: %s)" % (reason, "; ".join(found))
+    try:
+        from mousereach.watcher.review_routing import kept_reasons_text
+        kept = kept_reasons_text(bundle, stem)
+    except Exception:
+        kept = ""
+    if kept:
+        reason = ("%s. Earlier: %s" % (reason, kept)) if reason else ("Earlier: %s" % kept)
     return reason
 
 

@@ -197,6 +197,50 @@ def is_queue_record(video_id: str, name: str) -> bool:
         f"{video_id}{s}" for s in _QUEUE_RECORD_SUFFIXES)
 
 
+# A KEPT REASON: why a video was in a queue before a person-started re-run took
+# it back (watcher/rerun_from_segmentation.py, --from-resegmentation). The
+# queue's routing record is dropped when a video leaves its queue, so the
+# reason -- a reviewer's escalation and its note among them -- is first copied
+# into ``<video>_reason_before_rerun_<time>.json``. The name is no input and no
+# machine output, so it is a person's file (is_person_file): every mover takes
+# it along (into Processing, into the next queue's bundle, into the filed
+# folder) and nothing deletes it. The review tools show it (kept_reasons_text).
+KEPT_REASON_INFIX = "_reason_before_rerun_"
+
+
+def kept_reasons(folder, video_id: str) -> List[dict]:
+    """Every kept reason of ``video_id`` in ``folder``, oldest first (by name:
+    the time is in it). A file that cannot be read is listed with its name and
+    the words "could not be read". Never raises."""
+    out: List[dict] = []
+    try:
+        names = sorted(p.name for p in Path(folder).iterdir()
+                       if p.name.startswith(video_id + KEPT_REASON_INFIX) and p.name.endswith(".json"))
+    except OSError:
+        return out
+    for name in names:
+        try:
+            doc = json.loads((Path(folder) / name).read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                raise ValueError("not a record")
+        except (OSError, ValueError) as e:
+            doc = {"routed_reason": "(%s could not be read: %s)" % (name, e)}
+        doc["file"] = name
+        out.append(doc)
+    return out
+
+
+def kept_reasons_text(folder, video_id: str) -> str:
+    """The kept reasons in words for a person, one per earlier stay; '' when
+    there is none."""
+    parts = []
+    for k in kept_reasons(folder, video_id):
+        parts.append("before a re-run from segmentation (%s) it was in the %s queue: %s"
+                     % (k.get("taken_back_at") or "time not recorded",
+                        k.get("queue") or "?", k.get("routed_reason") or "no reason was recorded"))
+    return "; ".join(parts)
+
+
 def is_input_file(video_id: str, name: str) -> bool:
     """The video itself or a pose file (with the pose step's side files)."""
     return name == f"{video_id}.mp4" or name.startswith(f"{video_id}DLC")

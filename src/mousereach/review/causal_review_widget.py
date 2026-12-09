@@ -1113,7 +1113,28 @@ The notes box travels with the video.
                 "your problem).<br>Look it over, answer anything flagged, "
                 "confirm or fix its cuts in the Re-segmentation tool and save, "
                 "then press Clear.")
+        earlier = self._kept_reasons_line(bundle, stem)
+        if earlier:
+            banner.setText(banner.text() + "<br>" + earlier)
         banner.setVisible(True)
+
+    @staticmethod
+    def _kept_reasons_line(folder, stem) -> str:
+        """One line for a banner: why the video was in a queue before a re-run
+        from segmentation took it back (review_routing.kept_reasons_text) --
+        a reviewer's escalation note stays in view wherever the video ends.
+        '' when there is none."""
+        if not folder or not stem:
+            return ""
+        try:
+            from mousereach.watcher.review_routing import kept_reasons_text
+            kept = kept_reasons_text(Path(folder), stem)
+        except Exception:
+            return ""
+        if not kept:
+            return ""
+        import html as _html
+        return "<b>Earlier:</b> %s" % _html.escape(kept)
 
     _TRIAGE_KIND_WORDS = {
         "reach_uncertain": "causal reach",
@@ -1148,6 +1169,11 @@ The notes box travels with the video.
         if kept.get("verdict") == "suspended":
             lines.append("<b>Bench comparison suspended</b> for this session: %s"
                          % (kept.get("reason") or "no reason recorded"))
+        # Why it was in a queue before a re-run from segmentation took it
+        # back (a reviewer's escalation and note): kept beside the video.
+        earlier = self._kept_reasons_line(getattr(self, "_bundle_dir", None), self._video_stem)
+        if earlier:
+            lines.append(earlier)
         if not lines:
             banner.setVisible(False)
             return
@@ -3429,7 +3455,8 @@ The notes box travels with the video.
             return
         note = (self._notes_edit.toPlainText().strip()
                 if hasattr(self, "_notes_edit") else "")
-        reason = ("reviewer escalated from triage: bad segmentation"
+        from mousereach.watcher.review_gate import ESCALATED_FOR_SEGMENTATION
+        reason = (ESCALATED_FOR_SEGMENTATION
                   + (f" -- {note}" if note else ""))
         db, db_note = self._watcher_db_for_move()
         # The window has the mp4 open; release it so the move can take it

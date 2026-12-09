@@ -31,11 +31,23 @@ person's cuts (``boundary_source: human``) or carries ``cuts_confirmed``, or who
 taken back, a copy of every output file the run replaces is kept first in the folder the segmentation fixer keeps what a person's cuts replace (``_archived`` beside
 the review queues, ``segmentation_before_rerun_<time>``); when the copy cannot be kept nothing is moved.
 
+VIDEOS IN THE RE-SEGMENTATION QUEUE (--from-resegmentation, off by default)
+--------------------------------------------------------------------------
+Without the flag a video in the re-segmentation queue is refused, as before. With it, a NAMED video there is taken back the same way when no person has worked on it
+there and it was sent there for a reason a new cut answers: "Escalate: bad segmentation" (with or without the reviewer's note), a failed segmentation, or cuts too
+close for a pellet to be answered (resegmentation_refusal lists every refusal: a person's cuts, confirmation, answer, "uncertain", note, clear or other file, a claim,
+a change in the last 30 minutes, a second folder in triage, a video the trial already cut, any other reason). The routing record is dropped when a video leaves a
+queue, so the reason it was there -- the reviewer's note included -- is first copied into ``<video>_reason_before_rerun_<time>.json`` in the bundle
+(review_routing.KEPT_REASON_INFIX); being a person's file by name, it goes with the video into Processing and on to the next queue or the filed folder, and the
+review windows show it. The run goes on like a triage re-run: clean cuts flow on; cuts the trial leaves to a person send the video back to the re-segmentation
+queue with the trial's record.
+
 THE COMMAND AND THE BUTTON ARE ONE FUNCTION
 -------------------------------------------
     mousereach-rerun-from-segmentation --list videos.txt
     mousereach-rerun-from-segmentation --project NAME
     mousereach-rerun-from-segmentation VIDEO [VIDEO ...]       (add --preview to only say what would be taken back)
+    mousereach-rerun-from-segmentation --from-resegmentation --list videos.txt      (also named videos of the re-segmentation queue, see above)
 The Run Pipeline tab's "Re-run triage videos from segmentation..." button calls rerun_from_segmentation, as this does.
 
 ASCII-only text (it is printed on Windows consoles).
@@ -92,13 +104,186 @@ def triage_videos(group: Optional[str] = None) -> List[str]:
     return out
 
 
+# ------------------------------------------------------------------------------------------------------------------------------ the re-segmentation queue
+# A video waiting in the RE-SEGMENTATION queue is taken only when the person asks for it (``--from-resegmentation``), and only one that no person has worked on:
+# a person cuts a video there, so a bundle holding any trace of a person (cuts, a confirmation, an answer, a note, a clear, a claim, a recent save) stays where it is.
+# What makes a bundle eligible is asked by resegmentation_refusal (it reads, it writes nothing); refusal() adds the checks every take-back makes.
+RECENT_ACTIVITY_S = 30 * 60        # a bundle a file of which changed this recently may be in a person's hands (a window saving, a fixer at work): left alone
+
+
+def _reason_this_rerun_answers(reason: str) -> Optional[str]:
+    """None when the queue's routing reason is one the trial segmenter's re-cut answers: the reviewer's "Escalate: bad segmentation" (with or without a note), the
+    current segmenter failing (``segmentation_failed``, with or without its own words), or cuts so close that a pellet cannot be answered (triage_status's short-segment
+    reason). Else why not, in words. Every other reason -- a person's verdict on the cuts, a quality-check hold, a flagged session, an answer that contradicts the cuts,
+    cuts saved with boundaries still unwalked -- is a question for a person that a new cut does not settle."""
+    from mousereach.watcher.review_gate import ESCALATED_FOR_SEGMENTATION
+    from mousereach.review.triage_status import is_short_segment_reason
+    from mousereach.segmentation.core.engine import TO_A_PERSON_PREFIX, PLACED_NO_CUT
+    r = (reason or "").strip()
+    if not r:
+        return "no reason for its stay in the queue was recorded, so what it waits for cannot be told"
+    if TO_A_PERSON_PREFIX in r or PLACED_NO_CUT in r:
+        return "the trial segmenter already ran on it and left it to a person (%s)" % r
+    if r.startswith(ESCALATED_FOR_SEGMENTATION) or r == "segmentation_failed" or r.startswith("segmentation_failed:") or is_short_segment_reason(r):
+        return None
+    return "it was sent there for a reason a new cut does not settle (%s)" % r
+
+
+def _routing_record(bundle: Path, video_id: str):
+    """(the bundle's routing record, None) or (None, why it cannot be used)."""
+    p = Path(bundle) / ("%s_routing.json" % video_id)
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, "it has no routing record, so why it is in the queue cannot be told"
+    except (OSError, ValueError) as e:
+        return None, "its routing record cannot be read (%s)" % e
+    if not isinstance(doc, dict):
+        return None, "its routing record is not a record"
+    return doc, None
+
+
+def _persons_marks_in_review(bundle: Path, video_id: str, escalation_note: str) -> List[str]:
+    """What a person put into any copy of the video's review (the bundle's, the durable one, any other: causal_review_io.review_copies): an answer, an "uncertain"
+    call, a note (other than the escalation note itself), a segment-number correction, an ignore window, a recheck request. A copy that cannot be read counts: what it
+    holds cannot be told."""
+    from mousereach.review.causal_review_io import review_copies, review_dirs, is_answered
+    try:
+        copies = review_copies(video_id, review_dirs(video_id, bundle), strict=True)
+    except Exception as e:
+        return ["a copy of its review cannot be read (%s)" % e]
+    answered = uncertain = notes = other = 0
+    for doc in copies:
+        records = (doc.get("segments") or []) if isinstance(doc, dict) else []
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            a = rec.get("answers") or {}
+            if is_answered(rec):
+                answered += 1
+            elif a.get("reviewed") is not False and (rec.get("human") or {}).get("outcome") == "uncertain":
+                uncertain += 1
+            note = str(rec.get("notes") or "").strip()
+            if note and note != escalation_note:
+                notes += 1
+            if rec.get("true_segment_num") is not None or rec.get("segmentation_wrong") or a.get("abnormal_ranges") or a.get("recheck"):
+                other += 1
+    out = []
+    for n, words in ((answered, "answered pellet record(s)"), (uncertain, "pellet record(s) a person marked uncertain"), (notes, "reviewer note(s)"),
+                     (other, "record(s) with a segment-number correction, an ignore window or a recheck request")):
+        if n:
+            out.append("%d %s in its review" % (n, words))
+    return out
+
+
+def resegmentation_refusal(video_id: str, now: Optional[float] = None) -> Optional[str]:
+    """Why this re-segmentation queue video may NOT be re-run from segmentation, or None when it may. Reads only; opens no database.
+
+    Refused: a video that also has a triage folder; one with any file a person made in the bundle (a person's cuts or confirmation in the segments file, a mark in the
+    reach, outcome or assignment file, a clear, an earlier clear set aside, ground truth, any file the tool does not know -- review_routing.is_person_file; the review
+    file and this tool's own kept reasons are read separately); anything a person put in any copy of its review (_persons_marks_in_review); a claim by a review window
+    or by a mover; a file changed in the last RECENT_ACTIVITY_S; a video the trial segmenter already cut (its segments file says so, a run marker is there, or its
+    routing reason is the trial's hand-off); a routing reason a new cut does not settle (_reason_this_rerun_answers)."""
+    import time
+    from mousereach.config import Paths
+    from mousereach.watcher.review_routing import (is_queue_bundle, is_person_file, is_queue_record, is_input_file, LEFT_NOTE, KEPT_REASON_INFIX)
+    from mousereach.pipeline.fsutil import is_run_marker
+    from mousereach.segmentation.core.engine import TRIAL_KEY
+    deep_root, triage_root = getattr(Paths, "DEEP_REVIEW", None), getattr(Paths, "TRIAGE_REVIEW", None)
+    bundle = Path(deep_root) / video_id if deep_root else None
+    if bundle is None or not is_queue_bundle(bundle):
+        return "it is not in the re-segmentation queue"
+    if triage_root and (Path(triage_root) / video_id).exists():
+        return "it also has a folder in the triage queue (a video is in one place only); a person sorts that out first"
+    routing, why = _routing_record(bundle, video_id)
+    if why:
+        return why
+    reason = str(routing.get("routed_reason") or "")
+    why = _reason_this_rerun_answers(reason)
+    if why:
+        return why
+    now = time.time() if now is None else now
+    found: List[str] = []
+    newest = 0.0
+    review_name = "%s_causal_review.json" % video_id
+    try:
+        entries = list(bundle.iterdir())
+    except OSError as e:
+        return "its folder cannot be listed (%s)" % e
+    for f in entries:
+        name = f.name
+        try:
+            st = f.stat()
+            newest = max(newest, st.st_mtime)
+        except OSError:
+            pass
+        if not f.is_file():
+            found.append("a folder %s inside it" % name)
+            continue
+        if name == review_name or is_queue_record(video_id, name) or is_input_file(video_id, name):
+            continue
+        if name == LEFT_NOTE:
+            found.append("a note left for a person (%s)" % name)
+            continue
+        if is_run_marker(name, video_id):
+            found.append("a run marker of an earlier re-run (%s): the trial segmenter already ran on it" % name)
+            continue
+        if name.startswith(video_id + KEPT_REASON_INFIX):
+            found.append("it was re-run from segmentation before (%s)" % name)
+            continue
+        try:
+            if is_person_file(f, video_id):
+                found.append("%s is a person's file" % name)
+        except Exception as e:
+            found.append("%s cannot be read (%s)" % (name, e))
+    seg = Path(bundle) / ("%s_segments.json" % video_id)
+    if seg.is_file():
+        try:
+            doc = json.loads(seg.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and doc.get(TRIAL_KEY) is True:
+                found.append("its cuts are the trial segmenter's already")
+        except (OSError, ValueError) as e:
+            found.append("its segments file cannot be read (%s)" % e)
+    if newest and now - newest < RECENT_ACTIVITY_S:
+        found.append("a file in it changed %d minute(s) ago (a person may be at work on it)" % max(0, int((now - newest) // 60)))
+    escalation_note = ""
+    from mousereach.watcher.review_gate import ESCALATED_FOR_SEGMENTATION
+    if reason.startswith(ESCALATED_FOR_SEGMENTATION):
+        escalation_note = reason[len(ESCALATED_FOR_SEGMENTATION):].strip().lstrip("-").strip()
+    found += _persons_marks_in_review(bundle, video_id, escalation_note)
+    from mousereach.review import review_claims
+    try:
+        held = review_claims.holder(bundle)
+    except Exception as e:
+        held = "its claim cannot be read (%s)" % e
+    if held:
+        found.append("it is open in a review window (%s)" % held)
+    return "; ".join(found) if found else None
+
+
+def _keep_reason(bundle: Path, video_id: str, routing: dict) -> Path:
+    """Copy why the video was in the re-segmentation queue into a file of its own beside it (review_routing.KEPT_REASON_INFIX): the queue's routing record is
+    dropped when the video leaves the queue, and a reviewer's escalation and note must stay. Returns the file."""
+    from mousereach.pipeline.fsutil import write_json_atomic
+    from mousereach.watcher.review_routing import KEPT_REASON_INFIX
+    at = datetime.now()
+    path = Path(bundle) / ("%s%s%s.json" % (video_id, KEPT_REASON_INFIX, at.strftime("%Y%m%dT%H%M%S")))
+    write_json_atomic(path, {"what": "why this video was in a review queue before a person-started re-run from segmentation took it back",
+                             "queue": "re-segmentation",
+                             "routed_reason": routing.get("routed_reason", ""),
+                             "routed_at": routing.get("routed_at", ""),
+                             "taken_back_at": at.isoformat(timespec="seconds"),
+                             "routing_record": routing}, indent=2)
+    return path
+
+
 # ------------------------------------------------------------------------------------------------------------------------------ one video
-def refusal(video_id: str, db) -> Optional[str]:
+def refusal(video_id: str, db, from_resegmentation: bool = False) -> Optional[str]:
     """Why this video is not taken back, or None. Nothing is moved or written here.
 
     EVERY refusal is asked here, before the bundle leaves its queue: the video's own (crystallized, in flight, open in a window, a person's work in it) and the ones
     the chosen run makes about the machine (its role, a stop request, the one-watcher lock, the watcher database: run_one.preflight_refusal). A video refused here is
-    exactly where it was."""
+    exactly where it was. ``from_resegmentation`` lets a video in the re-segmentation queue through when resegmentation_refusal finds nothing against it."""
     from mousereach.watcher.db import crystallized_refusal
     from mousereach.watcher.route_cli import IN_FLIGHT_STATES
     from mousereach.watcher.review_routing import is_queue_bundle
@@ -109,9 +294,17 @@ def refusal(video_id: str, db) -> Optional[str]:
     triage_root, deep_root = getattr(Paths, "TRIAGE_REVIEW", None), getattr(Paths, "DEEP_REVIEW", None)
     bundle = Path(triage_root) / video_id if triage_root else None
     if bundle is None or not is_queue_bundle(bundle):
-        where = "in the re-segmentation queue (a person cuts it there)" if (deep_root and is_queue_bundle(Path(deep_root) / video_id)) else "not in the triage queue"
-        return ("%s is %s. Only a video waiting in the triage queue is re-run from segmentation here; a filed video is re-run with \"Re-run video\" on the dashboard."
-                % (video_id, where))
+        in_deep = bool(deep_root and is_queue_bundle(Path(deep_root) / video_id))
+        if in_deep and from_resegmentation:
+            why = resegmentation_refusal(video_id)
+            if why:
+                return ("%s stays in the re-segmentation queue: %s. Only a video no person has worked on there is re-run from segmentation; a person cuts the others."
+                        % (video_id, why))
+            bundle = Path(deep_root) / video_id
+        else:
+            where = "in the re-segmentation queue (a person cuts it there)" if in_deep else "not in the triage queue"
+            return ("%s is %s. Only a video waiting in the triage queue is re-run from segmentation here; a filed video is re-run with \"Re-run video\" on the dashboard."
+                    % (video_id, where))
     row = {}
     try:
         row = db.get_video(video_id) or {}
@@ -186,28 +379,59 @@ def _keep_copy_of_outputs(bundle: Path, video_id: str, processing_dir) -> Option
     return None
 
 
-def _write_marker(bundle: Path, video_id: str) -> Path:
+def _write_marker(bundle: Path, video_id: str, earlier: Optional[dict] = None) -> Path:
     from mousereach.pipeline.fsutil import write_json_atomic
     path = Path(bundle) / ("%s%s" % (video_id, MARKER_SUFFIX))
-    write_json_atomic(path, {"what": "re-run from the segmentation step, started by a person",
-                             "answers": "kept with the pellets their frames fall in",
-                             "requested_by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
-                             "requested_at": datetime.now().isoformat(timespec="seconds")}, indent=2)
+    doc = {"what": "re-run from the segmentation step, started by a person",
+           "answers": "kept with the pellets their frames fall in",
+           "requested_by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
+           "requested_at": datetime.now().isoformat(timespec="seconds")}
+    if earlier is not None:
+        doc.update(taken_from="re-segmentation queue", earlier_reason=earlier.get("routed_reason", ""), earlier_routed_at=earlier.get("routed_at", ""))
+    write_json_atomic(path, doc, indent=2)
     return path
 
 
-def take_back(video_id: str, db, processing_dir) -> Optional[str]:
-    """Take one video back from the triage queue to Processing, to run from segmentation. None on success, else why not (nothing moved)."""
+def _queue_bundle(video_id: str) -> Path:
+    """The video's bundle: in the triage queue when it is there, else in the re-segmentation queue (refusal has said which one may be taken)."""
     from mousereach.config import Paths
+    from mousereach.watcher.review_routing import is_queue_bundle
+    t = Path(Paths.TRIAGE_REVIEW) / video_id
+    if is_queue_bundle(t) or not getattr(Paths, "DEEP_REVIEW", None):
+        return t
+    return Path(Paths.DEEP_REVIEW) / video_id
+
+
+def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = False) -> Optional[str]:
+    """Take one video back from its queue to Processing, to run from segmentation (the triage queue; with ``from_resegmentation`` also an eligible video of the
+    re-segmentation queue). None on success, else why not (nothing moved)."""
     from mousereach.watcher import review_return
-    why = refusal(video_id, db)
+    why = refusal(video_id, db, from_resegmentation=from_resegmentation)
     if why:
         return why
-    bundle = Path(Paths.TRIAGE_REVIEW) / video_id
+    bundle = _queue_bundle(video_id)
+    from mousereach.config import Paths
+    from_deep = bool(getattr(Paths, "DEEP_REVIEW", None)) and Path(bundle).parent == Path(Paths.DEEP_REVIEW)
+    routing = None
+    if from_deep:
+        routing, why = _routing_record(bundle, video_id)
+        if why:
+            return "%s: %s; nothing was moved" % (video_id, why)
     why = _keep_copy_of_outputs(bundle, video_id, processing_dir)
     if why:
         return why
-    marker = _write_marker(bundle, video_id)         # inside the bundle: it moves with the files, all or nothing
+    written: List[Path] = []
+    try:
+        if from_deep:
+            written.append(_keep_reason(bundle, video_id, routing))    # inside the bundle: it moves with the files, all or nothing
+        written.append(_write_marker(bundle, video_id, earlier=routing))
+    except Exception as e:
+        for p in written:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        return "%s: the files the take-back writes into its bundle could not be written (%s); nothing was moved" % (video_id, e)
     ok = False
     try:
         ok = review_return._return_to_processing(bundle, video_id, Path(processing_dir), db, "rerun_from_segmentation", resume_from=RESUME_AT)
@@ -215,10 +439,11 @@ def take_back(video_id: str, db, processing_dir) -> Optional[str]:
         logger.exception("re-run from segmentation: take-back of %s failed", video_id)
         why = "the take-back failed (%s)" % e
     if not ok:
-        try:
-            marker.unlink()
-        except OSError:
-            pass
+        for p in written:
+            try:
+                p.unlink()
+            except OSError:
+                pass
         return why or ("%s could not be taken back (another process holds its bundle, or a file of it is in use, or a different file of the same name is already in "
                        "the processing folder); nothing was moved. The watcher log says which." % video_id)
     return None
@@ -235,9 +460,24 @@ def _watcher_is_running() -> bool:
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ the command
-def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], None]] = None, preview: bool = False) -> List[Dict]:
+def _preview_words(vid: str, from_deep: bool) -> str:
+    if not from_deep:
+        return "%s is in the triage queue and can be taken back to run from segmentation." % vid
+    from mousereach.config import Paths
+    from mousereach.watcher.review_routing import KEPT_REASON_INFIX
+    routing, _ = _routing_record(Path(Paths.DEEP_REVIEW) / vid, vid)
+    return ("%s is in the re-segmentation queue and no person has worked on it, so it can be taken back: the reason it is there (%s) is kept in %s%s<time>.json, "
+            "which goes with the video wherever it ends; the trial segmenter cuts it again; clean cuts go on through reaches, outcomes, assignment and the review gate "
+            "like a triage re-run (filed, or the triage queue); cuts the trial is unsure of send it back to the re-segmentation queue with the trial's record."
+            % (vid, (routing or {}).get("routed_reason") or "none recorded", vid, KEPT_REASON_INFIX))
+
+
+def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], None]] = None, preview: bool = False,
+                            from_resegmentation: bool = False) -> List[Dict]:
     """Take each named triage video back and run it from segmentation. Returns one dict per video: ``video``, ``did`` ('refused', 'would take back', 'taken back and
-    queued for the watcher', 'taken back and run by hand'), ``said`` (one sentence for a person) and, for a run by hand, ``run`` (run_one's summary). Never raises."""
+    queued for the watcher', 'taken back and run by hand'), ``said`` (one sentence for a person) and, for a run by hand, ``run`` (run_one's summary). Never raises.
+    ``from_resegmentation`` (off unless a person asks): a named video waiting in the RE-SEGMENTATION queue is taken too, when no person has worked on it
+    (resegmentation_refusal); the reason it was there is kept beside it (_keep_reason)."""
     from mousereach.watcher import run_one
     out: List[Dict] = []
 
@@ -265,15 +505,17 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
         out.append(rec)
         taken = False
         try:
-            why = refusal(vid, db)
+            why = refusal(vid, db, from_resegmentation=from_resegmentation)
             if why:
                 rec["said"] = why
                 _say(vid, why)
                 continue
+            from_deep = Path(_queue_bundle(vid)).parent == Path(Paths.DEEP_REVIEW) if getattr(Paths, "DEEP_REVIEW", None) else False
+            queue = "the re-segmentation queue" if from_deep else "the triage queue"
             if preview:
-                rec.update(did="would take back", said="%s is in the triage queue and can be taken back to run from segmentation." % vid)
+                rec.update(did="would take back", said=_preview_words(vid, from_deep))
                 continue
-            why = take_back(vid, db, processing_dir)
+            why = take_back(vid, db, processing_dir, from_resegmentation=from_resegmentation)
             if why:
                 rec["said"] = why
                 _say(vid, why)
@@ -281,25 +523,25 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
             taken = True            # from here on the video is in Processing, set to start at segmentation: whatever goes wrong, it is there for the watcher or a later run
             if _watcher_is_running():
                 rec.update(did="taken back and queued for the watcher",
-                           said=("%s was taken back from the triage queue; the watcher on this machine runs it from segmentation at its next pass (its earlier answers "
-                                 "stay with the pellets their frames fall in)." % vid))
+                           said=("%s was taken back from %s; the watcher on this machine runs it from segmentation at its next pass (its earlier answers "
+                                 "stay with the pellets their frames fall in)." % (vid, queue)))
                 _say(vid, rec["said"])
                 continue
             summary = run_one.run_one_video(vid, progress=progress)
             rec.update(did="taken back and run by hand", run=summary)
             if summary.get("refused"):
                 rec["did"] = "taken back"
-                rec["said"] = ("%s was taken back from the triage queue and is waiting in Processing; it was not run now: %s Run it later with \"Run chosen videos...\" or "
-                               "\"Run the pipeline now\"." % (vid, summary["refused"]))
+                rec["said"] = ("%s was taken back from %s and is waiting in Processing; it was not run now: %s Run it later with \"Run chosen videos...\" or "
+                               "\"Run the pipeline now\"." % (vid, queue, summary["refused"]))
             else:
-                rec["said"] = "taken back from the triage queue and run from segmentation: " + run_one.chosen_summary_line(summary)
+                rec["said"] = "taken back from %s and run from segmentation: %s" % (queue, run_one.chosen_summary_line(summary))
             _say(vid, rec["said"])
         except Exception as e:
             logger.exception("re-run from segmentation: %s", vid)
             if taken:
                 rec["did"] = "taken back"
-                rec["said"] = ("%s was taken back from the triage queue and is waiting in Processing, set to run from segmentation; the run stopped (%s). The watcher runs it "
-                               "at its next pass, or run it with \"Run chosen videos...\"." % (vid, e))
+                rec["said"] = ("%s was taken back from %s and is waiting in Processing, set to run from segmentation; the run stopped (%s). The watcher runs it "
+                               "at its next pass, or run it with \"Run chosen videos...\"." % (vid, queue, e))
             else:
                 rec["said"] = "%s: not done (%s)" % (vid, e)
     return out
@@ -317,13 +559,17 @@ def main(argv=None) -> int:
                      "detection, outcomes, reach assignment, the quality check, the hand-score check and the review gate run, and each video ends filed or in a queue "
                      "again. Answers a person already gave stay with the pellets their frames fall in; an answer whose frames no longer fall in one stretch is kept on "
                      "record and its pellet is asked again. With a watcher running on this machine the videos are queued for it; without one they are run now, by hand. "
-                     "Refused (and said, per video, before anything is moved): a video not in the triage queue, a crystallized one, one the watcher is working on, one open "
+                     "Refused (and said, per video, before anything is moved): a video not in the triage queue (see --from-resegmentation), a crystallized one, one the watcher is working on, one open "
                      "in a review window, one whose cuts a person set or confirmed or whose reach, outcome or assignment file holds a person's mark, and any video on a "
                      "machine that would refuse the run (its role, a stop request, the one-watcher lock)."))
     ap.add_argument("videos", nargs="*", help="video names")
     ap.add_argument("--list", dest="list_file", help="a text file with one video name per line")
     ap.add_argument("--project", "--group", dest="group", help="every triage video of this project (or cohort)")
     ap.add_argument("--preview", action="store_true", help="only say which videos would be taken back; move nothing")
+    ap.add_argument("--from-resegmentation", action="store_true",
+                    help=("also take NAMED videos that wait in the re-segmentation queue, when no person has worked on them there (no cuts, confirmation, answer, note, "
+                          "clear, claim or change in the last 30 minutes) and they were sent there by \"Escalate: bad segmentation\", a failed segmentation or cuts too "
+                          "close together; the reason they were there is kept in a file beside the video. --project still takes triage videos only"))
     args = ap.parse_args(argv)
     ids: List[str] = list(args.videos)
     if args.list_file:
@@ -334,7 +580,7 @@ def main(argv=None) -> int:
         print("[NOT DONE] no video was named: give video names, --list FILE or --project NAME (nothing in the triage queue matched)")
         return 1
     bad = 0
-    for rec in rerun_from_segmentation(ids, progress=None, preview=args.preview):
+    for rec in rerun_from_segmentation(ids, progress=None, preview=args.preview, from_resegmentation=args.from_resegmentation):
         print(_ascii(summary_line(rec)))
         if rec["did"] == "refused" or (rec.get("run") or {}).get("error"):
             bad += 1

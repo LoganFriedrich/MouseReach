@@ -2013,26 +2013,27 @@ It runs on the processing machine or on a single machine (`watcher.mode`
 
 ### `mousereach-rerun-from-segmentation`
 
-*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab). Written by hand; a regenerated file must keep it.*
+*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue that no person has worked on. Written by hand; a regenerated file must keep it.*
 
 ```
 usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
                                           [--project GROUP] [--preview]
+                                          [--from-resegmentation]
                                           [videos ...]
 
 Take videos that wait in the TRIAGE queue back and run them again from the
-segmentation step: the trial segmenter (3.0.0) cuts them again, then reach detection,
-outcomes, reach assignment, the quality check, the hand-score check and the
-review gate run, and each video ends filed or in a queue again. Answers a
-person already gave stay with the pellets their frames fall in; an answer
-whose frames no longer fall in one stretch is kept on record and its pellet is
-asked again. With a watcher running on this machine the videos are queued for
-it; without one they are run now, by hand. Refused (and said, per video, before
-anything is moved): a video not in the triage queue, a crystallized one, one
-the watcher is working on, one open in a review window, one whose cuts a person
-set or confirmed or whose reach, outcome or assignment file holds a person's
-mark, and any video on a machine that would refuse the run (its role, a stop
-request, the one-watcher lock).
+segmentation step: the trial segmenter (3.0.0) cuts them again, then reach
+detection, outcomes, reach assignment, the quality check, the hand-score check
+and the review gate run, and each video ends filed or in a queue again.
+Answers a person already gave stay with the pellets their frames fall in; an
+answer whose frames no longer fall in one stretch is kept on record and its
+pellet is asked again. With a watcher running on this machine the videos are
+queued for it; without one they are run now, by hand. Refused (and said, per
+video, before anything is moved): a video not in the triage queue (see --from-
+resegmentation), a crystallized one, one the watcher is working on, one open
+in a review window, one whose cuts a person set or confirmed or whose reach,
+outcome or assignment file holds a person's mark, and any video on a machine
+that would refuse the run (its role, a stop request, the one-watcher lock).
 
 positional arguments:
   videos                video names
@@ -2044,10 +2045,28 @@ options:
                         every triage video of this project (or cohort)
   --preview             only say which videos would be taken back; move
                         nothing
+  --from-resegmentation
+                        also take NAMED videos that wait in the re-
+                        segmentation queue, when no person has worked on them
+                        there (no cuts, confirmation, answer, note, clear,
+                        claim or change in the last 30 minutes) and they were
+                        sent there by "Escalate: bad segmentation", a failed
+                        segmentation or cuts too close together; the reason
+                        they were there is kept in a file beside the video.
+                        --project still takes triage videos only
 ```
 
 One line is printed per video (`[OK]` or `[NOT DONE]`, then what was done or why not); the exit code is 1 when any video was refused. The take-back is the
 return scan's own (`watcher/review_return.py`), the run by hand is `mousereach-run-videos`' own.
+
+`--from-resegmentation` is off unless given; without it a video in the re-segmentation queue is refused as before. With it, a NAMED video there (`--project`
+still lists triage videos only) is taken back the same way when the reason it was sent there is one a new cut answers ("Escalate: bad segmentation", with or
+without the reviewer's note; `segmentation_failed`; cuts too close for a pellet to be answered) and no person has worked on it there. It stays in the queue, with
+the reason said, when its bundle holds a person's file (cuts set or confirmed by hand, a clear, an earlier clear set aside, ground truth, any unknown file), any
+copy of its review holds an answer, an "uncertain" call, a note, a segment-number correction, an ignore window or a recheck request, a review window or a mover
+holds it, a file in it changed in the last 30 minutes, it also has a folder in the triage queue, or the trial segmenter already cut it. Before the take-back the
+queue's reason is copied into `<video>_reason_before_rerun_<time>.json` beside the video; that file goes with it into Processing and on to the next queue or the
+filed folder, and the review windows show it. `--preview` says per video what would happen.
 
 A video is named by a file (any copy of it: the name is what counts) or by its
 name alone, for example `mousereach-run-videos 20250704_ABC0101_P1`.
