@@ -1156,7 +1156,8 @@ class WatcherDB:
 
     @_retry_network_errors
     def force_state(self, video_id: str, new_state: str, reason: str = None,
-                    unlock_crystallized: bool = False, **kwargs):
+                    unlock_crystallized: bool = False, log_level: int = logging.WARNING,
+                    **kwargs):
         """
         Set video state directly, bypassing transition validation.
 
@@ -1165,7 +1166,8 @@ class WatcherDB:
         where this node adopts another node's state, and to unlock 'crystallized'.
 
         This is a deliberate escape hatch from the state machine, so every use is
-        logged at WARNING with the transition it bypassed and why. Without that,
+        logged (at WARNING unless ``log_level`` says otherwise) with the
+        transition it bypassed and why. Without that,
         a bypass is indistinguishable from a legal transition after the fact --
         and the state machine's guarantees are only as good as the visibility of
         the things that skip it.
@@ -1177,6 +1179,12 @@ class WatcherDB:
             unlock_crystallized: True only for the unlock command
                 (pipeline.versions.uncrystallize). Without it a crystallized
                 row is never moved to another state: CrystallizedError.
+            log_level: the level of the line that records the bypass;
+                WARNING unless the caller's move is a routine one that
+                happens for every video (the posed-folder scan registering a
+                newly posed video at 'dlc_complete'). WHY: those were most of
+                the watcher's warnings and buried the real ones; the line is
+                still written, at INFO.
             **kwargs: Additional fields to update
         """
         # Reaching 'archived' ends whatever went wrong before: the row's
@@ -1254,7 +1262,8 @@ class WatcherDB:
             # Make the bypass visible. If this transition would have been legal
             # anyway, say so -- that distinguishes "force_state used where
             # update_state would have done" from a genuine override.
-            logger.warning(
+            logger.log(
+                log_level,
                 "force_state: %s %s -> %s (bypassed validation%s)%s",
                 video_id, current_state, new_state,
                 "; transition was legal anyway" if legal else "",

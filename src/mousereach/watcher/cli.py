@@ -77,10 +77,26 @@ def setup_logging(log_dir: Path, verbose: bool = False, quiet: bool = False):
     # Format
     formatter = logging.Formatter('%(asctime)s %(levelname)-8s %(name)s - %(message)s')
 
-    # Console handler
+    # Console handler. When the output is not a terminal -- the watcher run
+    # hidden with its output appended to a file -- it carries warnings and
+    # errors only. WHY: that file is held open by whatever started the
+    # watcher, so nothing in here can rotate it, and with every INFO line in
+    # it it grew without end (hundreds of MB) as a second, never-trimmed copy
+    # of watcher.log. The full record is watcher.log below, rotated; the file
+    # keeps what a person looks for there (start-up messages, warnings,
+    # errors, a crash's traceback).
+    console_level = level
+    try:
+        redirected = not sys.stdout.isatty()
+    except Exception:
+        redirected = False
+    if redirected and console_level < logging.WARNING:
+        console_level = logging.WARNING
+        print(f"[log] this output carries warnings and errors only; the full log "
+              f"is {log_file} (kept in 10 MB parts, the last 5)")
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setFormatter(formatter)
-    console_handler.setLevel(level)
+    console_handler.setLevel(console_level)
 
     # File handler (rotating, 10MB max, keep 5 backups)
     file_handler = RotatingFileHandler(

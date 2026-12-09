@@ -779,7 +779,7 @@ class WatcherStateManager:
                                f"files are in the posed folder, taken in again "
                                f"(automatic try {tries + 1})",
                         dlc_output_path=str(chosen), current_path=str(mp4_path),
-                        error_message=None)
+                        error_message=None, log_level=logging.INFO)
                     self.db.log_step(video_id, 'intake', 'retry',
                                      message=f"taken in again after a failure: {message}")
                     newly_registered.append(video_id)
@@ -799,7 +799,7 @@ class WatcherStateManager:
                         reason="its posed files are all in the posed folder now; "
                                "taken in again",
                         dlc_output_path=str(chosen), current_path=str(mp4_path),
-                        error_message=None)
+                        error_message=None, log_level=logging.INFO)
                     newly_registered.append(video_id)
                     logger.info(f"{video_id}: its posed files are back in the posed "
                                 f"folder; ready for intake again")
@@ -846,7 +846,10 @@ class WatcherStateManager:
                     video_id, 'dlc_complete',
                     reason="posed on another machine; found in the posed folder",
                     dlc_output_path=str(h5_path),
-                    current_path=str(mp4_path)
+                    current_path=str(mp4_path),
+                    # Routine: every posed video arrives this way (force_state
+                    # says why the level can be lowered).
+                    log_level=logging.INFO,
                 )
 
                 newly_registered.append(video_id)

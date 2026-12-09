@@ -2538,6 +2538,36 @@ scan acts on nothing; its bound on the number of scans counts ten per scan.
 Tests: `tests/test_review_return_time_budget.py`; the cap of ten with the time
 budget spent is pinned in `tests/test_run_chosen_takes_back_one_finished_review.py`.
 
+## routine lines are not warnings; output sent to a file is warnings only
+
+**What it is.** The watcher writes its log twice: to `watcher.log` in its log
+folder (every line, DEBUG and up, in 10 MB parts of which the last 5 are kept)
+and to its standard output (INFO and up, or as `--verbose` / `--quiet` say).
+
+  * When standard output is not a terminal -- the watcher started hidden with its
+    output appended to a file -- that output now carries WARNING and up only
+    (`--quiet` keeps it at ERROR), and the first line printed says so and names
+    `watcher.log`. A watcher in a console window prints as before.
+  * Two routine events are logged at INFO, no longer at WARNING: the posed-folder
+    scan registering a newly posed video (`force_state ... discovered ->
+    dlc_complete`; `WatcherDB.force_state` has a `log_level` for such callers,
+    every other bypass is still a WARNING), the scan bringing a parked or failed
+    row back to intake, and "Re-segmentation queue: ... is cleared but not
+    re-segmented" (named again for the same videos after every start).
+
+**Why.** Of the watcher's warnings most were these routine lines, so the few real
+faults (a locked shared database) were buried. And a file that a start script
+appends the output to is held open by that script, so nothing inside the watcher
+can rotate it; with every INFO line in it, it grew without end as a second copy of
+`watcher.log`. Its contents now are what a person looks for there: start-up
+messages, warnings, errors and a crash's traceback.
+
+**What does not change.** `watcher.log` holds everything, as before. The existing
+output file is not touched; whoever starts the watcher still decides where its
+output goes. Rotating that file itself needs the start script to do it.
+
+Tests: `tests/test_routine_lines_are_not_warnings.py`.
+
 ## the scan steps look at what changed
 
 **What was slow.** On a processing server with large review queues the scan between two drains

@@ -3256,8 +3256,12 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                 if not ok:
                     if stem not in _held_unsegmented_logged:
                         _held_unsegmented_logged.add(stem)
-                        logger.warning("Re-segmentation queue: %s is cleared but %s",
-                                       stem, why)
+                        # INFO, not WARNING: a review a person has not finished
+                        # is a normal state of the queue, and the same videos
+                        # were named again after every start, burying the
+                        # warnings that need someone.
+                        logger.info("Re-segmentation queue: %s is cleared but %s",
+                                    stem, why)
                     _say(stem, lambda: f"its review is not finished: it is released, but {why}")
                     continue
             if _return_backing_off(stem):
