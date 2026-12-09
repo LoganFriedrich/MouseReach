@@ -585,7 +585,10 @@ def _against_sheets(rows, files, project, cohort, sheet) -> Summary:
 # choosing a project needs no new count), the choices themselves, and when the
 # count was made. The per-video table is not saved.
 #
-# One file per machine, in the processing root (next to the other cache files).
+# One file per processing root (next to the other cache files). A machine's
+# processing root is its own local disk, so that is one file per machine; where
+# a processing root is shared, everyone using it reads and writes the same file
+# and the newest count wins.
 # A missing file, an unreadable one or one from another format is simply no
 # saved count: one line in the log, nothing on the screen.
 
@@ -652,9 +655,18 @@ def save_counts(path, counted_at: float, catalog: Mapping, summaries: Mapping[st
             "summaries": dict(summaries)}
     import threading
     tmp = path.with_name("%s.%d.tmp" % (path.name, threading.get_ident()))   # one per writer
-    with open(tmp, "w", encoding="utf-8") as fh:
-        _json.dump(data, fh)
-    _os.replace(str(tmp), str(path))
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            _json.dump(data, fh)
+        _os.replace(str(tmp), str(path))
+    except BaseException:
+        # A save that fails (the file belongs to another login, the folder is
+        # full) leaves nothing behind.
+        try:
+            _os.remove(str(tmp))
+        except OSError:
+            pass
+        raise
 
 
 @dataclass
@@ -665,6 +677,20 @@ class SavedCounts:
 
     def summary_for(self, project: Optional[str], cohort: Optional[str]) -> Optional["Summary"]:
         return self.summaries.get(filter_key(project, cohort))
+
+
+def _sane_time(value) -> float:
+    """A saved count's time, or ValueError: a number that is finite, after the
+    year 2001 and no more than a day ahead of now. Anything else makes the file
+    count as unreadable, so the time can always be shown."""
+    import math
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("counted_at is not a time: %r" % (value,))
+    value = float(value)
+    if not math.isfinite(value) or not (1e9 <= value <= _time.time() + 86400):
+        raise ValueError("counted_at is not a sane time: %r" % (value,))
+    _time.localtime(value)                  # raises if the platform cannot show it
+    return value
 
 
 def load_counts(path) -> Optional[SavedCounts]:
@@ -686,7 +712,8 @@ def load_counts(path) -> Optional[SavedCounts]:
         summaries = {k: summary_from_dict(v) for k, v in data["summaries"].items()}
         if filter_key(None, None) not in summaries:
             raise ValueError("no summary for All")
-        return SavedCounts(float(data["counted_at"]),
+        counted_at = _sane_time(data["counted_at"])
+        return SavedCounts(counted_at,
                            {p: dict(c) for p, c in data["catalog"].items()}, summaries)
     except Exception as e:
         _log.warning("saved dashboard count %s could not be used (%s); ignored", path, e)

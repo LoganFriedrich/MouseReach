@@ -2036,8 +2036,11 @@ Test: `tests/test_dashboard_summary_matches_table.py` (one small tree, the real
 scan, the real window).
 
 **The last count is kept.** Every finished count is saved in one small file in
-this machine's processing root, `dashboard_counts.json` (written whole to a
-temporary file and renamed, so a reader never sees half of it). It holds what
+the processing root, `dashboard_counts.json` (written whole to a temporary file
+and renamed, so a reader never sees half of it; a save that fails leaves no
+temporary file behind). It is one file per processing root: a machine's own
+when the processing root is its local disk, and shared by everyone who uses it
+where the processing root is shared (the newest count wins). It holds what
 the summary table and its status line show: the summary for All, for each
 project and for each project's cohorts (so choosing a project needs no new
 count), those choices, and the time of the count; not the per-video table. At
@@ -2048,7 +2051,9 @@ allows it (a processing server or a single machine); on any other role it shows
 the saved numbers with that time and the Count button. A count made now
 replaces them and the line says "Counted at HH:MM"; a failed count says
 "Count failed (showing HH:MM numbers)" with the reason as its tooltip. With no
-file yet, a file that cannot be read, or one from another format, the dashboard
+file yet, a file that cannot be read, one from another format, or one whose
+time is not a sane time (not a number, not finite, before 2001, more than a
+day ahead), the dashboard
 behaves as before ("Counting..." or "Not counted") and says so once in the log;
 the bad file is replaced by the next count (`summary.save_counts`,
 `summary.load_counts`; tests: `tests/test_dashboard_shows_the_last_count.py`).
