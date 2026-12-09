@@ -2035,6 +2035,24 @@ slow; "Stopped: in the Failed folder" counts only what the Failed folder holds.
 Test: `tests/test_dashboard_summary_matches_table.py` (one small tree, the real
 scan, the real window).
 
+**The last count is kept.** Every finished count is saved in one small file in
+this machine's processing root, `dashboard_counts.json` (written whole to a
+temporary file and renamed, so a reader never sees half of it). It holds what
+the summary table and its status line show: the summary for All, for each
+project and for each project's cohorts (so choosing a project needs no new
+count), those choices, and the time of the count; not the per-video table. At
+launch the dashboard shows the saved numbers at once, with "Saved count, as of
+HH:MM" (the date too when it is not today) on its status line for as long as
+they are on show, and counts again in the background where the machine's role
+allows it (a processing server or a single machine); on any other role it shows
+the saved numbers with that time and the Count button. A count made now
+replaces them and the line says "Counted at HH:MM"; a failed count says
+"Count failed (showing HH:MM numbers)" with the reason as its tooltip. With no
+file yet, a file that cannot be read, or one from another format, the dashboard
+behaves as before ("Counting..." or "Not counted") and says so once in the log;
+the bad file is replaced by the next count (`summary.save_counts`,
+`summary.load_counts`; tests: `tests/test_dashboard_shows_the_last_count.py`).
+
 **Against the tracking sheets.** The rows always count every video found, by
 place, each video in exactly one row. When the lab's settings name a hand-scores
 file (`hand_scores.path`, written by the database tool from the sheets), ONE

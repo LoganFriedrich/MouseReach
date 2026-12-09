@@ -55,7 +55,9 @@ KEY DESIGN DECISIONS
    imports its tool's modules and does its start-up reads (folder scans, queue
    counts, version and settings files) -- the first time it is shown. A tab
    that cannot be built says why in its place. The dashboard is drawn at once
-   with "counting..." in its table; it counts the pipeline folders on a worker
+   with the numbers of the last count made on this machine ("as of HH:MM", kept
+   in dashboard_counts.json in the processing root) or, with none saved,
+   "counting..." in its table; it counts the pipeline folders on a worker
    thread and fills the numbers in when that finishes (a failed count says so,
    with the reason as a tooltip), so the window is usable while it counts. Only
    a processing server or a single machine counts by itself: on a graphics-card

@@ -77,6 +77,8 @@ def rig(tmp_path, monkeypatch):
             sip.delete(leftover)
     from mousereach.config import Paths
     monkeypatch.setattr(Paths, "NAS_ROOT", tmp_path, raising=False)
+    monkeypatch.setattr(Paths, "PROCESSING_ROOT", tmp_path / "proc", raising=False)
+    (tmp_path / "proc").mkdir(exist_ok=True)       # where the last count is kept
     import mousereach.dashboard.widget as w
     from mousereach.dashboard import summary as sm
     adapter = SlowAdapter()
