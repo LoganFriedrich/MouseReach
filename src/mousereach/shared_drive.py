@@ -342,9 +342,13 @@ def remember_origin(nas_root) -> Optional[str]:
     if p is None or learned_remote(drive) == remote:
         return remote
     try:
-        p.write_text(json.dumps({"drive": drive, "remote": remote,
-                                 "noted_at": datetime.now().isoformat(timespec="seconds")},
-                                indent=2) + "\n", encoding="ascii")
+        # Replaced in one step: several processes (the watcher's pipeline
+        # lanes) may note it at once, and a reader must never meet it half
+        # written.
+        from mousereach.pipeline.fsutil import write_text_atomic
+        write_text_atomic(p, json.dumps({"drive": drive, "remote": remote,
+                                         "noted_at": datetime.now().isoformat(timespec="seconds")},
+                                        indent=2) + "\n", encoding="ascii")
     except Exception as e:
         logger.debug("could not note the shared drive's origin: %s", e)
     return remote
