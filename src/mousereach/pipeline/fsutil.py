@@ -604,7 +604,13 @@ def _find_by_prefix(directory, prefix):
     invalid = ctypes.c_void_p(-1).value
     # FindExInfoBasic (1): no short names; FindExSearchNameMatch (0);
     # FIND_FIRST_EX_LARGE_FETCH (2).
-    handle = first(os.path.join(folder, literal + "*"), 1, ctypes.byref(data), 0, None, 2)
+    pattern = os.path.join(folder, literal + "*")
+    if len(pattern) >= 260:
+        # Over the classic path limit the name request can fail where the plain
+        # listing of the folder (its path plus "\*.*") still works, depending on
+        # whether this machine allows long paths; let the whole listing answer.
+        return None
+    handle = first(pattern, 1, ctypes.byref(data), 0, None, 2)
     if handle is None or handle == invalid:
         # "No file matches" in a folder that exists: nothing found. Any other
         # failure (no such folder, not a folder, no access, ...) is left to the
