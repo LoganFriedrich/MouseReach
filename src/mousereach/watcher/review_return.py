@@ -254,8 +254,15 @@ def _bundles(queue_root: Optional[Path]) -> List[Path]:
     # segments file -- read as seg_failed and got divert-retried forever).
     if not queue_root or not Path(queue_root).exists():
         return []
-    found = [d for d in Path(queue_root).iterdir()
-             if d.is_dir() and not d.name.startswith(".")]
+    # One listing that carries each entry's type (os.scandir), not a listing
+    # and then one question per entry (Path.iterdir + is_dir). WHY: on the
+    # share the per-entry question cost about 6 s for a triage queue of a few
+    # thousand bundles, on every scan, for an answer the listing already has.
+    # Same answer: DirEntry.is_dir follows links exactly as Path.is_dir does.
+    root = Path(queue_root)
+    with os.scandir(root) as entries:
+        found = [root / e.name for e in entries
+                 if not e.name.startswith(".") and e.is_dir()]
     # Only a bounded number of these re-enter the pipeline per scan
     # (MAX_RETURNS_PER_SCAN), so WHICH ones is a real decision, not a detail:
     # raw directory order returned whatever the filesystem happened to list
@@ -1625,6 +1632,53 @@ def _other_open_flags(out: dict) -> bool:
                for s in out.get("segments") or [])
 
 
+def _quiet_for_bench(signature: tuple) -> bool:
+    """True when none of the bundle's files changed for BENCH_RECHECK_QUIET_S
+    (by this machine's clock against the share's file times, as it always
+    was): only then is it compared again with the hand scores."""
+    return bool(signature) and max(m for _, _, m in signature) <= (
+        time.time() - BENCH_RECHECK_QUIET_S) * 1e9
+
+
+# The hand-score settings and the scores files' stamp, read ONCE per scan
+# (_scores_for_this_scan). Holds {"value": (path, stamp)} or {"error": exc}
+# while a scan runs; None outside one.
+_scan_scores: Optional[dict] = None
+
+
+def _scores_for_this_scan():
+    """``(scores file path or None, hand_scores.scores_pair_stamp())`` -- read
+    once per scan and the same answer given to every bundle of it; read fresh
+    when called outside a scan. Raises what hand_scores.settings raises (the
+    same error for every bundle of the scan).
+
+    WHY once per scan: both read the user's and the lab's settings files, the
+    lab's on the share, and the stamp looks at two more files there -- about
+    50 ms a bundle, which for a triage queue of a few thousand bundles was most
+    of every return scan (about three minutes of a warm pass). Between two
+    bundles of one scan the answer does not change in any way that matters: a
+    scores file imported while a scan runs is seen by the next scan, two
+    minutes later, exactly as one imported just after it ends."""
+    from mousereach.watcher import hand_scores
+
+    def read():
+        path = (hand_scores.settings() or {}).get("path")
+        return path, (hand_scores.scores_pair_stamp() if path else None)
+
+    memo = _scan_scores
+    if memo is None:
+        return read()
+    if "error" in memo:
+        raise memo["error"]
+    if "value" not in memo:
+        try:
+            memo["value"] = read()
+        except Exception as err:
+            memo["error"] = err
+            raise
+    return memo["value"]
+
+
 def bench_recheck(bundle: Path, stem: str, signature: tuple, st=None):
     """Compare a triage bundle that is there over its hand scores with the hand
     scores AS THEY ARE NOW, with the pipeline's own check (hand_scores.check,
@@ -1656,13 +1710,11 @@ def bench_recheck(bundle: Path, stem: str, signature: tuple, st=None):
           questions are all answered then leaves by the ordinary return.
     Only after BENCH_RECHECK_QUIET_S with no change to the bundle."""
     try:
-        if not signature or max(m for _, _, m in signature) > (
-                time.time() - BENCH_RECHECK_QUIET_S) * 1e9:
+        if not _quiet_for_bench(signature):
             return BENCH_NOTHING
-        from mousereach.watcher import hand_scores
-        if not (hand_scores.settings() or {}).get("path"):
+        path, stamp = _scores_for_this_scan()
+        if not path:
             return BENCH_NOTHING
-        stamp = hand_scores.scores_pair_stamp()
         key = (signature, stamp, _durable_signature(stem))
         hit = _bench_cache.get(str(bundle))
         if hit is not None and hit[0] == key:
@@ -2539,7 +2591,8 @@ def _return_refused_says(stem: str) -> str:
 def scan_review_queues(db, processing_dir: Path,
                        limit: int = MAX_RETURNS_PER_SCAN, *,
                        only=None, said: Optional[Dict[str, str]] = None,
-                       cache_path=None, should_stop=None) -> Dict[str, int]:
+                       cache_path=None, should_stop=None, visit=None,
+                       report: Optional[dict] = None) -> Dict[str, int]:
     """Re-inject human-cleared held bundles, at most ``limit`` per scan.
 
     The remainder are picked up on subsequent cycles, so a deep queue drains
@@ -2586,22 +2639,57 @@ def scan_review_queues(db, processing_dir: Path,
     what the scan did with it or why it stays where it is, in words for the
     person who chose the video. Left None (the automatic watcher), nothing
     is recorded and no sentence is built.
+
+    ``visit`` (keyword): bundle folders (as str) -- the watcher's short pass
+    (watcher/review_return_pace.py) names the bundles that changed since it
+    last looked, plus its share of the rest. The scan then looks at THOSE
+    bundles, in both queues, and passes over every other one BEFORE the
+    budget count, exactly as ``only`` does: what it does to a bundle it looks
+    at is what a scan of the whole queue does to it. Unlike ``only`` it is the
+    watcher's own scan, so the queue-wide upkeep runs as on a whole scan: the
+    caches are pruned against the full listing (taken whole in either case)
+    and the route repair runs on its own interval. None (default): every
+    bundle, as before ``visit`` existed.
+
+    ``report`` (keyword): a dict the caller passes to be told which bundles
+    the scan looked at (``"looked_at"``: a set of bundle folders, as str) and
+    which of them want looking at again on the next scan although none of
+    their files may change (``"again"``): a return refused or waiting out its
+    back-off, a claim another process held, a folder that could not be read,
+    a hand-score recheck that waits for the bundle to be quiet, a quality
+    re-check the time budget did not reach. A bundle passed over (``visit``,
+    ``only``), deferred by the budget, or not reached because of a stop is in
+    neither. Nothing else about the scan changes.
     """
+    global _scan_scores
     _disk.configure(cache_path, may_save=only is None)
+    _scan_scores = {}
     try:
         return _scan_review_queues(db, processing_dir, limit, only=only, said=said,
-                                   should_stop=should_stop)
+                                   should_stop=should_stop, visit=visit, report=report)
     finally:
+        _scan_scores = None
         _disk.release()         # writes what this scan read, even if it stopped
 
 
 def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
-                        said: Optional[Dict[str, str]], should_stop) -> Dict[str, int]:
+                        said: Optional[Dict[str, str]], should_stop,
+                        visit=None, report: Optional[dict] = None) -> Dict[str, int]:
     """The scan itself; scan_review_queues says what it does."""
     summary = {"triage_returned": 0, "deep_returned": 0, "deferred": 0,
                "diverted_to_deep": 0}
     wanted = None if only is None else {str(v) for v in only}
+    visiting = None if visit is None else {str(b) for b in visit}
+    looked_at: set = set()
+    again: set = set()
+    if report is not None:
+        report["looked_at"], report["again"] = looked_at, again
     stopped = False
+
+    def _again(bundle):
+        # Look at this bundle on the next scan too (``report``): something
+        # other than its files may let it move then.
+        again.add(str(bundle))
 
     def _stopping() -> bool:
         if should_stop is None:
@@ -2646,6 +2734,8 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
             summary["superseded_retired"] = summary.get("superseded_retired", 0) + 1
             logger.info("Return scan: %s %s bundle cleared as a leftover: %s",
                         stem, queue, why)
+        else:
+            _again(bundle)          # "left for the next scan"
         return True
 
     # TRIAGE: every triaged element resolved (and segmentation sound).
@@ -2658,6 +2748,8 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
     listed_bundles = {str(b) for b in triage_bundles}
     if wanted is not None:
         triage_bundles = [b for b in triage_bundles if b.name in wanted]
+    if visiting is not None:
+        triage_bundles = [b for b in triage_bundles if str(b) in visiting]
     triage_states = _states(triage_bundles)
     from .review_routing import deep_review_stems
     deep_stems = deep_review_stems()
@@ -2673,9 +2765,14 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
             summary["deferred"] += 1
             continue
         stem = bundle.name
+        looked_at.add(str(bundle))
         try:
             signature = _bundle_signature(bundle)
             triage_signatures[str(bundle)] = signature
+            if signature and not _quiet_for_bench(signature):
+                # Changed in the last BENCH_RECHECK_QUIET_S: once it is quiet
+                # it is compared with the hand scores, without a file changing.
+                _again(bundle)
             if any(name == LEFT_NOTE for name, _, _ in signature):
                 # A leftover kept for a person (review_routing.clear_leftover):
                 # not a bundle, never returned, diverted or cleared again here.
@@ -2694,6 +2791,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                 # state -- but only once it is past EMPTY_DIR_GRACE_SECONDS:
                 # a young empty folder may be a route still filling it.
                 if _younger_than_grace(bundle):
+                    _again(bundle)      # residue once it is older
                     logger.debug("Return scan: %s is an empty dir younger than "
                                  "%d s; left alone (may be mid-route)",
                                  stem, EMPTY_DIR_GRACE_SECONDS)
@@ -2707,9 +2805,12 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                     summary["empty_retired"] = summary.get("empty_retired", 0) + 1
                     logger.info("Return scan: %s is an EMPTY dir, not a "
                                 "bundle; removed", stem)
+                else:
+                    _again(bundle)
                 _say(stem, lambda: "its triage folder was empty: there was no review in it")
                 continue
         except OSError:
+            _again(bundle)
             _say(stem, lambda: "its triage folder could not be read")
             continue
         if _retire_if_superseded(bundle, stem, triage_states.get(stem), signature,
@@ -2720,6 +2821,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
         try:
             st = _cached_triage_status(bundle, stem, signature)
         except Exception as err:
+            _again(bundle)
             logger.warning('%s: could not read its review status, so it was skipped this scan: %s', stem, err)
             _say(stem, lambda err=err: f"its review status could not be read ({err})")
             continue
@@ -2784,6 +2886,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                         logger.info("Return scan: %s triage copy is a byte-identical "
                                     "leftover of its deep review bundle; deleted", stem)
                         continue
+                    _again(bundle)      # a leftover not deleted this time
                 if stem not in _both_queues_logged:
                     _both_queues_logged.add(stem)
                     logger.warning(
@@ -2824,6 +2927,8 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                         "Return scan: %s triage bundle is STALE (video is now "
                         "'%s'); cleared as a leftover instead of diverting",
                         stem, cur_state)
+                else:
+                    _again(bundle)
                 _say(stem, lambda: f"its triage folder is a leftover of an earlier run (the "
                            f"video is now '{cur_state}'), not a review waiting")
                 continue
@@ -2847,6 +2952,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                            "re-segmentation queue (Open Re-segmentation on the Review "
                            "Queues tab), where this scan moves it")
                 if not _claim_return(stem):
+                    _again(bundle)
                     continue
                 try:
                     from .review_gate import route_to_queue
@@ -2861,6 +2967,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                         "Return scan: %s diverted triage -> deep review "
                         "(segmentation failed; no triage route out)", stem)
                 except Exception as e:
+                    _again(bundle)
                     logger.error("Return scan: could not divert %s to deep "
                                  "review: %s", stem, e)
                 finally:
@@ -2878,6 +2985,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                        "re-segmentation queue (Open Re-segmentation on the Review "
                        "Queues tab), where this scan moves it")
             if not _claim_return(stem):
+                _again(bundle)
                 continue
             try:
                 from .review_gate import route_to_queue
@@ -2890,6 +2998,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                             "%s too short to be a pellet; the cuts need fixing)",
                             stem, short)
             except Exception as e:
+                _again(bundle)
                 logger.error("Return scan: could not divert %s to deep review: %s",
                              stem, e)
             finally:
@@ -2907,6 +3016,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                        "belongs in the re-segmentation queue (Open Re-segmentation on "
                        "the Review Queues tab), where this scan moves it")
             if not _claim_return(stem):
+                _again(bundle)
                 continue
             try:
                 from .review_gate import route_to_queue
@@ -2919,6 +3029,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                             "names a causal reach outside its pellet: %s)",
                             stem, sorted(st.reach_outside))
             except Exception as e:
+                _again(bundle)
                 logger.error("Return scan: could not divert %s to deep review: %s",
                              stem, e)
             finally:
@@ -2932,6 +3043,8 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
         # review file travels with it and no answer is lost; the pipeline's
         # hand-score check runs again on the return and holds or passes it
         # (orchestrator._hand_score_precheck).
+        if _return_backing_off(stem):
+            _again(bundle)      # tried again once its back-off is over
         bench = (bench_recheck(bundle, stem, signature, st)
                  if not st.seg_failed and not _return_backing_off(stem) else BENCH_NOTHING)
         if bench in (BENCH_LABEL_MISMATCH, BENCH_RELEASE):
@@ -2950,9 +3063,11 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                             if bench == BENCH_LABEL_MISMATCH else
                             "it now agrees with the corrected hand scores")
             else:
+                _again(bundle)
                 _say(stem, lambda: _return_refused_says(stem))
             continue
         if bench == BENCH_REFRESHED:
+            _again(bundle)
             summary["bench_refreshed"] = summary.get("bench_refreshed", 0) + 1
             _say(stem, lambda: "its review is not finished: its questions were just rebuilt "
                        "from the corrected hand scores. Open it again in Triage Review")
@@ -3000,6 +3115,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
             # whose frames moved are void and asked again
             # (causal_review_io.answer_survives_recut).
             if not _claim_return(stem):
+                _again(bundle)
                 continue
             try:
                 from .review_gate import route_to_queue
@@ -3015,6 +3131,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                     "Return scan: %s diverted triage -> deep review; reviewer "
                     "corrected segment number(s) %s", stem, sorted(st.seg_corrected))
             except Exception as e:
+                _again(bundle)
                 logger.error("Return scan: could not divert %s to deep review: %s",
                              stem, e)
             finally:
@@ -3028,6 +3145,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
             summary["triage_returned"] += 1
             _say(stem, lambda: TAKEN_BACK_SAYS)
         else:
+            _again(bundle)
             _say(stem, lambda: _return_refused_says(stem))
     # Queue-wide upkeep, only on an unfiltered scan (docstring, ``only``): a
     # filtered call saw one video's bundle, so pruning by what it saw would
@@ -3069,6 +3187,8 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
     deep_bundles = _bundles(Paths.DEEP_REVIEW)
     if wanted is not None:
         deep_bundles = [b for b in deep_bundles if b.name in wanted]
+    if visiting is not None:
+        deep_bundles = [b for b in deep_bundles if str(b) in visiting]
     deep_states = _states(deep_bundles)
     for bundle in deep_bundles:
         if _stopping():             # between bundles, as in the triage loop
@@ -3080,6 +3200,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
             summary["deferred"] += 1
             continue
         stem = bundle.name
+        looked_at.add(str(bundle))
         # A leftover kept for a person (review_routing.clear_leftover) is not a
         # bundle: never returned or released.
         if (bundle / LEFT_NOTE).exists():
@@ -3104,6 +3225,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                     _say(stem, lambda: f"its review is not finished: it is released, but {why}")
                     continue
             if _return_backing_off(stem):
+                _again(bundle)
                 _say(stem, lambda: _return_refused_says(stem) + " (refused earlier; it is tried "
                            "again within the hour, or at the next press of a Run button)")
             elif _return_to_processing(
@@ -3111,6 +3233,7 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
                 summary["deep_returned"] += 1
                 _say(stem, lambda: TAKEN_BACK_SAYS)
             else:
+                _again(bundle)
                 _say(stem, lambda: _return_refused_says(stem))
             continue
         _say(stem, lambda: NOT_RELEASED_SAYS)
@@ -3129,10 +3252,12 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
         # the work loop.
         if (summary["qc_released"] >= limit or _return_backing_off(stem)
                 or time.monotonic() > recheck_deadline):
+            _again(bundle)          # its re-check waits for a later scan
             continue
         try:
             signature = _bundle_signature(bundle)
         except OSError:
+            _again(bundle)
             continue
         # An Easy or Flat video is never held (review_gate), so a
         # machine-made hold on one -- a quality flag or a failed segmentation
@@ -3153,6 +3278,8 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
             summary["qc_released"] += 1
             _say(stem, lambda: "its quality hold was lifted by the current check; it is back "
                        "in the posed folder for a fresh run")
+        elif lifted:
+            _again(bundle)          # lifted, but the release did not happen
 
     if (summary["triage_returned"] or summary["deep_returned"]
             or summary["diverted_to_deep"] or summary["qc_released"]):
