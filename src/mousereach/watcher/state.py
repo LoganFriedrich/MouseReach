@@ -738,6 +738,15 @@ class WatcherStateManager:
             # the row would come back only through the re-pose adoption, as a re-run
             # of a filed video in the lowest-priority bucket.
             row = self.db.get_video(video_id)
+            # A row left at 'discovered' is a registration below that did not
+            # finish: the row was written but the move to 'dlc_complete' (a
+            # second write) failed, or the watcher stopped between the two.
+            # Nothing else picks such a row up, so it is registered again here
+            # (register_video keeps the existing row; the move is made now).
+            if row is not None and row.get('state') == 'discovered':
+                logger.info(f"{video_id}: its registration from the posed folder did "
+                            f"not finish (left at 'discovered'); finishing it now")
+                row = None
             if row is not None:
                 message = row.get('error_message') or ''
                 missed = (row.get('state') == 'unresolvable'

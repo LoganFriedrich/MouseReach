@@ -2568,6 +2568,20 @@ output goes. Rotating that file itself needs the start script to do it.
 
 Tests: `tests/test_routine_lines_are_not_warnings.py`.
 
+## a posed video's registration left half-way is finished by the next scan
+
+**What it is.** The posed-folder scan registers a newly posed video in two writes:
+the row (state 'discovered'), then the move to 'dlc_complete'. If the second failed
+(a locked database) or the watcher stopped between them, the row stayed at
+'discovered', and every later scan skipped it as a video it already knew: nothing
+picked it up. Now the scan treats a row at 'discovered' whose posed video and pose
+are in the posed folder as a registration that did not finish, and finishes it
+(the row is kept; the move is made; the log says "its registration from the posed
+folder did not finish (left at 'discovered'); finishing it now"). Rows in any other
+state are left as before.
+
+Tests: `tests/test_posed_registration_left_half_done_is_finished.py`.
+
 ## the scan steps look at what changed
 
 **What was slow.** On a processing server with large review queues the scan between two drains
