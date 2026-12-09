@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -185,7 +185,8 @@ def resolved_segments(review_doc: Optional[Dict[str, Any]],
 
 
 def gt_resolved_segments(video_id: str, extra_dirs=(), current_segments=None,
-                         human_segmentation: Optional[bool] = None) -> "tuple[bool, Set[int]]":
+                         human_segmentation: Optional[bool] = None,
+                         problems: Optional[list] = None) -> "tuple[bool, Set[int]]":
     """What ground truth has already determined for this video.
 
     GROUND TRUTH IS AN ANSWER. ``evaluate_gate`` has always known that -- it
@@ -224,7 +225,12 @@ def gt_resolved_segments(video_id: str, extra_dirs=(), current_segments=None,
     GT file without its own segmentation, the number is used.
 
     Never raises: no GT, unreadable GT, or a missing index all yield
-    ``(False, set())``, which leaves the previous behaviour exactly as it was."""
+    ``(False, set())``, which leaves the previous behaviour exactly as it was.
+
+    ``problems`` (a list, optional): a ground-truth file that was found but
+    could not be read is added to it as words. WHY: that case answers like "no
+    ground truth", and a caller that remembers the answer (the return scan's
+    status cache, kept on disk) must not remember it as a fact about the video."""
     try:
         from .causal_review_io import (_seg_span, _too_short, find_gt,
                                        gt_outcome_is_answer,
@@ -234,11 +240,13 @@ def gt_resolved_segments(video_id: str, extra_dirs=(), current_segments=None,
         if not p:
             return False, set()
         gt = json.loads(Path(p).read_text(encoding="utf-8"))
-    except Exception:
+    except Exception as err:
+        if problems is not None:
+            problems.append(f"ground truth of {video_id} could not be read ({err})")
         return False, set()
     if current_segments is None:
         for d in extra_dirs:
-            seg_doc = _load(Path(d), f"{video_id}_segments.json") if d else None
+            seg_doc = _load(Path(d), f"{video_id}_segments.json", problems) if d else None
             if seg_doc:
                 current_segments = segments_from_segmentation(seg_doc) or None
                 if human_segmentation is None:
@@ -298,6 +306,46 @@ def unresolved_triaged(
 # Dir-based wrapper
 # ---------------------------------------------------------------------------
 
+def _as_str(x) -> str:
+    if not isinstance(x, str):
+        raise TypeError("not a string")
+    return x
+
+
+def _as_bool(x) -> bool:
+    if not isinstance(x, bool):
+        raise TypeError("not a boolean")
+    return x
+
+
+def _as_int(x) -> int:
+    if isinstance(x, bool) or not isinstance(x, int):
+        raise TypeError("not a whole number")
+    return x
+
+
+def _as_key(x) -> int:
+    """A number written as a JSON object key (always text)."""
+    return int(_as_str(x))
+
+
+def _as_list(x) -> list:
+    if not isinstance(x, list):
+        raise TypeError("not a list")
+    return x
+
+
+def _as_dict(x) -> dict:
+    if not isinstance(x, dict):
+        raise TypeError("not an object")
+    return x
+
+
+def _as_span(x) -> Tuple[int, int]:
+    a, b = _as_list(x)
+    return (_as_int(a), _as_int(b))
+
+
 @dataclass
 class TriageStatus:
     """The full triage/resolution picture for one video."""
@@ -335,6 +383,49 @@ class TriageStatus:
     # causal_review_io.reach_outside_answers). Non-empty means the cuts are in
     # doubt: the video goes to re-segmentation (reach_outside_reason).
     reach_outside: Dict[int, str] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """The status as plain JSON (sets as sorted lists, number keys as
+        text), for a cache kept on disk. ``from_dict`` is its exact inverse.
+        Every field is written: a field added to this class without being
+        added here is caught by tests/test_review_status_cache_on_disk.py."""
+        return {
+            "video_id": self.video_id,
+            "seg_failed": bool(self.seg_failed),
+            "seg_needs_human": [str(x) for x in self.seg_needs_human],
+            "triaged": sorted(self.triaged),
+            "resolved": sorted(self.resolved),
+            "unresolved": sorted(self.unresolved),
+            "seg_corrected": sorted(self.seg_corrected),
+            "seg_human_fixed": bool(self.seg_human_fixed),
+            "too_short": {str(k): [int(a), int(b)]
+                          for k, (a, b) in sorted(self.too_short.items())},
+            "ghost": sorted(self.ghost),
+            "reach_outside": {str(k): str(v) for k, v in sorted(self.reach_outside.items())},
+        }
+
+    @classmethod
+    def from_dict(cls, doc: Dict[str, Any]) -> "TriageStatus":
+        """Inverse of ``to_dict``. RAISES (KeyError, TypeError, ValueError)
+        on anything that is not exactly what ``to_dict`` writes -- a cached
+        entry that does not read back is read again from the bundle, never
+        guessed at."""
+        if set(_as_dict(doc)) != {f.name for f in fields(cls)}:
+            raise ValueError("cached status has other fields than the class")
+        return cls(
+            video_id=_as_str(doc["video_id"]),
+            seg_failed=_as_bool(doc["seg_failed"]),
+            seg_needs_human=[_as_str(x) for x in _as_list(doc["seg_needs_human"])],
+            triaged={_as_int(x) for x in _as_list(doc["triaged"])},
+            resolved={_as_int(x) for x in _as_list(doc["resolved"])},
+            unresolved={_as_int(x) for x in _as_list(doc["unresolved"])},
+            seg_corrected={_as_int(x) for x in _as_list(doc["seg_corrected"])},
+            seg_human_fixed=_as_bool(doc["seg_human_fixed"]),
+            too_short={_as_key(k): _as_span(v) for k, v in _as_dict(doc["too_short"]).items()},
+            ghost={_as_int(x) for x in _as_list(doc["ghost"])},
+            reach_outside={_as_key(k): _as_str(v)
+                           for k, v in _as_dict(doc["reach_outside"]).items()},
+        )
 
     @property
     def has_triage(self) -> bool:
@@ -389,7 +480,10 @@ def short_segment_reason(st: "TriageStatus", segs) -> str:
             "the cuts are fixed." % "; ".join(parts))
 
 
-def _load(dir_: Path, name: str) -> Optional[Dict[str, Any]]:
+def _load(dir_: Path, name: str, problems: Optional[list] = None) -> Optional[Dict[str, Any]]:
+    """One JSON file of the bundle, or None when it is absent. A file that is
+    there but cannot be read counts as absent too (logged), and is added to
+    ``problems`` (a list, optional) so a caller can tell the two apart."""
     p = Path(dir_) / name
     if not p.exists():
         return None
@@ -397,48 +491,66 @@ def _load(dir_: Path, name: str) -> Optional[Dict[str, Any]]:
         return json.loads(p.read_text(encoding="utf-8"))
     except Exception as err:
         logger.warning('Could not read %s, so it counts as absent: %s', p, err)
+        if problems is not None:
+            problems.append(f"{p} could not be read ({err})")
         return None
 
 
-def _effective_review_of(directory: Path, video_id: str, seg_doc) -> Optional[Dict[str, Any]]:
+def _effective_review_of(directory: Path, video_id: str, seg_doc,
+                         problems: Optional[list] = None) -> Optional[Dict[str, Any]]:
     """Every copy of this video's review, merged (causal_review_io.
     effective_review over review_dirs with ``directory`` first). Falls back to
     the copy in ``directory`` alone if the merge itself cannot run."""
     try:
         from .causal_review_io import effective_review, review_dirs
-        return effective_review(video_id, review_dirs(video_id, directory), seg_doc)
+        return effective_review(video_id, review_dirs(video_id, directory), seg_doc,
+                                unreadable=problems)
     except Exception as err:
         logger.warning("%s: could not merge the copies of its review (%s); reading "
                        "the copy in %s only", video_id, err, directory)
-        return _load(directory, f"{video_id}_causal_review.json")
+        if problems is not None:
+            problems.append(f"the copies of the review of {video_id} could not be merged ({err})")
+        return _load(directory, f"{video_id}_causal_review.json", problems)
 
 
-def _mislabels_of(directory: Path, video_id: str, merged) -> Optional[Dict[str, Any]]:
+def _mislabels_of(directory: Path, video_id: str, merged,
+                  problems: Optional[list] = None) -> Optional[Dict[str, Any]]:
     """The mislabel records of every copy (causal_review_io.mislabel_records):
     the merged review drops them when the pellet was left open."""
     try:
         from .causal_review_io import mislabel_records, review_dirs
-        doc = mislabel_records(video_id, review_dirs(video_id, directory))
+        doc = mislabel_records(video_id, review_dirs(video_id, directory),
+                               unreadable=problems)
         return doc if doc["segments"] else merged
-    except Exception:
+    except Exception as err:
+        if problems is not None:
+            problems.append(f"the mislabel records of {video_id} could not be read ({err})")
         return merged
 
 
-def triage_status(directory: Path, video_id: str) -> TriageStatus:
+def triage_status(directory: Path, video_id: str,
+                  problems: Optional[list] = None) -> TriageStatus:
     """Read a video's algo outputs + any review from ``directory`` and return the
     full :class:`TriageStatus`. ``directory`` is the Processing dir (fresh run,
-    no review yet) or a review bundle (review present)."""
+    no review yet) or a review bundle (review present).
+
+    ``problems`` (a list, optional): every input that was there but could not
+    be read -- and so was read as absent -- is added to it as words. An empty
+    list after the call means the status rests on what the files say. WHY: the
+    return scan keeps statuses on disk across restarts (watcher/review_return.py)
+    and must not keep one that was worked out from a share that failed to
+    answer; the next start reads that bundle again."""
     directory = Path(directory)
-    seg = _load(directory, f"{video_id}_segments.json")
-    outcome = _load(directory, f"{video_id}_pellet_outcomes.json")
-    assign = _load(directory, f"{video_id}_reach_assignments.json")
+    seg = _load(directory, f"{video_id}_segments.json", problems)
+    outcome = _load(directory, f"{video_id}_pellet_outcomes.json", problems)
+    assign = _load(directory, f"{video_id}_reach_assignments.json", problems)
     # Every copy of the review, merged statement by statement (effective_review
     # over review_dirs: this folder, the queue bundles, the filed folder and
     # the durable copy) -- the reading the window, the release check and the
     # results step use. WHY: this read only the copy in ``directory`` while
     # the window merged every copy, so a pellet answered (or reopened) in
     # another copy was open here and answered there, or the reverse.
-    review = _effective_review_of(directory, video_id, seg)
+    review = _effective_review_of(directory, video_id, seg, problems)
 
     tri, ghost = triaged_in_range(outcome, assign, seg)
     if ghost:
@@ -476,7 +588,7 @@ def triage_status(directory: Path, video_id: str) -> TriageStatus:
     gt_full, gt_segs = gt_resolved_segments(
         video_id, extra_dirs=(directory,),
         current_segments=segments_from_segmentation(seg) or None,
-        human_segmentation=cuts_taken_as_made(seg))
+        human_segmentation=cuts_taken_as_made(seg), problems=problems)
     res = tri if gt_full else (res | gt_segs)
 
     return TriageStatus(
@@ -486,15 +598,17 @@ def triage_status(directory: Path, video_id: str) -> TriageStatus:
         triaged=tri,
         resolved=res,
         unresolved=tri - res,
-        seg_corrected=segmentation_corrected(_mislabels_of(directory, video_id, review)),
+        seg_corrected=segmentation_corrected(
+            _mislabels_of(directory, video_id, review, problems)),
         seg_human_fixed=cuts_taken_as_made(seg),
         too_short=_too_short_segments(seg),
         ghost=ghost,
-        reach_outside=_reach_outside_of(video_id, review, seg),
+        reach_outside=_reach_outside_of(video_id, review, seg, problems),
     )
 
 
-def _reach_outside_of(video_id: str, review, seg_doc) -> Dict[int, str]:
+def _reach_outside_of(video_id: str, review, seg_doc,
+                      problems: Optional[list] = None) -> Dict[int, str]:
     """causal_review_io.reach_outside_answers on the merged review and the
     current cuts; empty for Easy/Flat trays (never segmented, never asked) and
     when it cannot be worked out (logged: a review that cannot be read never
@@ -513,6 +627,9 @@ def _reach_outside_of(video_id: str, review, seg_doc) -> Dict[int, str]:
     except Exception as err:
         logger.warning("%s: could not check for answers naming a reach outside their "
                        "pellet (%s)", video_id, err)
+        if problems is not None:
+            problems.append(f"{video_id}: the check for answers naming a reach outside "
+                            f"their pellet could not run ({err})")
         return {}
 
 

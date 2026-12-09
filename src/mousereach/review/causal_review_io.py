@@ -2748,7 +2748,8 @@ def _carry_record_fields(segs, docs) -> None:
                     segs[i] = r
 
 
-def mislabel_records(video_stem: str, dirs=()) -> Dict[str, Any]:
+def mislabel_records(video_stem: str, dirs=(),
+                     unreadable: Optional[list] = None) -> Dict[str, Any]:
     """Every record, in EVERY copy of the review (review_copies), in which a
     person said the segment is really another pellet (``segmentation_wrong``
     with ``true_segment_num``) and no newer statement about the same frames
@@ -2762,7 +2763,7 @@ def mislabel_records(video_stem: str, dirs=()) -> Dict[str, Any]:
     it. The checks that act on a mislabel (the release check's seg_corrected,
     the hand-score check) must still see it, from whichever copy holds it --
     but not after a person's later answer about those frames left it out."""
-    copies = review_copies(video_stem, dirs)
+    copies = review_copies(video_stem, dirs, unreadable=unreadable)
     out: List[Dict[str, Any]] = []
     seen = set()
     for doc in copies:
@@ -2777,6 +2778,31 @@ def mislabel_records(video_stem: str, dirs=()) -> Dict[str, Any]:
                 seen.add(key)
                 out.append(rec)
     return {"segments": out}
+
+
+def review_copy_paths(video_stem: str, dirs=(), include_durable: bool = True) -> List[Path]:
+    """Where every copy of a video's review can be: ``{stem}_causal_review.json``
+    in each of ``dirs`` (in that order), then the durable copy, each place once.
+    The files need not exist.
+
+    WHY one function: review_copies reads exactly these paths, and a cache of
+    anything computed from the copies (watcher/review_return.py) must be
+    keyed on exactly these paths -- a second list of them would drift."""
+    paths: List[Path] = [Path(d) / f"{video_stem}_causal_review.json" for d in dirs if d]
+    if include_durable:
+        try:
+            dp = durable_review_path(video_stem)
+        except Exception:
+            dp = None
+        if dp is not None:
+            paths.append(Path(dp))
+    out, seen = [], set()
+    for p in paths:
+        key = os.path.normcase(str(p))
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+    return out
 
 
 def review_copies(video_stem: str, dirs=(), include_durable: bool = True,
@@ -2797,20 +2823,8 @@ def review_copies(video_stem: str, dirs=(), include_durable: bool = True,
     reopening answers -- must not decide that from the copies it happened to
     be able to read: the unreadable copy may be the only one holding the
     person's answer, and skipping it would ask the person again."""
-    paths: List[Path] = [Path(d) / f"{video_stem}_causal_review.json" for d in dirs if d]
-    if include_durable:
-        try:
-            dp = durable_review_path(video_stem)
-        except Exception:
-            dp = None
-        if dp is not None:
-            paths.append(Path(dp))
-    out, seen = [], set()
-    for p in paths:
-        key = os.path.normcase(str(p))
-        if key in seen:
-            continue
-        seen.add(key)
+    out = []
+    for p in review_copy_paths(video_stem, dirs, include_durable):
         try:
             if p.is_file():
                 out.append(_read_json(p))
