@@ -309,6 +309,17 @@ triage on a re-gate. A re-run of such a video runs assignment, and then either h
 is held as above. The "How failure behaves" section above describes the behaviour before this
 change.
 
+## the trial steps may fill a causal reach, only on an ordered re-run
+
+On a video a person ordered re-run with `--trial-outcome-steps`, the trial outcome/assignment
+steps (`mousereach/trial_steps/`, PIPELINE_AS_BUILT.md) run after this step and may decide pellets
+this step and the outcome step sent to a person. For such a pellet each reach of it gets `label`
+(`causal_<outcome>` for the one reach the trial named, by frames, `miss` for the others),
+`is_causal`, no `triage_reason`, and `trial_decided` (trial and version); the file gets a top-level
+`trial_outcome_steps` record. The records this step wrote are kept in the outcomes file
+(`trial_decided.before_assignment`) and put back by `trial_steps.apply.undo_trial_decisions`. A
+pellet this step committed is never changed, and nothing changes on a video without the order.
+
 ## filed is final
 
 A new version of this algorithm is used only for videos that are not filed yet. A filed video's

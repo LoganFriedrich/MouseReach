@@ -365,6 +365,8 @@ In practice it appears nowhere: a scan of every `_pellet_outcomes.json` under `A
 
 `flagged_for_review` (or `outcome == "triaged"`, or a touched outcome with no committed causal reach in the assignment file) is what puts a segment in front of a person: the rule is `review/triage_status.triaged_segments`, read by the review window and the watcher's release check. So the file's own flag is not the complete picture of what needs review.
 
+The TRIAL outcome/assignment steps (`mousereach/trial_steps/`, PIPELINE_AS_BUILT.md, "the trial outcome/assignment steps run only on an ordered re-run") write into this file only on a video a person ordered re-run with `--trial-outcome-steps`. A segment they decided carries `stage: "trial_outcome_steps"`, `flagged_for_review: false` and `trial_decided` (the trial, its version, its model, and the record this detector wrote, under `before`); the file carries a top-level `trial_outcome_steps` record of the run. Every other segment, and every file of a video without that order, is as this detector wrote it.
+
 ---
 
 ## Things that are broken or misleading
