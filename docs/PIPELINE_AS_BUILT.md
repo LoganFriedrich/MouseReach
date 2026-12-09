@@ -1263,6 +1263,9 @@ WHERE THE PAUSE IS CHECKED
     (`DLCOrchestrator._scan_phase`, phase C). WHY: taking a request copies a
     whole archived video over the network onto the node's disk. The heartbeat
     of claims already held still runs.
+  * The stop flag (not the pauses) is also read inside the long scans and again after them,
+    before an item is started: see "a watcher restart no longer costs an hour, and the stop
+    flag works inside the scans".
   * `run_once` (the panel's Run Once and `mousereach-watch --once`): before the
     scan and before every item, for the stop flag and for BOTH pause causes.
     WHY the hand pause too: it can be the only filming protection (when no recording programs are listed), and a Run Once that ignored it would pose on top of filming. The panel checks first and says why it will not
@@ -2125,7 +2128,29 @@ interrupted work, version scan, posed-claim sweep, intake of newly posed videos,
   for its clear marker, and the quality re-check of the held ones reads a routing file per bundle,
   bounded to 30 s per scan as before.
 
-Tests: `tests/test_review_status_cache_on_disk.py`, `tests/test_filed_hand_scores_cache_on_disk.py`.
+**The stop flag** (`watcher_stop.flag`) is looked at inside the long steps, between their items and
+never inside one, so a stop is seen within the time one item takes (about a second for a review
+bundle) and no item is left half done: between two bundles in the review return (both queues);
+between two videos in the version scan (both of its loops) and in the posed-folder intake; between
+two claims in the posed-claim sweep; between two files in the filed hand-score walk; and between
+the steps of the scan phase. A scan that was stopped does no queue-wide upkeep (no pruning of the
+caches, no repair of unfinished routes) and writes nothing worked out from a part of the data
+(the list of filed videos with no manifest is not rewritten from a partly done version scan).
+After the scans the main loop looks at the flag once more before it starts a work item, so a stop
+asked for during them starts nothing new; the watcher then leaves through its normal path
+("Stop requested ... exiting", clean-up, exit). A work item already running still runs to its end
+first, as before: a pose is never thrown away to stop. What a stopped scan did not reach is reached
+by the next start (the claim sweep and the intake start from the folder as it is; the version scan
+has kept what it read).
+
+**Rolling out.** The change is under `src/mousereach/watcher/`, so a GPU PC needs the stop-flag
+restart. `BaseOrchestrator.run` (the new look at the flag before a work item) and
+`_maybe_review_reprocess_scan` / `ReprocessingScanner.scan` (the stop question) are shared with the
+GPU role; the review return, the posed-folder intake, the claim sweep and the hand-score walk are
+processing-server code only.
+
+Tests: `tests/test_review_status_cache_on_disk.py`, `tests/test_filed_hand_scores_cache_on_disk.py`,
+`tests/test_stop_flag_inside_long_scans.py`.
 
 ## setup keeps every setting, and an unset pipeline root is not guessed
 

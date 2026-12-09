@@ -2017,7 +2017,11 @@ class BaseOrchestrator:
         strand the video outright.
 
         The loop checks this between work items, so the item in flight always
-        finishes first.
+        finishes first. The long scans of a cycle (the version scan, the
+        posed-folder intake, the review return) are handed this function and
+        check it between their own items -- between videos, between bundles --
+        never inside one, so a stop is seen within the time one item takes,
+        not at the end of a scan that can last an hour after a start.
         """
         try:
             return (require_processing_root() / "watcher_stop.flag").exists()
@@ -2523,6 +2527,17 @@ class BaseOrchestrator:
                 with self._cycle.step("scan"):
                     self._scan_phase()
 
+                # The scans above end early when a stop is asked for (they look
+                # at the flag between their items). Then no new item is
+                # started either: it would run to its end before the flag was
+                # looked at again, and a stop that was asked for while the
+                # first scan after a start was running (about an hour) would
+                # wait for that too.
+                if self._stop_requested():
+                    logger.info("Stop requested (watcher_stop.flag); not starting "
+                                "anything new, finishing here and exiting.")
+                    break
+
                 # Phase B: Process the highest-priority work item
                 with self._cycle.step("pick"):
                     work = self._get_next_work_item()
@@ -2742,7 +2757,15 @@ class BaseOrchestrator:
                     self.db, nas_root, cache_path=local_cache_path())
             summary = self._reprocess_scanner.scan(mark_outdated=True,
                                                    adopt_orphans=self.adopts_orphans,
-                                                   full_only=not self.reprocesses_partial)
+                                                   full_only=not self.reprocesses_partial,
+                                                   should_stop=self._stop_requested)
+            if summary.get('stopped'):
+                # Part of the archive was looked at: nothing below (the list of
+                # videos with no manifest, the re-pose requests) may be worked
+                # out from a part.
+                logger.info("Reprocess scan: stopped (stop requested) after %d archived "
+                            "video(s)", summary.get('scanned', 0))
+                return
             self._write_no_manifest_attention(summary)
             n_out = summary.get('outdated', 0)
             if n_out:
@@ -7112,8 +7135,11 @@ class ProcessingOrchestrator(BaseOrchestrator):
             return 0
         summary = {}
         try:
-            from mousereach.watcher.review_return import scan_review_queues
-            summary = scan_review_queues(self.db, self.processing_dir) or {}
+            from mousereach.watcher.review_return import (
+                review_status_cache_path, scan_review_queues)
+            summary = scan_review_queues(self.db, self.processing_dir,
+                                         cache_path=review_status_cache_path(),
+                                         should_stop=self._stop_requested) or {}
         except Exception as e:
             logger.warning(f"Review-return scan failed: {e}")
         finally:
@@ -7491,9 +7517,16 @@ class ProcessingOrchestrator(BaseOrchestrator):
 
         cycle = getattr(self, "_cycle", None) or CycleTimer()
 
+        # A stop that is asked for while this scan runs ends it between its
+        # steps (and, inside the long ones, between their items): the steps
+        # below add up to about an hour in the first cycle after a start, and
+        # the flag used to be looked at only when all of them were done.
+        # Whatever a step did not get to, the next start does.
         # Make the posed claims match what this node holds (see the method)
         with cycle.step("scan/posed claims"):
             self._sweep_posed_claims()
+        if self._stop_requested():
+            return
 
         # A video this node already knows about, parked 'outdated' because it
         # needed a NEW pose, is invisible to discover_dlc_staged (which only
@@ -7515,6 +7548,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
             logger.warning(f"Re-pose adoption scan failed (non-fatal): {e}")
         with cycle.step("scan/parked re-pose leftovers"):
             self._maybe_clear_finished_parked()
+        if self._stop_requested():
+            return
         # Where every collage rests on the shared drive, written as ONE file the
         # recording PCs read instead of walking the share themselves
         # (watcher/collage_index.py says why). At most every 10 minutes, and
@@ -7532,11 +7567,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # once their scores arrive, and listed for a person -- on its own
         # thread, only after the scores file changes (filed_hand_scores.py).
         try:
-            from mousereach.watcher.filed_hand_scores import Rechecker
+            from mousereach.watcher.filed_hand_scores import Rechecker, verdict_cache_path
             if getattr(self, "_filed_score_rechecker", None) is None:
                 self._filed_score_rechecker = Rechecker()
             self._filed_score_rechecker.maybe_start(
-                Paths.NAS_ROOT, self.hostname, Paths.ANALYZED_OUTPUT)
+                Paths.NAS_ROOT, self.hostname, Paths.ANALYZED_OUTPUT,
+                cache_path=verdict_cache_path(), should_stop=self._stop_requested)
         except Exception as e:
             logger.debug(f"filed hand-score recheck not started: {e}")
 
@@ -7549,10 +7585,15 @@ class ProcessingOrchestrator(BaseOrchestrator):
         except Exception as e:
             logger.warning(f"Could not check staging for misfiled videos: {e}")
 
+        if self._stop_requested():
+            return
         with cycle.step("scan/posed discovery"):
-            newly_found = self.state.discover_dlc_staged(self.staging_dir)
+            newly_found = self.state.discover_dlc_staged(
+                self.staging_dir, should_stop=self._stop_requested)
         if newly_found:
             logger.info(f"Discovered {len(newly_found)} new DLC outputs in staging")
+        if self._stop_requested():
+            return
 
         # The heavy version-compliance scan is NOT fired here -- see __init__:
         # BaseOrchestrator._maybe_review_reprocess_scan is its one scheduler.
@@ -7565,13 +7606,18 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 time.monotonic() - self._last_review_return_mono
                 >= self._review_return_min_s):
             try:
-                from mousereach.watcher.review_return import scan_review_queues
+                from mousereach.watcher.review_return import (
+                    review_status_cache_path, scan_review_queues)
                 with cycle.step("scan/review return"):
-                    scan_review_queues(self.db, self.processing_dir)
+                    scan_review_queues(self.db, self.processing_dir,
+                                       cache_path=review_status_cache_path(),
+                                       should_stop=self._stop_requested)
             except Exception as e:
                 logger.warning(f"Review-return scan failed: {e}")
             finally:
                 self._last_review_return_mono = time.monotonic()
+            if self._stop_requested():
+                return
 
         # Periodic re-send of shared-record exports that failed (see __init__).
         if (time.monotonic() - self._last_shared_record_mono
@@ -8875,14 +8921,22 @@ class ProcessingOrchestrator(BaseOrchestrator):
         here = [n[:-4] for n in names if n.endswith(".mp4")]
         states = {vid: row[0] for vid, row in self.db.states_of(here).items()}
 
+        # The first sweep after a start takes a claim for every posed video that
+        # waits in a review queue (thousands): a stop is looked for between
+        # two claims, never inside one. What is not reached is reached by the
+        # sweep after the next start.
         claimed = 0
         for vid in here:
+            if self._stop_requested():
+                break
             if vid not in keys and states.get(vid) in self._POSED_HELD_STATES:
                 if claim_marker.take(claim_dir, vid, self.hostname):
                     claimed += 1
 
         released = 0
         for key in keys:
+            if self._stop_requested():
+                break
             # Any file whose name starts with the video id is one of its
             # files (the video, its poses, their side files).
             i = bisect.bisect_left(names, key)

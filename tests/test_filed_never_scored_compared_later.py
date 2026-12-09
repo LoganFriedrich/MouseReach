@@ -78,12 +78,18 @@ def _scan(env, monkeypatch):
     now = time.monotonic()
     for k, v in {"staging_dir": env.nas / "Posed", "processing_dir": None,
                  "hostname": "HOST", "db": SimpleNamespace(get_video=lambda v: None),
-                 "state": SimpleNamespace(discover_dlc_staged=lambda d: []),
+                 "state": SimpleNamespace(discover_dlc_staged=lambda d, should_stop=None: []),
                  "_last_review_return_mono": now, "_review_return_min_s": 1e9,
                  "_last_shared_record_mono": now, "_shared_record_min_s": 1e9,
                  "_last_retire_mono": now, "_retire_min_s": 1e9}.items():
         setattr(orch, k, v)
     (env.nas / "Posed").mkdir(exist_ok=True)
+    # The scan keeps its caches in the processing root and asks it for the stop
+    # flag: both are this test's own folder, never the machine's.
+    local = env.nas / "local"
+    local.mkdir(exist_ok=True)
+    monkeypatch.setattr(o.Paths, "PROCESSING_ROOT", local, raising=False)
+    monkeypatch.setattr(o, "require_processing_root", lambda: local)
     orch._sweep_posed_claims = lambda: None
     orch._rescue_misfiled_singles = lambda: None
     orch._scan_phase()

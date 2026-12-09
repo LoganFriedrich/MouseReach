@@ -681,7 +681,7 @@ class WatcherStateManager:
                     f"'{state}', not taken in")
         return True
 
-    def discover_dlc_staged(self, staging_dir: Path) -> List[str]:
+    def discover_dlc_staged(self, staging_dir: Path, should_stop=None) -> List[str]:
         """
         Scan DLC staging directory for new DLC-complete video+h5 pairs.
 
@@ -690,6 +690,12 @@ class WatcherStateManager:
 
         Args:
             staging_dir: Directory to scan (Paths.DLC_STAGING)
+            should_stop: optional function that says true when the watcher
+                has been asked to stop. Asked before every video, never
+                inside one (a video is registered and set to its state in one
+                go), so the first pass after a start -- thousands of videos --
+                ends within the time one video takes. What it did not reach
+                is found by the next scan.
 
         Returns:
             List of newly discovered video_ids
@@ -706,6 +712,9 @@ class WatcherStateManager:
 
         # Scan for DLC h5 files (the definitive output of DLC)
         for h5_path in staging_dir.glob("*DLC*.h5"):
+            if should_stop is not None and should_stop():
+                logger.info("Posed-folder scan: stopped between videos (stop requested)")
+                break
             # Extract video_id from DLC filename (e.g. "20250704_CNT0101_P1DLC_..." -> "20250704_CNT0101_P1")
             video_id = h5_path.stem.split("DLC")[0].rstrip('_')
             if video_id in looked_at:

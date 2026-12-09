@@ -186,8 +186,14 @@ def test_the_automatic_watchers_loop_does_none_of_this():
         src = inspect.getsource(fn)
         for word in ("_person_pass", "forget_return_backoffs", "pass_summary"):
             assert word not in src, (fn.__name__, word)
-    assert "scan_review_queues(self.db, self.processing_dir)" in inspect.getsource(
-        ProcessingOrchestrator._scan_phase)
+    # The watcher's own scan keeps the default cap (no ``limit``) and looks at
+    # every bundle (no ``only``): what follows the processing folder is the
+    # cache file and the stop question, nothing else.
+    src = inspect.getsource(ProcessingOrchestrator._scan_phase)
+    call = src[src.index("scan_review_queues(self.db, self.processing_dir"):]
+    call = call[:call.index("should_stop=self._stop_requested)")]
+    assert "limit" not in call and "only" not in call
+    assert "cache_path=review_status_cache_path()" in call
 
 
 def test_a_scan_by_the_automatic_watcher_still_honours_a_back_off(queues):

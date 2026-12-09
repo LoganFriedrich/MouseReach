@@ -352,7 +352,7 @@ class ReprocessingScanner:
             logger.warning("Version scan: could not save cache %s: %s", p, e)
 
     def scan(self, mark_outdated: bool = True, adopt_orphans: bool = True,
-             full_only: bool = False) -> dict:
+             full_only: bool = False, should_stop=None) -> dict:
         """Scan all archived videos, optionally mark outdated ones.
 
         Args:
@@ -368,6 +368,13 @@ class ReprocessingScanner:
                 is not harmless bookkeeping (it syncs, and it hides the
                 video from every other node's scan). Such videos are counted
                 under 'outdated_partial_unmarked' instead.
+            should_stop: optional function that says true when the watcher has
+                been asked to stop. Asked before every video, in both loops,
+                never inside one (a video is compared and marked in one go).
+                The scan then ends at once: its summary says 'stopped' True,
+                is a count of the part it saw, and has 'no_manifest_listed'
+                False -- a caller must not work a list of the whole archive
+                out of it. What was read is still kept in the cache file.
 
         Returns:
             Summary dict with counts:
@@ -559,6 +566,9 @@ class ReprocessingScanner:
 
         from mousereach.watcher.db import FAILED_RERUN_PREFIX
         for video in archived:
+            if should_stop is not None and should_stop():
+                summary['stopped'] = True
+                break
             video_id = video['video_id']
             summary['scanned'] += 1
 
@@ -869,7 +879,11 @@ class ReprocessingScanner:
         # old version equivalent; this loop is what lets that declaration
         # actually heal the queue.
         summary['unmarked_current'] = 0
-        for video in self.db.get_videos_in_state('outdated'):
+        for video in ([] if summary.get('stopped')
+                      else self.db.get_videos_in_state('outdated')):
+            if should_stop is not None and should_stop():
+                summary['stopped'] = True
+                break
             video_id = video['video_id']
             if not is_supported_tray_type(f"{video_id}.mp4"):
                 continue  # Easy/Flat are not re-run for versions (see the mark side)
@@ -965,16 +979,22 @@ class ReprocessingScanner:
         summary['crystallized_skipped'] = (len(crystallized)
                                            + summary.get('locked_by_record', 0))
 
-        logger.info(
-            f"Scan complete: {summary['scanned']} checked, "
-            f"{summary['current']} current, {summary['outdated']} outdated, "
-            f"{summary['unmarked_current']} un-marked (were outdated, now current), "
-            f"{summary['crystallized_skipped']} crystallized, "
-            f"{summary['no_manifest']} with no manifest, "
-            f"{summary.get('adopted', 0)} adopted from disk"
-        )
-        if summary['no_manifest_videos']:
-            logger.warning(no_manifest_log_line(summary['no_manifest_videos']))
+        if summary.get('stopped'):
+            summary['no_manifest_listed'] = False
+            logger.info(f"Scan stopped (stop requested) after {summary['scanned']} of "
+                        f"{len(archived)} archived videos; the rest is looked at by the "
+                        f"next scan")
+        else:
+            logger.info(
+                f"Scan complete: {summary['scanned']} checked, "
+                f"{summary['current']} current, {summary['outdated']} outdated, "
+                f"{summary['unmarked_current']} un-marked (were outdated, now current), "
+                f"{summary['crystallized_skipped']} crystallized, "
+                f"{summary['no_manifest']} with no manifest, "
+                f"{summary.get('adopted', 0)} adopted from disk"
+            )
+            if summary['no_manifest_videos']:
+                logger.warning(no_manifest_log_line(summary['no_manifest_videos']))
         self._save_caches(manifest_index, review_index)
 
         return summary
