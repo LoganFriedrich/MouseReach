@@ -282,3 +282,18 @@ def test_the_command_takes_the_flag(queues, capsys):
     assert "[NOT DONE]" in capsys.readouterr().out
     assert rr.main([V, "--preview", "--from-resegmentation"]) == 0
     assert "[PREVIEW]" in capsys.readouterr().out
+
+
+def test_the_resegmentation_banner_shows_the_kept_reason(tmp_path):
+    from types import SimpleNamespace
+    from mousereach.review.causal_review_widget import CausalReviewWidget
+    from test_resegmentation_banner_shows_every_reason import _Banner
+    b = tmp_path / V
+    b.mkdir()
+    (b / ("%s_routing.json" % V)).write_text(json.dumps({"routed_reason": "segmentation_failed: the segmenter left it to a person: pellet(s) 7"}), encoding="utf-8")
+    (b / ("%s%s20200102T090000.json" % (V, KEPT_REASON_INFIX))).write_text(json.dumps(
+        {"queue": "re-segmentation", "routed_reason": "%s -- %s" % (ESCALATED_FOR_SEGMENTATION, NOTE), "taken_back_at": "2020-01-02T09:00:00"}), encoding="utf-8")
+    banner = _Banner()
+    CausalReviewWidget._update_routing_banner(SimpleNamespace(_routing_banner=banner, _deep_review=True, _bundle_dir=b, _video_stem=V))
+    assert banner.visible is True
+    assert "left it to a person" in banner.text and "Earlier:" in banner.text and NOTE in banner.text

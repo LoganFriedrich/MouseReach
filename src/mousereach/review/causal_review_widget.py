@@ -494,6 +494,24 @@ class _NotesTextEdit(QTextEdit):
 # Widget
 # ---------------------------------------------------------------------------
 
+def _kept_reasons_line(folder, stem) -> str:
+    """One line for a banner: why the video was in a queue before a re-run
+    from segmentation took it back (review_routing.kept_reasons_text) -- a
+    reviewer's escalation note stays in view wherever the video ends. ''
+    when there is none."""
+    if not folder or not stem:
+        return ""
+    try:
+        from mousereach.watcher.review_routing import kept_reasons_text
+        kept = kept_reasons_text(Path(folder), stem)
+    except Exception:
+        return ""
+    if not kept:
+        return ""
+    import html as _html
+    return "<b>Earlier:</b> %s" % _html.escape(kept)
+
+
 class CausalReviewWidget(QWidget):
     """Per-segment causal-reach review tool.
 
@@ -1032,6 +1050,13 @@ The notes box travels with the video.
             reason = _routing_reason(Path(bundle), stem)
         except Exception:
             reason = ""
+        # Why it was in a queue before a re-run from segmentation took it back
+        # (a reviewer's escalation and note), under whatever this banner says.
+        earlier = _kept_reasons_line(bundle, stem)
+        _set_text = banner.setText
+        if earlier:
+            def _set_text(text, _orig=banner.setText):
+                _orig(text + "<br>" + earlier)
         base = "padding:6px; border-radius:3px; font-size:12px;"
         # WHY every recorded reason is shown: a banner that shows a reason
         # only when it names segmentation or "qc" tells the reviewer "no
@@ -1044,7 +1069,7 @@ The notes box travels with the video.
         flagged = "reviewer flagged session"
         if reason and _names_segmentation(reason):
             banner.setStyleSheet(base + "background:#16405a; color:white;")
-            banner.setText(
+            _set_text(
                 "<b>Why this video is here:</b> %s<br>"
                 "The segment CUTS are in question. Fix them in the "
                 "Re-segmentation tool -- or, if they are actually fine, confirm "
@@ -1052,7 +1077,7 @@ The notes box travels with the video.
                 "leaves this queue until its cuts have been saved there." % shown)
         elif reason and reason.lower().startswith("triage_failed"):
             banner.setStyleSheet(base + "background:#5a4a16; color:white;")
-            banner.setText(
+            _set_text(
                 "<b>Why this video is here:</b> the pipeline's automatic "
                 "quality check could not run on this video, so nothing has "
                 "checked it (%s).<br>"
@@ -1075,7 +1100,7 @@ The notes box travels with the video.
                           "<b>What the check found:</b> not recorded with this "
                           "video (no quality-check file in the bundle).<br>")
             banner.setStyleSheet(base + "background:#5a4a16; color:white;")
-            banner.setText(
+            _set_text(
                 "<b>Why this video is here:</b> the pipeline's own quality "
                 "self-check flagged the video (%s).<br>" % shown
                 + found_html +
@@ -1090,7 +1115,7 @@ The notes box travels with the video.
             # "reviewer flagged session <key> -- <the reviewer's note>"
             head, _, note = reason.partition(" -- ")
             banner.setStyleSheet(base + "background:#5a2a16; color:white;")
-            banner.setText(
+            _set_text(
                 "<b>Why this video is here:</b> a %s.<br>"
                 "<b>The reviewer's note:</b> %s<br>"
                 "<b>Your job:</b> check this video for what the note "
@@ -1100,41 +1125,20 @@ The notes box travels with the video.
                    else "(none was written)"))
         elif reason:
             banner.setStyleSheet(base + "background:#3a3a3a; color:white;")
-            banner.setText(
+            _set_text(
                 "<b>Why this video is here:</b> %s<br>"
                 "Look it over with that in mind, answer anything flagged, "
                 "confirm or fix its cuts in the Re-segmentation tool and save, "
                 "then press Clear." % shown)
         else:
             banner.setStyleSheet(base + "background:#3a3a3a; color:white;")
-            banner.setText(
+            _set_text(
                 "<b>Why this video is here:</b> no routing reason was "
                 "recorded (an older bundle -- that is a bookkeeping gap, not "
                 "your problem).<br>Look it over, answer anything flagged, "
                 "confirm or fix its cuts in the Re-segmentation tool and save, "
                 "then press Clear.")
-        earlier = self._kept_reasons_line(bundle, stem)
-        if earlier:
-            banner.setText(banner.text() + "<br>" + earlier)
         banner.setVisible(True)
-
-    @staticmethod
-    def _kept_reasons_line(folder, stem) -> str:
-        """One line for a banner: why the video was in a queue before a re-run
-        from segmentation took it back (review_routing.kept_reasons_text) --
-        a reviewer's escalation note stays in view wherever the video ends.
-        '' when there is none."""
-        if not folder or not stem:
-            return ""
-        try:
-            from mousereach.watcher.review_routing import kept_reasons_text
-            kept = kept_reasons_text(Path(folder), stem)
-        except Exception:
-            return ""
-        if not kept:
-            return ""
-        import html as _html
-        return "<b>Earlier:</b> %s" % _html.escape(kept)
 
     _TRIAGE_KIND_WORDS = {
         "reach_uncertain": "causal reach",
@@ -1171,7 +1175,7 @@ The notes box travels with the video.
                          % (kept.get("reason") or "no reason recorded"))
         # Why it was in a queue before a re-run from segmentation took it
         # back (a reviewer's escalation and note): kept beside the video.
-        earlier = self._kept_reasons_line(getattr(self, "_bundle_dir", None), self._video_stem)
+        earlier = _kept_reasons_line(getattr(self, "_bundle_dir", None), self._video_stem)
         if earlier:
             lines.append(earlier)
         if not lines:

@@ -485,9 +485,9 @@ def short_segment_reason(st: "TriageStatus", segs) -> str:
     for s in segs:
         a, b = st.too_short[s]
         parts.append("%d (frames %d-%d, %d frame(s))" % (s, a, b, b - a + 1))
-    return (SHORT_SEGMENT_REASON_START + "%s" + SHORT_SEGMENT_REASON_WORDS + " -- two "
-            "cuts almost on top of each other. No pellet can be answered there until "
-            "the cuts are fixed." % "; ".join(parts))
+    return (SHORT_SEGMENT_REASON_START + "; ".join(parts) + SHORT_SEGMENT_REASON_WORDS
+            + " -- two cuts almost on top of each other. No pellet can be answered "
+            "there until the cuts are fixed.")
 
 
 def _load(dir_: Path, name: str, problems: Optional[list] = None) -> Optional[Dict[str, Any]]:
