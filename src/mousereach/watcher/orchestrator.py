@@ -944,6 +944,27 @@ class BaseOrchestrator:
         self.db.log_step(video_id, 'pipeline', 'failed', message=message)
         logger.error(f"{video_id}: {message} -- held as failed, not filed")
 
+    def _trial_outcome_steps(self, video_id: str, processing_dir: Path, dlc_path) -> None:
+        """The TRIAL outcome/assignment steps (trial_steps/apply.py), after
+        today's assignment step and before the checks. They run only when the
+        video's run carries a person's order (the marker
+        ``<video>_trial_outcome_steps.json`` beside it, written by
+        ``mousereach-rerun-from-segmentation --trial-outcome-steps``); for every
+        other video this asks one question of the folder and returns, and the
+        trial code is not loaded. The trial may decide pellets today's steps send
+        to a person and no person has answered; every other pellet stays as
+        today's steps left it. It can never fail the video: whatever goes wrong
+        is logged and today's results stand. The checks after it (quality
+        triage, hand-score comparison, gate) judge its results like any other."""
+        try:
+            from mousereach.trial_steps.apply import ordered, run_trial_steps
+            if not ordered(processing_dir, video_id):
+                return
+            run_trial_steps(processing_dir, video_id, pose_path=dlc_path, db=self.db)
+        except Exception as e:      # run_trial_steps never raises; an import that fails must not fail the video either
+            logger.warning(f"Trial outcome steps: {video_id}: not run ({e}); the video keeps "
+                           f"today's outcomes and assignments")
+
     def _hold_for_failed_assignment(self, video_id: str, processing_dir: Path,
                                     why: str) -> None:
         """Reach assignment (which reach caused each touched pellet) did not
@@ -6776,6 +6797,10 @@ class DLCOrchestrator(BaseOrchestrator):
                     # (_hold_for_failed_assignment says how).
                     self._hold_for_failed_assignment(video_id, processing_dir, str(e))
 
+            # Step 3.6: the TRIAL outcome/assignment steps, only where a person ordered them
+            if not skip_outcomes:
+                self._trial_outcome_steps(video_id, processing_dir, dlc_path)
+
             # Generate provenance manifest (travels with the bundle if held)
             pipeline_duration = time.time() - pipeline_start
             try:
@@ -10497,6 +10522,10 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 # A failure holds the video for a person at this step
                 # (_hold_for_failed_assignment says how).
                 self._hold_for_failed_assignment(video_id, self.processing_dir, str(e))
+
+        # --- Step 3.6: the TRIAL outcome/assignment steps, only where a person ordered them ---
+        if not skip_outcomes:
+            self._trial_outcome_steps(video_id, self.processing_dir, dlc_path)
 
         # --- Provenance manifest (travels with the bundle if the video is held) ---
         pipeline_duration = time.time() - pipeline_start

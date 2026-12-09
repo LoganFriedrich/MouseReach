@@ -285,6 +285,19 @@ def create_processing_manifest(
     except Exception:
         pass
 
+    # A video the TRIAL outcome/assignment steps ran on says so too (its
+    # outcomes file carries the run's record, trial_steps/apply.py): which
+    # trial, which version and model, and which pellets it decided. A video
+    # without the record gets no such key.
+    try:
+        with open(outcome_path) as f:
+            _out = json.load(f)
+        _rec = _out.get('trial_outcome_steps') if isinstance(_out, dict) else None
+        if isinstance(_rec, dict):
+            manifest['outcome_trial'] = {k: _rec.get(k) for k in ('by', 'version', 'model', 'decided')}
+    except Exception:
+        pass
+
     # Save manifest
     manifest_path = processing_dir / f"{video_id}_processing_manifest.json"
     with open(manifest_path, 'w') as f:
