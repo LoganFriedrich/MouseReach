@@ -2327,6 +2327,12 @@ class BaseOrchestrator:
             self._outbox_report = {"held": [{"name": "(sender)", "reason": str(e)}],
                                    "outbox": str(getattr(config, 'recording_outbox', ''))}
 
+    def _start_picked_item(self, work: dict) -> None:
+        """What a picked item needs written to its row at the moment it starts,
+        not when it is picked (the stop flag and the pause are asked between
+        the two). Nothing here; ProcessingOrchestrator starts a failed
+        video's retry. Called once per item; a second call does nothing."""
+
     def _begin_work(self, work: dict) -> None:
         """Mark an item as in hand and say so on the shared drive before it starts."""
         self._doing = {"type": work.get("type"), "id": work.get("id"),
@@ -2628,6 +2634,7 @@ class BaseOrchestrator:
         at full speed and every cycle-cheap assumption elsewhere collapses (a
         stuck priority-1 row + a cycle-counted scan gate = back-to-back long
         scans all night, and almost nothing processed)."""
+        self._start_picked_item(work)
         self._begin_work(work)
         accomplished = False          # stays False if the dispatch raises
         try:
@@ -2793,6 +2800,7 @@ class BaseOrchestrator:
             # which can take hours, and a recording may start part-way.
             if self._run_once_blocked(f"after {processed} item(s)"):
                 return processed, True
+            self._start_picked_item(work)
             if self._dispatch_guarded(work) is not False:
                 processed += 1
 
@@ -7753,6 +7761,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
         outcome detector's open video is closed afterwards
         (lanes.release_open_video says why)."""
         from mousereach.watcher import lanes
+        self._start_picked_item(work)
         if (self._pipeline_lanes() > 1 and not self._is_lane_worker
                 and work.get('type') in lanes.LANE_WORK_TYPES):
             try:
@@ -7935,6 +7944,13 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     why, picking = "a stop was requested", False
                     continue
                 if work.get('type') in lanes.LANE_WORK_TYPES:
+                    try:
+                        self._start_picked_item(work)
+                    except Exception as e:
+                        logger.error(f"Could not start {work.get('type')} "
+                                     f"{work.get('id')}: {e}", exc_info=True)
+                        why, backoff, picking = "an item raised an exception", True, False
+                        continue
                     if not self._lane_submit(pool, work):
                         why, picking = "the pipeline lanes could not start", False
                         continue
@@ -8463,13 +8479,17 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 note = (f"retrying after a failure (attempt {attempt} of "
                         f"{self._max_retries()}); last error: "
                         f"{pick.get('error_message') or '?'}")
-                self.db.update_state(vid, 'processing')
-                self.db.log_step(vid, 'retry', 'started', message=note)
-                logger.info(f"{vid}: {note}")
+                # The row stays 'failed' until the item really starts
+                # (_start_picked_item). WHY: the stop flag and the pause are
+                # asked once more AFTER the pick, and an item not started
+                # then must stay as it was; set to 'processing' here, a
+                # retry picked just before a stop held an intake slot until
+                # the next start.
                 return {
                     'type': 'pipeline',
                     'id': vid,
-                    'data': dict(pick, state='processing')
+                    'data': dict(pick, state='processing'),
+                    'retry_note': note,
                 }
 
         # Priority 2: Intake - videos discovered in staging, not yet copied locally
@@ -8584,6 +8604,19 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     }
 
         return None
+
+    def _start_picked_item(self, work: dict) -> None:
+        """A failed video's retry (picked with a 'retry_note') becomes
+        'processing' now, as it starts, with a 'retry' row in the processing
+        log; the note is taken off the item, so a second call does nothing.
+        Any other item: nothing. Raises what the database write raises."""
+        note = work.pop('retry_note', None)
+        if not note:
+            return
+        vid = work['id']
+        self.db.update_state(vid, 'processing')
+        self.db.log_step(vid, 'retry', 'started', message=note)
+        logger.info(f"{vid}: {note}")
 
     def _counts_against_intake(self, row: dict) -> bool:
         """Whether a 'processing' row uses up a slot of watcher.max_local_pending.

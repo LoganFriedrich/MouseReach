@@ -2446,6 +2446,27 @@ here for the pipeline") now counts only intake's own videos.
 
 Tests: `tests/test_intake_gate_counts_only_intake.py`.
 
+## a failed video's retry starts when the item starts, not when it is picked
+
+**What it is.** The failed-video retry picks a 'failed' row whose wait is over and
+which has retries left. Picking it writes nothing: the row stays 'failed' and the
+pick carries a note. The row is set to 'processing', and the "retry started" line
+is written to the processing log and the watcher log, only when the item really
+starts (`_start_picked_item`, called by `_run_work_item`, by the laned drain just
+before it hands the item to a lane, and by the one-pass drain).
+
+**Why.** The work loop asks the stop flag and the pause once more after the pick,
+and an item not started then must stay as it was. Set to 'processing' at the pick,
+a retry picked just before a stop or a recording pause looked like a video waiting
+for the pipeline: it was not run, but its row was changed and stayed so until the
+next start, holding an intake slot.
+
+**What does not change.** Which row is retried, when, and how many times. A retry
+picked and not started is simply picked again next time, with the same attempt
+number.
+
+Tests: `tests/test_failed_retry_starts_when_the_item_starts.py`.
+
 ## the scan steps look at what changed
 
 **What was slow.** On a processing server with large review queues the scan between two drains

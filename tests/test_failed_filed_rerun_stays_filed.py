@@ -115,6 +115,10 @@ def test_a_filed_rerun_with_retries_left_is_retried_not_restored(orch):
     orch.db.set_fields(VID, last_error_at=None)
     work = orch._select_work_item()
     assert work and work["type"] == "pipeline"
+    # The row becomes 'processing' when the retry starts, not when it is
+    # picked (_start_picked_item).
+    assert orch.db.get_video(VID)["state"] == "failed"
+    orch._start_picked_item(work)
     assert orch.db.get_video(VID)["state"] == "processing"
 
 
