@@ -349,3 +349,57 @@ def test_the_sheet_line_reads_plainly_for_one_and_for_many():
     assert sm.sheets_line(1, 1) == "Tracking sheets list 1 session; 1 has no video yet."
     assert sm.sheets_line(1200, 3) == "Tracking sheets list 1,200 sessions; 3 have no video yet."
     assert sm.sheets_line(5, 0) == "Tracking sheets list 5 sessions; 0 have no video yet."
+
+
+# --- the saved count: failed saves, and a time that cannot be shown ----------
+
+def _saved_payload(counted_at, summaries=None):
+    import json
+    files = {_v(1): _f("analyzed")}
+    catalog = sm.build_catalog(files)
+    return json.dumps({"format": sm.COUNTS_FORMAT, "counted_at": counted_at,
+                       "catalog": catalog,
+                       "summaries": summaries or sm.summaries_for_every_choice(files, catalog)})
+
+
+def test_a_save_that_fails_leaves_nothing_behind(tmp_path, monkeypatch):
+    files = {_v(1): _f("analyzed")}
+    catalog = sm.build_catalog(files)
+    summaries = sm.summaries_for_every_choice(files, catalog)
+    path = tmp_path / sm.COUNTS_FILE
+    sm.save_counts(path, 1.7e9, catalog, summaries)             # a good file is there
+    before = path.read_text()
+
+    def refused(src, dst):
+        raise PermissionError("the file belongs to another login")
+
+    monkeypatch.setattr(sm._os, "replace", refused)             # the rename is refused
+    with pytest.raises(PermissionError):
+        sm.save_counts(path, 1.7e9 + 5, catalog, summaries)
+    assert path.read_text() == before                           # the old file is untouched
+    assert [p.name for p in tmp_path.iterdir()] == [sm.COUNTS_FILE]   # no temporary file left
+    monkeypatch.undo()
+    with pytest.raises(OSError):                                # the write itself fails
+        sm.save_counts(tmp_path / "no_such_folder" / sm.COUNTS_FILE, 1.7e9, catalog, summaries)
+    assert [p.name for p in tmp_path.iterdir()] == [sm.COUNTS_FILE]
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity", "-5", "0", "9e99", "1e12",
+                                 '"yesterday"', "null", "true", "[1]"])
+def test_a_saved_count_with_a_time_that_is_not_a_sane_time_is_ignored_with_one_log_line(
+        tmp_path, caplog, bad):
+    path = tmp_path / sm.COUNTS_FILE
+    path.write_text(_saved_payload("@@").replace('"@@"', bad))
+    with caplog.at_level("WARNING"):
+        assert sm.load_counts(path) is None
+    assert len([r for r in caplog.records if "saved dashboard count" in r.getMessage()]) == 1
+
+
+def test_a_sane_time_is_kept_and_can_always_be_shown(tmp_path):
+    import time
+    for stamp in (1.7e9, time.time(), time.time() + 3600, 1e9):
+        path = tmp_path / sm.COUNTS_FILE
+        path.write_text(_saved_payload(stamp))
+        saved = sm.load_counts(path)
+        assert saved is not None and saved.counted_at == stamp
+        assert sm.format_when(saved.counted_at)                 # never raises

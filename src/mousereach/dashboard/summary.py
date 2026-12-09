@@ -571,3 +571,159 @@ def _against_sheets(rows, files, project, cohort, sheet) -> Summary:
             "or cohorts without a sheet, suspended sessions)."
             % (format(no_row, ","), format(not_expected, ","))),
         sheet_total=sheet_total, sheet_lines=lines)
+
+
+# --------------------------------------------------------------------------
+# The last count, kept on disk
+# --------------------------------------------------------------------------
+# Counting walks the whole pipeline tree, which takes a minute or more over the
+# network. So that the dashboard never opens on an empty "Counting..." table once
+# a count has been made on this machine, every finished count is saved here, and
+# the next launch shows it at once (with the time it was made) while the new count
+# runs. What is saved is what the summary table and its status line show: the
+# summary for every project / cohort choice (computed from that count, so
+# choosing a project needs no new count), the choices themselves, and when the
+# count was made. The per-video table is not saved.
+#
+# One file per processing root (next to the other cache files). A machine's
+# processing root is its own local disk, so that is one file per machine; where
+# a processing root is shared, everyone using it reads and writes the same file
+# and the newest count wins.
+# A missing file, an unreadable one or one from another format is simply no
+# saved count: one line in the log, nothing on the screen.
+
+import json as _json
+import logging as _logging
+import os as _os
+import time as _time
+
+_log = _logging.getLogger(__name__)
+
+COUNTS_FILE = "dashboard_counts.json"
+COUNTS_FORMAT = 1
+
+
+def counts_path(processing_root):
+    """Where this machine's saved count lives, or None with no processing root."""
+    if not processing_root:
+        return None
+    from pathlib import Path
+    return Path(processing_root) / COUNTS_FILE
+
+
+def filter_key(project: Optional[str], cohort: Optional[str]) -> str:
+    """The saved summary's key for a project / cohort choice (None = All)."""
+    return "%s|%s" % (project or "", cohort or "")
+
+
+def summary_to_dict(s: "Summary") -> dict:
+    from dataclasses import asdict
+    return asdict(s)
+
+
+def summary_from_dict(d: Mapping) -> "Summary":
+    def rows(items):
+        return [Row(**r) for r in items]
+    d = dict(d)
+    d["rows"] = rows(d.get("rows", []))
+    d["sheet_lines"] = rows(d.get("sheet_lines", []))
+    return Summary(**d)
+
+
+def summaries_for_every_choice(files: Mapping[str, Mapping], catalog: Mapping[str, Mapping[str, str]],
+                               sheet: Optional[SheetInfo] = None) -> Dict[str, dict]:
+    """The summary (as plain data) for All, for each project and for each of its
+    cohorts, from one count ``files``."""
+    out: Dict[str, dict] = {}
+    choices = [(None, None)]
+    for project in sorted(catalog):
+        choices.append((project, None))
+        choices.extend((project, nn) for nn in sorted(catalog[project]))
+    for project, cohort in choices:
+        out[filter_key(project, cohort)] = summary_to_dict(
+            summarise(files, project=project, cohort=cohort, sheet=sheet))
+    return out
+
+
+def save_counts(path, counted_at: float, catalog: Mapping, summaries: Mapping[str, dict]) -> None:
+    """Write the saved count atomically (a temporary file, then a rename), so a
+    reader never sees half a file. Raises on failure: the caller says so."""
+    from pathlib import Path
+    path = Path(path)
+    data = {"format": COUNTS_FORMAT, "counted_at": float(counted_at),
+            "catalog": {p: dict(c) for p, c in catalog.items()},
+            "summaries": dict(summaries)}
+    import threading
+    tmp = path.with_name("%s.%d.tmp" % (path.name, threading.get_ident()))   # one per writer
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            _json.dump(data, fh)
+        _os.replace(str(tmp), str(path))
+    except BaseException:
+        # A save that fails (the file belongs to another login, the folder is
+        # full) leaves nothing behind.
+        try:
+            _os.remove(str(tmp))
+        except OSError:
+            pass
+        raise
+
+
+@dataclass
+class SavedCounts:
+    counted_at: float
+    catalog: Dict[str, Dict[str, str]]
+    summaries: Dict[str, "Summary"]
+
+    def summary_for(self, project: Optional[str], cohort: Optional[str]) -> Optional["Summary"]:
+        return self.summaries.get(filter_key(project, cohort))
+
+
+def _sane_time(value) -> float:
+    """A saved count's time, or ValueError: a number that is finite, after the
+    year 2001 and no more than a day ahead of now. Anything else makes the file
+    count as unreadable, so the time can always be shown."""
+    import math
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("counted_at is not a time: %r" % (value,))
+    value = float(value)
+    if not math.isfinite(value) or not (1e9 <= value <= _time.time() + 86400):
+        raise ValueError("counted_at is not a sane time: %r" % (value,))
+    _time.localtime(value)                  # raises if the platform cannot show it
+    return value
+
+
+def load_counts(path) -> Optional[SavedCounts]:
+    """The saved count, or None when there is none that can be used (no file, a
+    file that cannot be read, or one from another format). A bad file is said
+    once in the log and ignored; it is never an error on the screen."""
+    if path is None:
+        return None
+    from pathlib import Path
+    path = Path(path)
+    try:
+        if not path.is_file():
+            return None
+        with open(path, "r", encoding="utf-8") as fh:
+            data = _json.load(fh)
+        if not isinstance(data, dict) or data.get("format") != COUNTS_FORMAT:
+            _log.warning("saved dashboard count %s is from another format; ignored", path)
+            return None
+        summaries = {k: summary_from_dict(v) for k, v in data["summaries"].items()}
+        if filter_key(None, None) not in summaries:
+            raise ValueError("no summary for All")
+        counted_at = _sane_time(data["counted_at"])
+        return SavedCounts(counted_at,
+                           {p: dict(c) for p, c in data["catalog"].items()}, summaries)
+    except Exception as e:
+        _log.warning("saved dashboard count %s could not be used (%s); ignored", path, e)
+        return None
+
+
+def format_when(stamp: float, now: Optional[float] = None) -> str:
+    """"14:05" for a time today, "2026-12-01 14:05" for another day."""
+    now = _time.time() if now is None else now
+    day = _time.strftime("%Y-%m-%d", _time.localtime(stamp))
+    if day == _time.strftime("%Y-%m-%d", _time.localtime(now)):
+        return _time.strftime("%H:%M", _time.localtime(stamp))
+    return "%s %s" % (day, _time.strftime("%H:%M", _time.localtime(stamp)))

@@ -784,6 +784,10 @@ class PipelineDashboard(QWidget):
         self._rescan_pending = False
         self._closed = False
         self._scan_allowed = auto_count_allowed()
+        # The last count made on this machine, kept on disk (summary.py). Shown
+        # at once, with its time, until a count made now replaces it.
+        self._saved = None
+        self._showing_saved = False
         self._sheet_info = None
         self._scan_finished_at = None
         self._catalog = {}
@@ -794,7 +798,9 @@ class PipelineDashboard(QWidget):
         # Use QTimer to load after UI renders to avoid blocking
         from qtpy.QtCore import QTimer
         QTimer.singleShot(100, self._safe_refresh)
-        # Drawn at once, before anything is counted: "Counting..." in the table.
+        # Drawn at once, before anything is counted: the last count with its time
+        # when one was saved, else "Counting..." / "Not counted" in the table.
+        self._load_saved_count()
         self._update_summary()
 
     def _safe_refresh(self):
@@ -817,19 +823,18 @@ class PipelineDashboard(QWidget):
         what the scan is doing is one quiet line of text in the tab (never a
         pop-up). One scan at a time. The worker touches no Qt object: it sets plain
         attributes and emits signals, which reach this widget on its own thread."""
-        if getattr(self, "_scan_thread", None) and self._scan_thread.is_alive():
+        if self._scanning:
             # One more count is remembered, to run when this one ends (one at most).
             self._rescan_pending = True
-            self.summary_status.setText("Counting the pipeline folders... (another "
-                                        "count is waiting to start after this one)")
+            self._say("Counting the pipeline folders... (another count is waiting to "
+                      "start after this one)")
             return
         self._scanning = True
         self.refresh_counts_btn.setText("Refresh counts")
         self.refresh_counts_btn.setToolTip("Look in the pipeline folders again and recount.")
         self._update_summary()                 # the table's own state first
-        self.summary_status.setText("Counting the pipeline folders (about a minute the "
-                                    "first time)...")
-        self.summary_status.setToolTip(self._scan_error or "")   # a past failure stays until one succeeds
+        self._say("Counting the pipeline folders (about a minute the first time)...",
+                  self._scan_error or "")      # a past failure stays until one succeeds
         worker = _FolderScanWorker()
         worker.progress.connect(self._on_scan_progress)
         worker.done.connect(self._on_folder_scan_done)
@@ -847,7 +852,7 @@ class PipelineDashboard(QWidget):
 
         def job():
             try:
-                self.adapter.refresh_scan(progress=lambda m: emit(worker.progress, m))
+                files = self.adapter.refresh_scan(progress=lambda m: emit(worker.progress, m))
                 # What the tracking sheets say, for the summary's "against the
                 # sheets" counts. Read here, on the worker thread: the settings
                 # can raise and the file's reader can wait for a half-written
@@ -869,15 +874,32 @@ class PipelineDashboard(QWidget):
             except Exception as e:
                 emit(worker.failed, str(e) or type(e).__name__)
                 return
-            emit(worker.done)
+            emit(worker.done)           # the numbers appear now; keeping them is after
+            self._save_count(files)
 
         self._scan_thread = threading.Thread(target=job, daemon=True, name="folder-scan")
         self._scan_thread.start()
 
+    def _save_count(self, files):
+        """Keep this count for the next launch (worker thread; touches no Qt
+        object). Failing to save never fails the count: it is logged."""
+        try:
+            path = self._counts_file()
+            if path is None:
+                return
+            catalog = summary_mod.build_catalog(
+                files, extra_projects=summary_mod.settings_projects())
+            summaries = summary_mod.summaries_for_every_choice(
+                files, catalog, getattr(self, "_sheet_info", None))
+            import time as _time
+            summary_mod.save_counts(path, _time.time(), catalog, summaries)
+        except Exception as e:
+            logger.warning("could not save the dashboard count: %s", e)
+
     def _on_scan_progress(self, message):
         """What the scan is doing, as the dashboard's own quiet status line."""
         if not self._closed:
-            self.summary_status.setText("Counting: %s" % message)
+            self._say("Counting: %s" % message)
 
     def _on_folder_scan_failed(self, reason):
         """The scan could not be made: say so, short, with the reason as the tip."""
@@ -895,6 +917,7 @@ class PipelineDashboard(QWidget):
             return
         self._scanning = False
         self._scan_error = None
+        self._showing_saved = False          # the numbers on show are now this count's
         self.summary_status.setToolTip("")
         import time as _time
         self._scan_finished = True
@@ -912,14 +935,44 @@ class PipelineDashboard(QWidget):
             self._rescan_pending = False
             QTimer.singleShot(0, self._start_folder_scan)
 
+    def _counts_file(self):
+        return summary_mod.counts_path(Paths.PROCESSING_ROOT)
+
+    def _load_saved_count(self):
+        """Take the saved count of the last count made here, if there is a usable
+        one: its summaries and the project / cohort choices it holds."""
+        if not isinstance(self.adapter, FolderScanAdapter):
+            return
+        saved = summary_mod.load_counts(self._counts_file())
+        if saved is None:
+            return
+        self._saved = saved
+        self._showing_saved = True
+        self._fill_projects(catalog=saved.catalog)
+
+    def _saved_when(self):
+        return summary_mod.format_when(self._saved.counted_at)
+
+    def _say(self, text, tip=""):
+        """The tab's one status line. While the numbers on show are the saved
+        ones, their time is part of every line (a saved count is never presented
+        as current)."""
+        if self._showing_saved and self._saved is not None:
+            text = "Saved count, as of %s. %s" % (self._saved_when(), text)
+        self.summary_status.setText(text)
+        self.summary_status.setToolTip(tip)
+
     def _show_not_counted(self):
         """A machine that does not count by itself (graphics-card PC): say so and
         offer the button; nothing is read until a person presses it."""
         self.refresh_counts_btn.setText("Count")
         self.refresh_counts_btn.setToolTip("Count the pipeline folders now. This reads the "
                                            "whole pipeline tree over the network.")
-        self.summary_status.setText("Not counted. Press Count to count the pipeline folders.")
         self._update_summary()
+        if self._showing_saved:
+            self._say("Press Count to count the pipeline folders again.")
+        else:
+            self.summary_status.setText("Not counted. Press Count to count the pipeline folders.")
 
     def closeEvent(self, event):
         # A scan that ends after the tab is closed finds nothing to fill in.
@@ -1214,11 +1267,13 @@ class PipelineDashboard(QWidget):
         self.cohort_combo.setEnabled(bool(project) and bool(cohorts))
         self.cohort_combo.blockSignals(False)
 
-    def _fill_projects(self):
+    def _fill_projects(self, catalog=None):
         """Offer the projects found in the data plus those the lab's settings
-        name, keeping the choice made when it is still there."""
-        catalog = summary_mod.build_catalog(
-            self.all_files, extra_projects=summary_mod.settings_projects())
+        name, keeping the choice made when it is still there. ``catalog``: the
+        choices of a saved count, when the numbers on show are the saved ones."""
+        if catalog is None:
+            catalog = summary_mod.build_catalog(
+                self.all_files, extra_projects=summary_mod.settings_projects())
         self._catalog = catalog
         keep_p, keep_c = self._selected_filter()
         self.project_combo.blockSignals(True)
@@ -1243,7 +1298,11 @@ class PipelineDashboard(QWidget):
         table = getattr(self, "summary_table", None)
         if table is None:
             return
-        if not getattr(self, "_scan_finished", False):
+        project, cohort = self._selected_filter()
+        saved = (self._saved.summary_for(project, cohort)
+                 if (not getattr(self, "_scan_finished", False)
+                     and self._saved is not None) else None)
+        if not getattr(self, "_scan_finished", False) and saved is None:
             # Not counted yet (or the count failed): one row says so, and the
             # numbers fill in when the count is done.
             failed = bool(getattr(self, "_scan_error", None)) and not self._scanning
@@ -1259,9 +1318,9 @@ class PipelineDashboard(QWidget):
             table.setItem(0, 1, QTableWidgetItem(""))
             self._fit_summary_height()
             return
-        project, cohort = self._selected_filter()
-        result = summary_mod.summarise(self.all_files, project=project, cohort=cohort,
-                                       sheet=getattr(self, "_sheet_info", None))
+        result = saved if saved is not None else summary_mod.summarise(
+            self.all_files, project=project, cohort=cohort,
+            sheet=getattr(self, "_sheet_info", None))
         self._summary = result
         # One number per place: videos. What the tracking sheets say is the one
         # line under the table (summary.py), not a second column.
@@ -1303,10 +1362,22 @@ class PipelineDashboard(QWidget):
         self.summary_scope.setText(
             "Counts every tray type; the table below lists only the supported ones.")
         self.summary_scope.setToolTip(result.scope_note + "\n" + "\n" + self._scope_tip)
-        import time as _time
+        if saved is not None:
+            # The numbers on show are the last count's, saved: their time stays next
+            # to them until a count made now replaces them.
+            when = summary_mod.format_when(self._saved.counted_at)
+            if self._scanning:
+                return              # the status line says what the count is doing
+            if self._scan_error:
+                self.summary_status.setText("Count failed (showing %s numbers)." % when)
+                self.summary_status.setToolTip(self._scan_error)
+            elif self._scan_allowed:
+                self._say("Counting again...")
+            else:
+                self._say("Press Count to count the pipeline folders again.")
+            return
         stamp = getattr(self, "_scan_finished_at", None)
-        when = "just now" if stamp is None else "at %s" % _time.strftime(
-            "%H:%M", _time.localtime(stamp))
+        when = "just now" if stamp is None else "at %s" % summary_mod.format_when(stamp)
         if self._scanning:
             return                  # the status line says what the count is doing
         if self._scan_error:

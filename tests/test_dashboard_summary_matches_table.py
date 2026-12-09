@@ -50,6 +50,7 @@ def _tree(tmp_path, monkeypatch):
             "TRIAGE_REVIEW": nas / "Processing" / "Review" / "triage",
             "DEEP_REVIEW": nas / "Processing" / "Review" / "deep_review",
             "PROCESSING": tmp_path / "work" / "Processing",
+            "PROCESSING_ROOT": tmp_path / "work",
             "REPOSE_QUEUE": nas / "Processing" / "Repose_Queue"}
     for name, d in dirs.items():
         d.mkdir(parents=True, exist_ok=True)
