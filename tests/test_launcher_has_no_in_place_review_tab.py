@@ -27,7 +27,7 @@ def test_review_steps_open_no_in_place_review_tab(steps, tmp_path):
     assert "retired" in report["after_launch"]["stdout"]
     assert GT_MODULE not in report["after_launch"]["loaded"]
     assert not [n for n in report["tabs_at_launch"] if "Review Tool" in n or "GT" in n]
-    assert "Review Queues" in report["tabs_at_launch"]       # review is done from here
+    assert "3 - Review Queues" in report["tabs_at_launch"]       # review is done from here
 
 
 def test_a_video_given_with_review_steps_goes_to_the_shared_loader(tmp_path):

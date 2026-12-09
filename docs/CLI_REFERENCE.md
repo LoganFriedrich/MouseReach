@@ -121,11 +121,12 @@ KEY DESIGN DECISIONS
    - Broadcasts video changes to all widgets
    - Handles cross-widget communication (e.g., "segments validated" -> refresh reaches)
 
-3. TABS: the window shows four tabs, in this order: Pipeline Dashboard (shown
-   when the window opens), Run Pipeline, Review Queues, Export results.
-   One small "Advanced tabs" check box in the window's top right corner (off at
-   every launch, never remembered) adds three more after them: Watcher
-   Control, Quarantine, Setup. Six tools are not tabs: Crop Videos, DLC
+3. TABS: the window shows four tabs, in this order: "1 - Pipeline" (the
+   dashboard, shown when the window opens), "2 - Run Pipeline", "3 - Review
+   Queues", "4 - Export". The numbers are part of the titles so the order does
+   not depend on how a window arranges its tabs. One small "Advanced tabs" check box in the window's top
+   right corner (off at every launch, never remembered) adds three more after
+   them: "5 - Watcher" (Watcher Control), "6 - Quarantine", "7 - Setup". Six tools are not tabs: Crop Videos, DLC
    Analysis, View Features, GT Tool, DLC Compare and FP/FN Review. Each opens
    from its own command (mousereach-crop-window, mousereach-dlc-window,
    mousereach-view-features, mousereach-gt, mousereach-dlc-compare,
@@ -172,7 +173,7 @@ USAGE
 
 --step CHOICES
 -------------
-    dashboard, 2 - limit which of Pipeline Dashboard and Run Pipeline show (the
+    dashboard, 2 - limit which of "1 - Pipeline" and "2 - Run Pipeline" show (the
                     other tabs are always there)
     0, 1, 4      - Crop Videos, DLC Analysis, View Features are not tabs any
                     more: the line printed names the command that opens each
@@ -182,13 +183,14 @@ USAGE
 
 THE TABS
 --------
-    Pipeline Dashboard  - where the videos are, by place
-    Run Pipeline        - one pass of this machine's watcher, by hand: every step,
+    1 - Pipeline        - the dashboard: where the videos are, by place
+    2 - Run Pipeline    - one pass of this machine's watcher, by hand: every step,
                           check and review queue the automatic watcher uses, then
                           filing
-    Review Queues       - open the review windows, release finished videos
-    Export results      - the filed results as a spreadsheet
-    Advanced tabs (check box, top right): Watcher Control, Quarantine, Setup
+    3 - Review Queues   - open the review windows, release finished videos
+    4 - Export          - the filed results as a spreadsheet
+    Advanced tabs (check box, top right): 5 - Watcher (Watcher Control),
+    6 - Quarantine, 7 - Setup
     Not tabs, each its own command: Crop Videos (mousereach-crop-window), DLC
     Analysis (mousereach-dlc-window), View Features (mousereach-view-features),
     GT Tool (mousereach-gt), DLC Compare (mousereach-dlc-compare), FP/FN Review

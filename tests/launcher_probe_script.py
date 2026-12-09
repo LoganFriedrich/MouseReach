@@ -214,7 +214,7 @@ def checks():
             "tab_built": run_tab.lazy.built,
             "widgets_made": len([r for r in batch_widget._LIVE_WIDGETS if r() is not None]),
             "stray_docks": [n for n in viewer_dock_names() if n not in docks_before],
-            "run_pipeline_docks": [n for n in viewer_dock_names() if n == "Run Pipeline"],
+            "run_pipeline_docks": [n for n in viewer_dock_names() if n.endswith("Run Pipeline")],
         }
 
     # Every tab built, measured.

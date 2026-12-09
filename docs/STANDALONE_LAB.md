@@ -118,7 +118,7 @@ by default), so a copy still in progress is never picked up half-finished.
 
 ## 5. Run
 
-**In the window**: start `mousereach`, open the **Run Pipeline** tab and
+**In the window**: start `mousereach`, open the **2 - Run Pipeline** tab and
 press **Run the pipeline now**. In a terminal: `mousereach-watch --once`.
 
 One press does everything waiting, in order: cut each recording into
@@ -142,7 +142,7 @@ need it.
 
 ## 6. Review what MouseReach could not decide
 
-Open the **Review Queues** tab. It shows how many videos wait in each queue.
+Open the **3 - Review Queues** tab. It shows how many videos wait in each queue.
 
 - **Triage** (Open Triage Review): one question per pellet the program was
   unsure of -- which reach got the pellet, what happened to it. Answer each and

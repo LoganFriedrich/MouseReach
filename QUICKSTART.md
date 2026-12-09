@@ -65,12 +65,12 @@ mousereach "C:\path\to\your\video.mp4"
 
 ### Reviewing
 
-Open the **Review Queues** tab in `mousereach` (or run `mousereach-review-tool`).
+Open the **3 - Review Queues** tab in `mousereach` (or run `mousereach-review-tool`).
 
-**Without the automatic watcher** the whole route is two tabs: **Run
+**Without the automatic watcher** the whole route is two tabs: **2 - Run
 Pipeline** (press **Run the pipeline now**, or **Run chosen videos...** for the
-files you pick) and **Review Queues** (answer what the pipeline could not
-decide). After reviewing, go back to **Run Pipeline** and press **Run the
+files you pick) and **3 - Review Queues** (answer what the pipeline could not
+decide). After reviewing, go back to **2 - Run Pipeline** and press **Run the
 pipeline now** again: nothing takes a reviewed video back by itself unless the
 automatic watcher is running. See docs/STANDALONE_LAB.md for the walkthrough.
 

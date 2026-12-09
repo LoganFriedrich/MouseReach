@@ -14,9 +14,9 @@ mousereach
 ```
 
 This opens the everyday MouseReach tools in a single napari window with four tabs
-(Pipeline Dashboard, Run Pipeline, Review Queues, Export results). The check box
-"Advanced tabs" in the window's top right corner adds Watcher Control, Quarantine
-and Setup. You can:
+("1 - Pipeline", "2 - Run Pipeline", "3 - Review Queues", "4 - Export"). The check box
+"Advanced tabs" in the window's top right corner adds "5 - Watcher", "6 - Quarantine"
+and "7 - Setup". You can:
 - Switch between tools using tabs
 - Load a video once, it's shared across all tools
 - Work through the pipeline step-by-step
@@ -26,7 +26,7 @@ and Setup. You can:
 mousereach "path/to/your/video.mp4"
 ```
 
-**Reviewing:** open the **Review Queues** tab, or run `mousereach-review-tool`.
+**Reviewing:** open the **3 - Review Queues** tab, or run `mousereach-review-tool`.
 (`mousereach --reviews` used to open review tabs that saved into the
 algorithm's files; it now prints a note and opens the usual tabs.)
 
@@ -231,7 +231,7 @@ them. Every save, even with no boundary moved, also copies the old
 files of that video into an `_archived` folder and removes them: run reach
 detection and the later steps again afterwards. It saves nothing, and says
 why, for a video that is filed, locked for a publication, or in the triage
-queue. With the watcher running, review from the **Review Queues** tab instead
+queue. With the watcher running, review from the **3 - Review Queues** tab instead
 (cuts are corrected there in the Segmentation Fixer).
 
 ### Output
@@ -484,7 +484,7 @@ Contains per-reach:
 
 **The filed results (the usual case):** filing moves each finished video into
 `Analyzed/<project>/<cohort>/`, so Processing is empty for it afterwards. Export
-the filed results with the **Export results** tab, or:
+the filed results with the **4 - Export** tab, or:
 ```bash
 mousereach-results --level session                # one row per tray
 mousereach-results --level reach --format xlsx    # one row per reach
@@ -538,7 +538,7 @@ mousereach "path/to/video.mp4"
 mousereach-gt "path/to/video.mp4"
 ```
 
-Review happens from the **Review Queues** tab. The old whole-video Review Tool
+Review happens from the **3 - Review Queues** tab. The old whole-video Review Tool
 that `--reviews` opened is retired: its saves went into the algorithm's own
 files, where the next run erased them. The per-step review screens are still
 opened on their own (`mousereach-segment-review`, `mousereach-review-reaches`,
@@ -715,7 +715,7 @@ Each machine also has a local working folder (`processing_root`):
 with a small `.quarantine.json` note saying why, when it cannot read the file's name
 (a collage that does not name eight animals, a single without a tray letter, a
 single dropped into the multi-animal intake). It never processes a quarantined file.
-To get one back, fix its name with the Quarantine tab (tick "Advanced tabs" first) or
+To get one back, fix its name with the 6 - Quarantine tab (tick "Advanced tabs" first) or
 `mousereach-watch-quarantine --release FILE --to single|collage --as NEW_NAME`.
 
 To clear old files out of quarantine, run `mousereach-watch-quarantine --purge` first.

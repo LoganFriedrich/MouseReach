@@ -33,11 +33,12 @@ KEY DESIGN DECISIONS
    - Broadcasts video changes to all widgets
    - Handles cross-widget communication (e.g., "segments validated" -> refresh reaches)
 
-3. TABS: the window shows four tabs, in this order: Pipeline Dashboard (shown
-   when the window opens), Run Pipeline, Review Queues, Export results.
-   One small "Advanced tabs" check box in the window's top right corner (off at
-   every launch, never remembered) adds three more after them: Watcher
-   Control, Quarantine, Setup. Six tools are not tabs: Crop Videos, DLC
+3. TABS: the window shows four tabs, in this order: "1 - Pipeline" (the
+   dashboard, shown when the window opens), "2 - Run Pipeline", "3 - Review
+   Queues", "4 - Export". The numbers are part of the titles so the order does
+   not depend on how a window arranges its tabs. One small "Advanced tabs" check box in the window's top
+   right corner (off at every launch, never remembered) adds three more after
+   them: "5 - Watcher" (Watcher Control), "6 - Quarantine", "7 - Setup". Six tools are not tabs: Crop Videos, DLC
    Analysis, View Features, GT Tool, DLC Compare and FP/FN Review. Each opens
    from its own command (mousereach-crop-window, mousereach-dlc-window,
    mousereach-view-features, mousereach-gt, mousereach-dlc-compare,
@@ -84,7 +85,7 @@ USAGE
 
 --step CHOICES
 -------------
-    dashboard, 2 - limit which of Pipeline Dashboard and Run Pipeline show (the
+    dashboard, 2 - limit which of "1 - Pipeline" and "2 - Run Pipeline" show (the
                     other tabs are always there)
     0, 1, 4      - Crop Videos, DLC Analysis, View Features are not tabs any
                     more: the line printed names the command that opens each
@@ -94,13 +95,14 @@ USAGE
 
 THE TABS
 --------
-    Pipeline Dashboard  - where the videos are, by place
-    Run Pipeline        - one pass of this machine's watcher, by hand: every step,
+    1 - Pipeline        - the dashboard: where the videos are, by place
+    2 - Run Pipeline    - one pass of this machine's watcher, by hand: every step,
                           check and review queue the automatic watcher uses, then
                           filing
-    Review Queues       - open the review windows, release finished videos
-    Export results      - the filed results as a spreadsheet
-    Advanced tabs (check box, top right): Watcher Control, Quarantine, Setup
+    3 - Review Queues   - open the review windows, release finished videos
+    4 - Export          - the filed results as a spreadsheet
+    Advanced tabs (check box, top right): 5 - Watcher (Watcher Control),
+    6 - Quarantine, 7 - Setup
     Not tabs, each its own command: Crop Videos (mousereach-crop-window), DLC
     Analysis (mousereach-dlc-window), View Features (mousereach-view-features),
     GT Tool (mousereach-gt), DLC Compare (mousereach-dlc-compare), FP/FN Review
@@ -116,7 +118,9 @@ from pathlib import Path
 # =============================================================================
 # Each tab is (id, tab name, module, class, extra class arguments, the id it
 # registers under with the state manager or None). The order here is the order
-# of the tabs in the window.
+# of the tabs in the window, and the tab names start with their number ("1 -
+# Pipeline") so the order shows in the names themselves. The ids, the --step
+# names and the commands do not change with the titles.
 #
 # --step can limit the two step tabs (STEP_TABS); the other tabs are always
 # there. Crop Videos, DLC Analysis and View Features (--step 0, 1, 4) are no
@@ -129,31 +133,31 @@ from pathlib import Path
 TABS = [
     # Dashboard: Overview of all videos and their pipeline status; the tab shown
     # at launch. Its folder count runs on a worker thread.
-    ("dashboard", "Pipeline Dashboard", "mousereach.dashboard.widget",
+    ("dashboard", "1 - Pipeline", "mousereach.dashboard.widget",
      "PipelineDashboard", {}, "dashboard"),
 
     # Run the pipeline by hand -- one pass of this machine's watcher
     # (the same code as Watcher Control's Run Once; see pipeline/batch_widget.py)
-    ("2", "Run Pipeline", "mousereach.pipeline.batch_widget", "UnifiedPipelineWidget",
+    ("2", "2 - Run Pipeline", "mousereach.pipeline.batch_widget", "UnifiedPipelineWidget",
      {}, "2"),
 
     # Review the videos the pipeline holds for a person
-    ("queues", "Review Queues", "mousereach.review.queue_launcher_widget",
+    ("queues", "3 - Review Queues", "mousereach.review.queue_launcher_widget",
      "ReviewQueuesWidget", {}, None),
 
     # The filed results as a spreadsheet, at the level a person picks -- the
     # same function as mousereach-results
-    ("export_results", "Export results", "mousereach.export.results_widget",
+    ("export_results", "4 - Export", "mousereach.export.results_widget",
      "ResultsExportWidget", {}, None),
 ]
 
 # Added after the four, in this order, when the Advanced switch is on.
 ADVANCED_TABS = [
-    ("watcher", "Watcher Control", "mousereach.watcher.control_widget",
+    ("watcher", "5 - Watcher", "mousereach.watcher.control_widget",
      "WatcherControlWidget", {}, None),
-    ("quarantine", "Quarantine", "mousereach.watcher.quarantine_widget",
+    ("quarantine", "6 - Quarantine", "mousereach.watcher.quarantine_widget",
      "QuarantineWidget", {}, None),
-    ("setup", "Setup", "mousereach.setup.setup_widget", "SetupWidget", {}, None),
+    ("setup", "7 - Setup", "mousereach.setup.setup_widget", "SetupWidget", {}, None),
 ]
 
 # The --step choices that limit which of the TABS show.
@@ -384,12 +388,11 @@ def add_tabs(viewer, state, steps, front=None):
         first = next((t for t in tabs if t.step_id == front), tabs[0])
         first.lazy.build_now()
         first.dock.raise_()
-        if first is not tabs[0]:
-            # The tab bar does not exist until the window has laid the docks
-            # out, so a raise made now can find nothing to select: raise again
-            # on the next turn of the event loop.
-            from qtpy.QtCore import QTimer
-            QTimer.singleShot(0, first.dock.raise_)
+        # The tab bar does not exist until the window has laid the docks out, so
+        # a raise made now can find nothing to select: raise again on the next
+        # turn of the event loop. (Whichever tab is first is in front at launch.)
+        from qtpy.QtCore import QTimer
+        QTimer.singleShot(0, first.dock.raise_)
     return tabs
 
 

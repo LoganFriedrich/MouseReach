@@ -29,8 +29,8 @@ pytest.importorskip("napari")
 
 from launcher_probe_runner import SRC, run_probe  # noqa: E402
 
-MAIN_TABS = ["Pipeline Dashboard", "Run Pipeline", "Review Queues", "Export results"]
-ADVANCED_TABS = ["Watcher Control", "Quarantine", "Setup"]
+MAIN_TABS = ["1 - Pipeline", "2 - Run Pipeline", "3 - Review Queues", "4 - Export"]
+ADVANCED_TABS = ["5 - Watcher", "6 - Quarantine", "7 - Setup"]
 
 
 @pytest.fixture(scope="module")
@@ -79,9 +79,12 @@ def test_the_window_opens_with_four_tabs_in_this_order(launched):
     assert launched["tabs_at_launch"] == MAIN_TABS
 
 
-def test_no_tab_name_carries_a_step_number(launched):
-    names = launched["tabs_at_launch"] + launched["advanced_on"]
-    assert not [n for n in names if re.match(r"\d", n)]
+def test_every_tab_title_starts_with_its_place_number(launched):
+    """The order is kept in the names: 1 - ..., 2 - ..., up to 7 - ..., so it is
+    the same wherever a window sorts or does not sort its tabs."""
+    names = launched["advanced_on"]
+    assert [n.split(" - ")[0] for n in names] == ["1", "2", "3", "4", "5", "6", "7"]
+    assert names == sorted(names)
 
 
 def test_the_advanced_switch_is_off_at_launch(launched):
@@ -119,12 +122,12 @@ def test_with_nothing_configured_the_setup_screen_opens_alone(launched_unconfigu
 def test_step_2_opens_with_run_pipeline_in_front(launched_run_pipeline_step):
     report = launched_run_pipeline_step
     assert "2" in report["after_launch"]["built"]
-    assert report["in_front_at_launch"] == ["Run Pipeline"]
-    assert report["tabs_at_launch"] == ["Run Pipeline", "Review Queues", "Export results"]
+    assert report["in_front_at_launch"] == ["2 - Run Pipeline"]
+    assert report["tabs_at_launch"] == ["2 - Run Pipeline", "3 - Review Queues", "4 - Export"]
 
 
 def test_without_a_step_the_dashboard_is_in_front(launched):
-    assert launched["in_front_at_launch"] == ["Pipeline Dashboard"]
+    assert launched["in_front_at_launch"] == ["1 - Pipeline"]
 
 
 def test_a_video_given_on_the_command_line_is_shown_in_the_viewer(launched_with_a_video):
@@ -190,7 +193,7 @@ def test_the_dashboards_run_button_uses_the_one_run_pipeline_tab(launched):
     assert result["same_widget_each_time"]
     assert result["widgets_made"] == 1
     assert result["stray_docks"] == []
-    assert result["run_pipeline_docks"] == ["Run Pipeline"]
+    assert result["run_pipeline_docks"] == ["2 - Run Pipeline"]
 
 
 def test_every_tab_builds_when_asked(launched):
