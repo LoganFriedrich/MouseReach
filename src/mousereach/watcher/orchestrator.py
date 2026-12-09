@@ -7702,30 +7702,40 @@ class ProcessingOrchestrator(BaseOrchestrator):
         crashes = getattr(self, '_lane_crashes', None)
         if crashes is None:
             crashes = self._lane_crashes = {}
-        crashes[vid] = crashes.get(vid, 0) + 1
+        # A lane the drain ended because it was still busy long after a stop
+        # (lanes.STOP_WAIT_S) is not the video's fault: put back, not counted.
+        after_stop = bool(event.get("after_stop"))
+        if not after_stop:
+            crashes[vid] = crashes.get(vid, 0) + 1
         try:
             row = self.db.get_video(vid) or {}
         except Exception:
             row = {}
         state = row.get("state")
         back = self._ORPHANED_VIDEO_STATES.get(state)
-        logger.error("Pipeline lane %s ended unexpectedly (exit code %s, process %s) while "
-                     "doing %s %s; the video is left as '%s'%s.",
-                     event.get("lane"), event.get("exitcode"), event.get("pid"),
-                     work.get("type"), vid, back or state,
-                     "" if crashes[vid] < 2 else
-                     " and, as this is the second time, marked failed (the failed-video "
-                     "retry takes it again after its wait)")
+        if after_stop:
+            logger.error("Pipeline lane %s was ended after the stop (process %s) while "
+                         "doing %s %s; the video is left as '%s' to be done again.",
+                         event.get("lane"), event.get("pid"), work.get("type"), vid,
+                         back or state)
+        else:
+            logger.error("Pipeline lane %s ended unexpectedly (exit code %s, process %s) "
+                         "while doing %s %s; the video is left as '%s'%s.",
+                         event.get("lane"), event.get("exitcode"), event.get("pid"),
+                         work.get("type"), vid, back or state,
+                         "" if crashes[vid] < 2 else
+                         " and, as this is the second time, marked failed (the "
+                         "failed-video retry takes it again after its wait)")
         try:
             if back:
                 self.db.force_state(vid, back, reason="a pipeline lane's process ended "
                                     "while working on it; put back to be done again")
-            if crashes[vid] >= 2 and back == 'processed':
+            if not after_stop and crashes.get(vid, 0) >= 2 and back == 'processed':
                 # A filing in hand: never 'failed' (the failed-video retry
                 # runs the ANALYSIS again on a video half filed). It waits
                 # out the filing back-off instead, as a refused filing does.
                 self._note_archive_failure(vid)
-            elif crashes[vid] >= 2:
+            elif not after_stop and crashes.get(vid, 0) >= 2:
                 self.db.mark_failed(vid, "a pipeline lane's process ended twice while "
                                          "working on this video (see the watcher log)")
         except Exception as e:
@@ -7829,6 +7839,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
         why = REASON_NONE_READY
         backoff = False
         picking = True
+        stop_at = None              # when the drain first saw a stop
 
         def take(events):
             nonlocal done, crashed, working_s, backoff, why, picking
@@ -7882,6 +7893,20 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 if not picking:
                     if not pool.busy():
                         break
+                    # After a stop the lanes' items are waited for, but not for
+                    # ever (lanes.STOP_WAIT_S says why): a lane still busy then
+                    # is ended and its video put back (_lane_crashed).
+                    if stop_at is None and (shutdown_event.is_set()
+                                            or self._stop_requested()):
+                        stop_at = time.monotonic()
+                    if stop_at is not None and \
+                            time.monotonic() - stop_at >= lanes.STOP_WAIT_S:
+                        ended = pool.end_after_stop()
+                        if ended:
+                            logger.warning(
+                                "Pipeline lane(s) %s still busy %d s after the stop; "
+                                "ended, their videos are put back to be done again",
+                                ", ".join(str(n) for n in ended), int(lanes.STOP_WAIT_S))
                     take(pool.poll(lanes.POLL_S))
                     continue
                 if not pool.free_lanes():

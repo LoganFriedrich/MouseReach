@@ -2324,8 +2324,12 @@ for every lane to finish before it ends, so a scan never runs beside a lane.
 **The rules of the drain are the same.** Before every pick: the shutdown, the
 budget, the stop flag, the shared drive, the pause; right before an item starts:
 the pause and the stop flag again. A stop is seen within a second or so; the
-items the lanes already have are finished, never cut off, and nothing new
-starts. An item that accomplishes nothing or raises ends the picking and asks
+items the lanes already have are finished, and nothing new starts. The wait for
+them is limited: a lane still busy 35 s after the stop (`lanes.STOP_WAIT_S`; a
+live item takes 10 to 30 s) is taken to be hung, its process is ended (WARNING
+line naming the lanes) and its video put back as after a lane that dies (below),
+without counting towards "died twice". Before, one hung lane held a stopped
+watcher for ever. An item that accomplishes nothing or raises ends the picking and asks
 for the loop's back-off, as before (an exception inside a lane is logged with
 its traceback and counts as "raised").
 

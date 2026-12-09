@@ -114,18 +114,19 @@ def test_stop_with_four_lanes_busy_for_30_s_starts_nothing_and_ends_after_the_it
 # 2. A lane that hangs: does a stop still end the drain?
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=(
-    "DEFECT: _drain_in_lanes waits for every busy lane with no time limit "
-    "(orchestrator.py, the 'if not picking: if not pool.busy(): break' wait); "
-    "a lane hung in an item holds the watcher after a stop for ever (the stop "
-    "watchdog only exits when the shared drive is down)"))
 def test_a_hung_lane_does_not_hold_a_stopped_watcher(lane_world, tmp_path):
+    """Found by the review: the drain waited for every busy lane with no time
+    limit, so a lane hung in an item held a stopped watcher for ever. Now a
+    lane still busy lanes.STOP_WAIT_S after the stop is ended and its video
+    put back as startup recovery would, without counting as a death."""
     orch, db, local, nas = _sleepy_world(lane_world, tmp_path, "hung", 2, VIDS[:1], 10 ** 6)
     th, done = _run_drain_in_thread(orch)
     assert _wait_for_starts(local, 1)
     (local / "watcher_stop.flag").touch()
     th.join(timeout=45)
     assert not th.is_alive(), "a stop with one hung lane did not end the drain in 45 s"
+    assert db.get_video(VIDS[0])["state"] == "processing", "the video was not put back"
+    assert not (getattr(orch, "_lane_crashes", None) or {}).get(VIDS[0])
 
 
 # ---------------------------------------------------------------------------

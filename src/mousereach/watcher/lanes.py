@@ -72,6 +72,10 @@ the video is marked failed, so the failed-video retry (an hour's wait, at most
 watcher.max_retries tries) takes it from there instead of a crash every drain.
 The other lanes go on; the dead lane is started again for the next item.
 
+After a stop the drain waits for the lanes' items, but at most STOP_WAIT_S: a
+lane still busy then is ended and its video put back the same way (it does not
+count as a death of that video), so a hung lane cannot hold a stopped watcher.
+
 A lane also watches its parent: when the watcher process ends (a stop, or the
 stop watchdog's exit on a dead drive) the lane ends with it, so no orphaned
 lane goes on working on a video the next watcher will put back.
@@ -108,6 +112,15 @@ POLL_S = 1.0
 # ended by force. A lane is idle at shutdown (a drain waits for every lane
 # before it ends); this only matters for a lane that hangs.
 SHUTDOWN_WAIT_S = 30.0
+
+# After a stop (the stop flag, or the watcher shutting down) a drain waits for
+# the items the lanes hold -- an item in hand is finished, not cut off -- but
+# for at most this long. A lane still busy then is taken to be hung (a live
+# item takes 10 to 30 s): its process is ended and its video put back exactly
+# as after a lane that died (or as startup recovery would), without counting
+# towards "died twice". WHY: the drain waited with no limit, so one hung lane
+# held a stopped watcher for ever.
+STOP_WAIT_S = 35.0
 
 
 # ---------------------------------------------------------------------------
@@ -384,6 +397,7 @@ class _Lane:
         self.task = None              # the task in hand, or None
         self.started_at = None        # monotonic, when the task was handed over
         self.ready = False            # the process has said it is set up
+        self.ended_after_stop = False  # ended by LanePool.end_after_stop
 
 
 class LanePool:
@@ -416,6 +430,7 @@ class LanePool:
     def _start(self, lane: _Lane) -> None:
         lane.tasks = self._ctx.Queue()
         lane.ready = False
+        lane.ended_after_stop = False
         process = self._ctx.Process(
             target=_lane_main, args=(lane.number, lane.tasks, self._results,
                                      self._log_q, self.init),
@@ -515,10 +530,26 @@ class LanePool:
                 continue
             events.append({"kind": "crashed", "lane": lane.number, "task": lane.task,
                            "exitcode": lane.process.exitcode,
-                           "pid": lane.process.pid})
+                           "pid": lane.process.pid,
+                           "after_stop": lane.ended_after_stop})
             lane.task = None
             lane.process = None
+            lane.ended_after_stop = False
         return events
+
+    def end_after_stop(self) -> List[int]:
+        """End the process of every lane still holding an item (STOP_WAIT_S
+        says when and why). Each is then reported by ``poll`` as "crashed"
+        with "after_stop" True. Returns the lane numbers ended."""
+        ended = []
+        for lane in self._lanes:
+            if lane.task is None or lane.process is None or not lane.process.is_alive():
+                continue
+            lane.ended_after_stop = True
+            lane.process.terminate()
+            lane.process.join(timeout=5)
+            ended.append(lane.number)
+        return ended
 
     # -- the end ----------------------------------------------------------
     def shutdown(self, wait_s: float = SHUTDOWN_WAIT_S) -> None:
