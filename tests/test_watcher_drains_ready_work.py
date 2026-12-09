@@ -82,6 +82,7 @@ class Harness:
         self.waits = []                   # poll-interval waits the loop asked for
         self.on_item = {}                 # id -> callable run inside that item
         self.dispatched = []              # (id, type) as the handler received them
+        self.stay_once = set()            # ids whose handler returns True but leaves the row pickable once
 
         o = object.__new__(cls)
         o.db = SimpleNamespace(clear_errors_on_archived=lambda: 0)
@@ -121,7 +122,10 @@ class Harness:
         return item
 
     def _dispatch(self, work):
-        self.queue.pop(0)
+        if work["id"] in self.stay_once:
+            self.stay_once.discard(work["id"])    # handled, but the row did not move on
+        else:
+            self.queue.pop(0)
         self.log.append(("item", work["id"]))
         self.dispatched.append((work["id"], work["type"]))
         self.clock.advance(STEP_S)
@@ -465,3 +469,156 @@ def test_a_changed_priority_is_read_again_within_the_budget(tmp_path, monkeypatc
     assert o.work_priority is first and len(reads) == 1
     clock.advance(31)
     assert o.work_priority is not first and len(reads) == 2
+
+
+# --------------------------------------------- a row that is picked twice in a drain
+
+def test_a_row_picked_again_before_a_scan_ends_the_drain(tmp_path, monkeypatch):
+    """Before, a handler that returned without moving its row on met that row
+    again only after a scan, once per cycle. In a drain the same pick would
+    come straight back, so the drain ends there and the scan comes round."""
+    h = processing(tmp_path, monkeypatch, n_items=3)
+    h.stay_once.add("V01")
+    h.run()
+    assert h.items() == ["V00", "V01", "V01", "V02"]
+    # scan, V00, V01 | the pick returns V01 again: the drain ends, scan | V01, V02
+    marks = [e if e == ("scan",) else e[1] for e in h.log if e == ("scan",) or e[0] == "item"]
+    assert marks == [("scan",), "V00", "V01", ("scan",), "V01", "V02"]
+
+
+def test_the_first_item_of_a_cycle_counts_as_done_for_that_guard(tmp_path, monkeypatch):
+    h = processing(tmp_path, monkeypatch, n_items=2)
+    h.stay_once.add("V00")
+    h.run()
+    marks = [e if e == ("scan",) else e[1] for e in h.log if e == ("scan",) or e[0] == "item"]
+    assert marks == [("scan",), "V00", ("scan",), "V00", "V01"]
+
+
+# ------------------------------------- the real pick, with a database of states
+
+class StateDB:
+    """What the processing role's pick reads: rows in states. Handlers move
+    them (see test below); nothing else of the database is used."""
+
+    def __init__(self, rows):
+        self.rows = {v: {"video_id": v, "state": st, "animal_id": a}
+                     for v, st, a in rows}
+        self.moves = []
+
+    def get_videos_in_state(self, state):
+        return [dict(r) for r in self.rows.values() if r["state"] == state]
+
+    def update_state(self, video_id, state, **kw):
+        self.rows[video_id]["state"] = state
+        self.moves.append((video_id, state))
+
+    def log_step(self, *a, **k):
+        pass
+
+    def end_state(self):
+        return {v: r["state"] for v, r in sorted(self.rows.items())}
+
+
+def _real_pick_node(tmp_path, monkeypatch, drain_seconds, rows):
+    """A ProcessingOrchestrator with its REAL pick (_get_next_work_item ->
+    _select_work_item -> _pick_from_pool), over invented rows, and stub
+    handlers that only move a row on: pipeline -> processed (or, for an odd
+    video number, a review queue), archive -> archived."""
+    import random
+    clock = FakeClock()
+    monkeypatch.setattr(orch, "time", clock)
+    monkeypatch.setattr(orch, "require_processing_root", lambda: tmp_path)
+    monkeypatch.setattr(orch.Paths, "LAB_PRIORITY", None, raising=False)
+    monkeypatch.setattr(orch, "load_lab_policy",
+                        lambda cfg: __import__("mousereach.watcher.work_priority",
+                                               fromlist=["x"]).load_lab_policy(None))
+    random.seed(7)
+    o = object.__new__(ProcessingOrchestrator)
+    o.db = StateDB(rows)
+    o.config = SimpleNamespace(poll_interval_seconds=0.001, drain_seconds=drain_seconds,
+                               max_local_pending=2, max_retries=3, work_priority=None,
+                               mode="processing_server")
+    o.processing_dir = tmp_path
+    o.shutdown = lambda: None
+    o._reclaim_orphaned_work = lambda: {}
+    o._maybe_review_reprocess_scan = lambda *a, **k: None
+    o._start_stop_watchdog = lambda: None
+    o._report_node_status = lambda *a, **k: None
+    o._share_available = lambda max_age=0.0: True
+    o._is_paused = lambda: False
+    o._get_priority_animal = lambda: None
+    o._archive_backoff_active = lambda v: False
+    o._waiting_for_hand_scores = lambda v: False
+    o._route_refused_waiting = lambda v: False
+    o._held_elsewhere_active = lambda v: False
+    o._held_for_hand_scores = lambda v: False
+    o._held_for_refused_route = lambda v: False
+    o._failed_retry_due = lambda v, now=None: False
+    o._filed_rerun_gave_up = lambda v: False
+    o._archive_reachable = lambda: True
+    o._rerun_start_wait_over = lambda v: True
+    o.scans = 0
+    order = []
+
+    def scan():
+        o.scans += 1
+        clock.advance(SCAN_S)
+    o._scan_phase = scan
+
+    def dispatch(work):
+        order.append((work["type"], work["id"]))
+        clock.advance(STEP_S)
+        vid = work["id"]
+        if work["type"] == "pipeline":
+            o.db.update_state(vid, "processed" if int(vid[-2:]) % 2 == 0 else "triage")
+        elif work["type"] == "archive":
+            o.db.update_state(vid, "archived")
+        elif work["type"] == "intake":
+            o.db.update_state(vid, "processing")
+        return True
+    o._dispatch_work = dispatch
+    return o, order
+
+
+def _run_real_pick(o):
+    ev = threading.Event()
+    real_wait = ev.wait
+    ev.wait = lambda timeout=None: real_wait(timeout=0)
+    pick = o._get_next_work_item
+
+    def stop_when_idle():
+        work = pick()
+        if work is None:
+            ev.set()
+        return work
+    o._get_next_work_item = stop_when_idle
+    finished = []
+    t = threading.Thread(target=lambda: (o.run(ev), finished.append(1)), daemon=True)
+    t.start()
+    t.join(20)
+    assert finished == [1], "the loop did not exit"
+
+
+def test_the_real_pick_gives_the_same_order_and_end_state_drained_or_not(
+        tmp_path, monkeypatch):
+    """Two cycles of a filed video (its steps, then its filing) and the pick
+    order across the buckets: archive first, then intake (two slots), then the
+    pipeline pool at random inside a tier (seeded), are the same in a drain."""
+    rows = [("V%02d" % n, st, "CNT0101") for n, st in enumerate(
+        ["processing", "processing", "processing", "processing", "processed",
+         "processing", "dlc_complete", "dlc_complete", "dlc_complete"])]
+    results = {}
+    for budget in (0, 300):
+        o, order = _real_pick_node(tmp_path, monkeypatch, budget, rows)
+        _run_real_pick(o)
+        results[budget] = (order, o.db.end_state(), o.scans)
+    (order0, end0, scans0), (order3, end3, scans3) = results[0], results[300]
+    assert order0 == order3, "the pick order changed"
+    assert end0 == end3, "the end state changed"
+    assert order3[0] == ("archive", "V04"), "a finished video is filed first"
+    kinds = [k for k, _ in order3]
+    assert "intake" in kinds and "pipeline" in kinds and "archive" in kinds
+    # A video that ended filed went through its steps and then its filing,
+    # one after the other.
+    assert end3["V00"] == "archived" and order3.index(("pipeline", "V00")) < order3.index(("archive", "V00"))
+    assert scans0 == len(order0) + 1 and scans3 == 1

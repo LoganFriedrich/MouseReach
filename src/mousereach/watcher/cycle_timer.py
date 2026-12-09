@@ -2,7 +2,9 @@
 
 WHY THIS EXISTS
 ---------------
-The watcher's loop is: scan for work, pick one item, do it, repeat. Each scan
+The watcher's loop is: scan for work, pick one item, do it, repeat (the processing
+role then goes on with the ready items without a scan between, up to
+watcher.drain_seconds; a line of the log says how many). Each scan
 walks folders on a shared drive, and none of them recorded how long it took. On
 one processing node the log showed a video's work taking about 20 seconds and
 the next item starting 8 to 10 minutes later, for days -- most of the node's

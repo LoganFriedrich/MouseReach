@@ -2589,7 +2589,7 @@ class BaseOrchestrator:
                 # between (the processing role only; no other role has a
                 # budget). An item that failed ends it, and the loop backs
                 # off exactly as for the first item.
-                if self._drain_ready_work(shutdown_event, scan_ended_at) is False:
+                if self._drain_ready_work(shutdown_event, scan_ended_at, work) is False:
                     shutdown_event.wait(timeout=self.config.poll_interval_seconds)
 
             except Exception as e:
@@ -2634,7 +2634,7 @@ class BaseOrchestrator:
         return 0.0
 
     def _drain_ready_work(self, shutdown_event: threading.Event,
-                          scan_ended_at: float):
+                          scan_ended_at: float, first_work: Optional[dict] = None):
         """After the first item of a cycle, work through the items that are
         ready, one after another, WITHOUT the scan phase in between.
 
@@ -2658,6 +2658,11 @@ class BaseOrchestrator:
             as often as before when there is none. An item that is running
             when the budget runs out is finished, never cut off;
           * the stop flag, the pause or an unavailable shared drive is seen;
+          * the pick is an item this cycle has already done (same type, same
+            id): its handler returned without moving the row on, and it would
+            be run again and again. The loop used to meet it again only after a
+            scan, once per cycle, and still does: the drain ends and the scan
+            comes round;
           * an item accomplishes nothing: returns False, which the loop
             answers with its poll-interval wait (the value returned here).
 
@@ -2669,6 +2674,9 @@ class BaseOrchestrator:
             return True
         began = time.monotonic()
         done = 0
+        seen = set()
+        if first_work is not None:
+            seen.add((first_work.get('type'), first_work.get('id')))
         why = "no item was ready"
         backoff = False
         try:
@@ -2694,6 +2702,11 @@ class BaseOrchestrator:
                 work = self._get_next_work_item()
                 if work is None:
                     break
+                key = (work.get('type'), work.get('id'))
+                if key in seen:
+                    why = "%s %s was picked again" % key
+                    break
+                seen.add(key)
                 # Asked again right before the item starts, as the loop does:
                 # picking can take long on a shared drive.
                 if self._is_paused():

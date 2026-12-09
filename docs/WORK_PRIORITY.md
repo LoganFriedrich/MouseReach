@@ -75,7 +75,7 @@ video they hand out. Nothing needs restarting.
 between. The triage review tool and the re-segmentation tool, when they choose which
 video to show next. The re-segmentation queue. And the order in which videos a
 reviewer has cleared re-enter the pipeline, which matters because only ten of
-them go back per cycle. And which re-pose requests a graphics-card machine takes
+them go back per queue per scan. And which re-pose requests a graphics-card machine takes
 from the shared queue. Everywhere, work the
 order names as "not taken on until nothing else is waiting" (Easy and Flat by
 default) comes after everything else, whatever group it belongs to -- in queue
@@ -296,7 +296,7 @@ The default already does this. Nothing to write.
   `review/causal_review_widget.py` `_pick_by_priority` (triage and re-segmentation
   -- top group first, random inside it), `review/fix_segmentation_widget.py`
   `_load_queue`, and `watcher/review_return.py` `_bundles`, which decides which
-  cleared videos re-enter the pipeline first when only ten go back per cycle.
+  cleared videos re-enter the pipeline first when only ten go back per queue per scan.
 - `tests/test_lab_priority.py` -- the shared file, the precedence, and the
   review-side ordering, with no database and no network.
 - `BaseOrchestrator._get_next_work_item` -- the two passes.

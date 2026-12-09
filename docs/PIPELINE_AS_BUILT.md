@@ -2208,6 +2208,9 @@ did (scan, or the stop, or the pause), when:
   * the stop flag or the pause flag is seen (checked before every pick and again
     right before the picked item starts, with the checks added for the fast
     restart), or the shared drive stops answering;
+  * the pick is an item this cycle has already done (same type, same id): its
+    handler returned without moving the row on. The old loop met such a row again
+    only after a scan; so the drain ends there and the scan comes round;
   * an item accomplishes nothing (its handler returns False: it failed, or was put
     back after a shared-drive outage). The loop then waits `poll_interval_seconds`
     and scans, exactly as it did after a failed first item. An exception leaves
@@ -2236,7 +2239,12 @@ now waits up to drain_seconds plus one item longer; nothing is skipped and none 
   * review return (finished reviews, taken back into Processing): picked up up to
     5 minutes later than before; its own pace of "not within 120 s of the end of
     the last pass" is unchanged and now always holds. A reviewer is not waiting on
-    it: the video has left the queue only when it is taken back.
+    it: the video has left the queue only when it is taken back. It also takes
+    back at most `MAX_RETURNS_PER_SCAN` (10) bundles per queue per scan, so a large
+    number of finished reviews comes back in steps of ten per queue per scan, and
+    scans are now further apart, so a large batch of cleared reviews takes longer
+    to be taken back than it did while the loop scanned before every item. Videos
+    already waiting in Processing are not held up by it.
   * posed discovery (new posed videos become rows) and re-pose adoption: new
     recordings are registered up to 5 minutes later. Videos already registered
     ('dlc_complete') are still taken in during the drain, under
@@ -2246,17 +2254,21 @@ now waits up to drain_seconds plus one item longer; nothing is skipped and none 
     re-send (30 minutes), collage retirement (3 hours), collage index (10 minutes)
     and the filed hand-score recheck: all paced by the clock, not by the cycle;
     they run at the first scan after they are due, at most one budget later.
-  * the version scan (every 30 minutes, before the scan phase): the same.
+  * the version scan (every 30 minutes, before the scan phase) and, on a machine
+    with a recording outbox, the sending of recordings (`_maybe_send_recordings`,
+    also before the scan, a graphics-card PC's step): the same, one budget later at
+    most. A machine that sends recordings is a graphics-card PC, which does not
+    drain, so its sending is not delayed at all.
   * the priority order is not a scan step: the lab's order is re-read at most
     every 60 seconds (`PRIORITY_REREAD_S`) and the priority animal file at every
     pick, so a changed priority takes effect inside a drain.
   * claims and heartbeats: the processing role keeps no claim alive in its scan
     (the heartbeat of single-video claims and of re-pose requests is the graphics-
     card role's). What other machines read from a processing node is its status
-    report (`node_status`; silent for more than 90 minutes = not running), which
-    `_begin_work` writes at the start of every item, drain items included.
-    A claim another node holds is broken only when that node's status goes
-    silent, so a 5 minute scan gap changes nothing there. The stop watchdog's
+    report (`node_status`: shown as not running after 90 minutes of silence; a
+    claim of its is broken by another node only after 3 hours, `claim_marker.
+    GONE_AFTER_S`), which `_begin_work` writes at the start of every item, drain
+    items included. A 5 minute scan gap changes nothing there. The stop watchdog's
     "the loop is still coming round" stamp is renewed at every item of a drain.
 
 **Rolling out.** The change is under `src/mousereach/watcher/` and `config.py`, so
