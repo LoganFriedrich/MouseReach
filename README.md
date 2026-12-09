@@ -63,13 +63,13 @@ Video Capture -> Crop -> DLC -> Segment -> Reaches -> Outcomes -> Features -> Ex
 
 ## GUI Tools
 
-Launch with the `mousereach` command. The window shows four tabs, in this order (Review Queues is the one shown when it opens):
+Launch with the `mousereach` command. The window shows four tabs, in this order (Pipeline Dashboard is the one shown when it opens):
 
 | Tab | Purpose |
 |-----|---------|
-| **Review Queues** | Buttons: Open Triage Review, Open Re-segmentation Review, Open Re-segmentation, Release finished videos -> back into pipeline, Show and resolve..., Refresh counts |
-| **Run Pipeline** | Run the pipeline by hand: one pass of this machine's watcher over everything waiting, in this machine's role. On the processing machine: the same steps, checks and review queues as the automatic watcher, and finished videos are filed. On a pose-only graphics-card PC: cutting and posing only (the analysis runs on the processing machine). The tab says which. No watcher needs to be running. "Run chosen videos..." runs the video files you pick now, through the same steps (`mousereach-run-videos`); on a single machine it poses a video first and cuts a multi-animal recording first. A chosen video whose review is finished is taken back from its review queue and run. A filed or crystallized video, or one whose review is not finished, is not run, with the reason shown. A box puts one animal's videos first (the watcher's own priority, kept until cleared) |
 | **Pipeline Dashboard** | Where the videos are, by place (and by project and cohort); every video, stopped videos and the publication lock are one click away |
+| **Run Pipeline** | Run the pipeline by hand: one pass of this machine's watcher over everything waiting, in this machine's role. On the processing machine: the same steps, checks and review queues as the automatic watcher, and finished videos are filed. On a pose-only graphics-card PC: cutting and posing only (the analysis runs on the processing machine). The tab says which. No watcher needs to be running. "Run chosen videos..." runs the video files you pick now, through the same steps (`mousereach-run-videos`); on a single machine it poses a video first and cuts a multi-animal recording first. A chosen video whose review is finished is taken back from its review queue and run. A filed or crystallized video, or one whose review is not finished, is not run, with the reason shown. A box puts one animal's videos first (the watcher's own priority, kept until cleared) |
+| **Review Queues** | Buttons: Open Triage Review, Open Re-segmentation Review, Open Re-segmentation, Release finished videos -> back into pipeline, Show and resolve..., Refresh counts |
 | **Export results** | The filed results as a spreadsheet, at the level you pick (the same as `mousereach-results`) |
 
 A small **Advanced tabs** check box in the window's top right corner (off every time `mousereach` starts) adds three more tabs after those:

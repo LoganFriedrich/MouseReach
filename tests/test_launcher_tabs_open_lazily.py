@@ -1,7 +1,7 @@
 """The launcher's tabs: which there are, in what order, and when each one is built.
 
-The window shows four tabs: Review Queues (shown when it opens), Run Pipeline,
-Pipeline Dashboard, Export results. A small "Advanced tabs" check box (off at
+The window shows four tabs: Pipeline Dashboard (shown when it opens), Run
+Pipeline, Review Queues, Export results. A small "Advanced tabs" check box (off at
 every launch) adds Watcher Control, Quarantine and Setup after them. Crop
 Videos, DLC Analysis, View Features, GT Tool, DLC Compare and FP/FN Review are
 not tabs; each opens from its own command.
@@ -9,9 +9,10 @@ not tabs; each opens from its own command.
 A tab is built, and its tool's modules imported, the first time it is shown, not
 while the window opens: the launcher used to build every tab first, and each
 tab's start-up reads (folder scans, queue counts, version and settings files)
-ran over the network in that wait. Nothing scans the pipeline folders at launch
-now; the dashboard does that when it is shown, and Review Queues counts the
-queues on a thread after it is drawn.
+ran over the network in that wait. The dashboard is the first tab, so it counts
+the pipeline folders at launch, but on a worker thread: the window is drawn at
+once and the numbers fill in when the count is done. Review Queues counts its
+queues on a thread when it is first shown.
 
 The launcher is run for real, offscreen, in a throw-away process
 (tests/launcher_probe_script.py) against a scratch settings folder; the tests
@@ -28,7 +29,7 @@ pytest.importorskip("napari")
 
 from launcher_probe_runner import SRC, run_probe  # noqa: E402
 
-MAIN_TABS = ["Review Queues", "Run Pipeline", "Pipeline Dashboard", "Export results"]
+MAIN_TABS = ["Pipeline Dashboard", "Run Pipeline", "Review Queues", "Export results"]
 ADVANCED_TABS = ["Watcher Control", "Quarantine", "Setup"]
 
 
@@ -44,8 +45,13 @@ def launched_with_removed_steps(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def launched_dashboard_step(tmp_path_factory):
-    return run_probe(tmp_path_factory.mktemp("launch_dashboard"), steps=["dashboard"])
+def launched_run_pipeline_step(tmp_path_factory):
+    return run_probe(tmp_path_factory.mktemp("launch_run_step"), steps=["2"])
+
+
+@pytest.fixture(scope="module")
+def launched_with_a_slow_scan(tmp_path_factory):
+    return run_probe(tmp_path_factory.mktemp("launch_slow"), mode="slowscan")
 
 
 @pytest.fixture(scope="module")
@@ -110,15 +116,15 @@ def test_with_nothing_configured_the_setup_screen_opens_alone(launched_unconfigu
     assert "not configured yet" in report["stdout"]
 
 
-def test_step_dashboard_opens_with_the_dashboard_in_front(launched_dashboard_step):
-    report = launched_dashboard_step
-    assert "dashboard" in report["after_launch"]["built"]
-    assert report["in_front_at_launch"] == ["Pipeline Dashboard"]
-    assert report["tabs_at_launch"] == ["Review Queues", "Pipeline Dashboard", "Export results"]
+def test_step_2_opens_with_run_pipeline_in_front(launched_run_pipeline_step):
+    report = launched_run_pipeline_step
+    assert "2" in report["after_launch"]["built"]
+    assert report["in_front_at_launch"] == ["Run Pipeline"]
+    assert report["tabs_at_launch"] == ["Run Pipeline", "Review Queues", "Export results"]
 
 
-def test_without_a_step_review_queues_is_in_front(launched):
-    assert launched["in_front_at_launch"] == ["Review Queues"]
+def test_without_a_step_the_dashboard_is_in_front(launched):
+    assert launched["in_front_at_launch"] == ["Pipeline Dashboard"]
 
 
 def test_a_video_given_on_the_command_line_is_shown_in_the_viewer(launched_with_a_video):
@@ -130,7 +136,7 @@ def test_a_video_given_on_the_command_line_is_shown_in_the_viewer(launched_with_
 # ------------------------------------------------------------ when built
 
 def test_only_the_first_tab_is_built_when_the_window_opens(launched):
-    assert launched["after_launch"]["built"] == ["queues"]
+    assert launched["after_launch"]["built"] == ["dashboard"]
 
 
 def test_no_other_tabs_modules_are_imported_at_launch(launched, first_tab_alone):
@@ -139,14 +145,22 @@ def test_no_other_tabs_modules_are_imported_at_launch(launched, first_tab_alone)
     assert extra == [], "imported before their tab was shown: %s" % extra
 
 
-def test_nothing_scans_the_pipeline_folders_at_launch(launched):
-    assert "folder-scan" not in launched["after_launch"]["threads"]
-    assert "mousereach.dashboard.widget" not in launched["after_launch"]["loaded"]
+def test_the_dashboard_counts_the_folders_at_launch_on_a_worker_thread(launched):
+    assert "folder-scan" in launched["after_launch"]["threads"]
 
 
-def test_the_dashboard_counts_the_folders_when_it_is_shown(launched):
-    shown = launched["dashboard_shown"]
-    assert shown["built"] and shown["scans_started"]
+def test_a_slow_count_does_not_hold_up_the_window(launched_with_a_slow_scan):
+    """The scan is made to take 6 seconds. The tabs are built in far less, the
+    dashboard shows "Counting..." meanwhile, and the numbers arrive when the
+    scan is done."""
+    report = launched_with_a_slow_scan
+    assert report["scan_running_at_launch"]
+    assert report["add_tabs_seconds"] < 3.0
+    assert report["finished_while_counting"] is False
+    assert report["rows_while_counting"] == ["counting"]
+    assert report["status_while_counting"].startswith("Counting")
+    assert report["finished_later"]
+    assert "counting" not in report["rows_when_counted"] and "filed" in report["rows_when_counted"]
 
 
 def test_showing_a_tab_builds_it_and_imports_its_module(launched):
@@ -155,14 +169,15 @@ def test_showing_a_tab_builds_it_and_imports_its_module(launched):
     assert "mousereach.watcher.quarantine_widget" in shown["new_modules"]
 
 
-def test_review_queues_counts_the_queues_after_it_is_drawn(launched):
-    assert "review-queue-counts" in launched["after_launch"]["threads"]   # off the screen's thread
+def test_review_queues_is_built_when_first_shown_and_counts_on_a_thread(launched):
+    assert launched["queues_built_at_launch"] is False
     assert launched["queues_counted"]
+    assert launched["queue_threads"]                                    # off the screen's thread
 
 
 def test_ticking_the_advanced_switch_builds_none_of_its_tabs(launched):
     # each builds when it is actually shown (below), not when it is added
-    assert launched["built_after_advanced_on"] == ["queues"]
+    assert launched["built_after_advanced_on"] == ["dashboard", "queues"]
 
 
 def test_the_dashboards_run_button_uses_the_one_run_pipeline_tab(launched):
@@ -222,6 +237,7 @@ def test_the_three_window_commands_open_the_tools_own_window(tool, command, monk
               "DLC Analysis": "mousereach.dlc.widget",
               "View Features": "mousereach.kinematics.widget"}[tool]
     opened = []
+    monkeypatch.setattr(sys, "argv", [command])        # as the command is typed
     monkeypatch.setitem(sys.modules, module, types.SimpleNamespace(main=lambda: opened.append(module)))
     target = _scripts()[command].partition(":")[2]
     getattr(launcher, target)()

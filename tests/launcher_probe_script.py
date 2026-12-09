@@ -7,13 +7,16 @@ folder must never be in reach (HOME and USERPROFILE point at a scratch folder).
 
     python launcher_probe_script.py <scratch folder> <mode> [steps]
 
-mode "import"  : import the first tab's module only (Review Queues); report which
-                 tab modules that loads on its own.
+mode "import"  : import the first tab's module only (Pipeline Dashboard); report
+                 which tab modules that loads on its own.
 mode "launch"  : run launcher.launch() offscreen, then look at what it built,
                  show tabs, turn the Advanced switch on and off, and build every
                  tab to measure it.
 mode "unconfigured" : run launcher.launch() with nothing configured and report
                  which windows opened.
+mode "slowscan" : like "launch", but the dashboard's folder scan takes seconds;
+                 report how long the window took to build and what the dashboard
+                 showed meanwhile.
 mode "video"   : run launcher.launch(video_path=...) on a tiny video file and
                  report what the viewer holds.
 steps          : comma separated step ids for launch() (default: all).
@@ -79,7 +82,7 @@ def loaded():
 
 if mode == "import":
     import importlib
-    importlib.import_module("mousereach.review.queue_launcher_widget")
+    importlib.import_module("mousereach.dashboard.widget")
     result["loaded"] = loaded()
     print("PROBE_JSON:" + json.dumps(result))
     sys.exit(0)
@@ -158,14 +161,19 @@ def checks():
         "threads": [n for n in started if n in WORKERS],
         "stdout": tee.text,
     }
-    queues = next(t for t in tabs if t.step_id == "queues")
-    result["queues_counted"] = (
-        pump_until(lambda: "(counting...)" not in queues.lazy.widget._triage_count.text())
-        if queues.lazy.built else None)
     from qtpy.QtWidgets import QTabBar
     bars = [b for b in launcher.last_launch["viewer"].window._qt_window.findChildren(QTabBar)
             if b.count() > 1]
     result["in_front_at_launch"] = [b.tabText(b.currentIndex()) for b in bars]
+
+    # Review Queues is not built at launch; shown by a person, it counts its
+    # queues on a thread after it is drawn.
+    queues = next(t for t in tabs if t.step_id == "queues")
+    result["queues_built_at_launch"] = queues.lazy.built
+    queues.dock.visibilityChanged.emit(True)
+    result["queues_counted"] = pump_until(
+        lambda: queues.lazy.built and "(counting...)" not in queues.lazy.widget._triage_count.text())
+    result["queue_threads"] = [n for n in started if n == "review-queue-counts"]
 
     # The Advanced switch: off at launch, three tabs after the four when on.
     result["switch_checked_at_launch"] = tabs.switch.isChecked()
@@ -189,16 +197,6 @@ def checks():
         "built": pump_until(lambda: shown.lazy.built),
         "new_modules": [m for m in loaded() if m not in before],
     }
-    dash = next((t for t in tabs if t.step_id == "dashboard"), None)
-    if dash is not None:
-        threads_before = len([n for n in started if n == "folder-scan"])
-        dash.dock.visibilityChanged.emit(True)
-        result["dashboard_shown"] = {
-            "built": pump_until(lambda: dash.lazy.built),
-            "scans_started": pump_until(
-                lambda: len([n for n in started if n == "folder-scan"]) > threads_before),
-        }
-
     # The dashboard's Run pipeline button before the Run Pipeline tab was shown:
     # it must find THE tab's widget (building it), never make another.
     run_tab = next((t for t in tabs if t.step_id == "2"), None)
@@ -266,6 +264,20 @@ def video_checks():
     result["active_video"] = str(launcher.last_launch["state"].active_video_path)
 
 
+def slowscan_checks(add_tabs_seconds):
+    tabs = launcher.last_launch["tabs"]
+    dash = tabs[0].lazy.widget
+    pump(0.5)
+    table = dash.summary_table
+    result["add_tabs_seconds"] = add_tabs_seconds
+    result["scan_running_at_launch"] = SCAN["running"]
+    result["rows_while_counting"] = [table.item(i, 0).data(0x0100) for i in range(table.rowCount())]
+    result["status_while_counting"] = dash.summary_status.text()
+    result["finished_while_counting"] = dash._scan_finished
+    result["finished_later"] = pump_until(lambda: dash._scan_finished, timeout=40)
+    result["rows_when_counted"] = [table.item(i, 0).data(0x0100) for i in range(table.rowCount())]
+
+
 def unconfigured_checks():
     viewer = napari.current_viewer()
     result["setup_docks"] = list(viewer.window._dock_widgets)
@@ -281,6 +293,8 @@ def fake_run(*a, **k):
     try:
         if mode == "unconfigured":
             unconfigured_checks()
+        elif mode == "slowscan":
+            slowscan_checks(TIMING.get("add_tabs"))
         elif mode == "video":
             video_checks()
         else:
@@ -289,6 +303,32 @@ def fake_run(*a, **k):
         import traceback
         result["probe_error"] = traceback.format_exc()
 
+
+SCAN = {"running": False}
+TIMING = {}
+if mode == "slowscan":
+    import mousereach.dashboard.folder_scan as folder_scan
+    _real_scan = folder_scan.scan_pipeline_folders
+
+    def slow_scan(*a, **k):
+        SCAN["running"] = True
+        time.sleep(float(os.environ.get("PROBE_SCAN_SECONDS", "6")))
+        try:
+            return _real_scan(*a, **k)
+        finally:
+            SCAN["running"] = False
+
+    folder_scan.scan_pipeline_folders = slow_scan
+    _real_add_tabs = launcher.add_tabs
+
+    def timed_add_tabs(*a, **k):
+        t0 = time.time()
+        try:
+            return _real_add_tabs(*a, **k)
+        finally:
+            TIMING["add_tabs"] = time.time() - t0
+
+    launcher.add_tabs = timed_add_tabs
 
 napari.run = fake_run
 video = None

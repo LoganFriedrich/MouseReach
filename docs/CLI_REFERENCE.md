@@ -102,7 +102,7 @@ This launcher creates a napari viewer and loads multiple widgets as dock tabs:
     |  +----------------------+-------------------------------------+|
     |  |                      |  Dock Area (right side)             ||
     |  |   Video Display      |  +---------------------------------+||
-    |  |   (shared by all     |  | [Review Queues][Run Pipeline]...|||
+    |  |   (shared by all     |  | [Dashboard][Run Pipeline]...    |||
     |  |    widgets)          |  |                                 |||
     |  |                      |  |   Currently Active Widget       |||
     |  |                      |  |                                 |||
@@ -121,8 +121,8 @@ KEY DESIGN DECISIONS
    - Broadcasts video changes to all widgets
    - Handles cross-widget communication (e.g., "segments validated" -> refresh reaches)
 
-3. TABS: the window shows four tabs, in this order: Review Queues (shown
-   when the window opens), Run Pipeline, Pipeline Dashboard, Export results.
+3. TABS: the window shows four tabs, in this order: Pipeline Dashboard (shown
+   when the window opens), Run Pipeline, Review Queues, Export results.
    One small "Advanced tabs" check box in the window's top right corner (off at
    every launch, never remembered) adds three more after them: Watcher
    Control, Quarantine, Setup. Six tools are not tabs: Crop Videos, DLC
@@ -138,13 +138,14 @@ KEY DESIGN DECISIONS
    a re-run erased its corrections and the watcher never read them.
 
 5. START-UP: the window opens with its tabs present but only the first one
-   (Review Queues) built. Any other tab holds a one-line note and builds --
+   (the dashboard) built. Any other tab holds a one-line note and builds --
    imports its tool's modules and does its start-up reads (folder scans, queue
    counts, version and settings files) -- the first time it is shown. A tab
-   that cannot be built says why in its place. Review Queues counts the queues
-   in the background after it is drawn, so the window is usable at once. The
-   dashboard counts the pipeline folders only when it is shown, so nothing
-   scans the pipeline at launch.
+   that cannot be built says why in its place. The dashboard is drawn at once
+   with "counting..." in its table; it counts the pipeline folders on a worker
+   thread and fills the numbers in when that finishes (a failed count says so,
+   with the reason as a tooltip), so the window is usable while it counts.
+   Review Queues, when first shown, counts its queues the same way.
 
    The saved pipeline index (the list of videos per stage) is not refreshed at
    launch. The screens that list videos from it (the ground-truth tool, the
@@ -181,11 +182,11 @@ USAGE
 
 THE TABS
 --------
-    Review Queues       - open the review windows, release finished videos
+    Pipeline Dashboard  - where the videos are, by place
     Run Pipeline        - one pass of this machine's watcher, by hand: every step,
                           check and review queue the automatic watcher uses, then
                           filing
-    Pipeline Dashboard  - where the videos are, by place
+    Review Queues       - open the review windows, release finished videos
     Export results      - the filed results as a spreadsheet
     Advanced tabs (check box, top right): Watcher Control, Quarantine, Setup
     Not tabs, each its own command: Crop Videos (mousereach-crop-window), DLC

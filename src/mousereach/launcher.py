@@ -14,7 +14,7 @@ This launcher creates a napari viewer and loads multiple widgets as dock tabs:
     |  +----------------------+-------------------------------------+|
     |  |                      |  Dock Area (right side)             ||
     |  |   Video Display      |  +---------------------------------+||
-    |  |   (shared by all     |  | [Review Queues][Run Pipeline]...|||
+    |  |   (shared by all     |  | [Dashboard][Run Pipeline]...    |||
     |  |    widgets)          |  |                                 |||
     |  |                      |  |   Currently Active Widget       |||
     |  |                      |  |                                 |||
@@ -33,8 +33,8 @@ KEY DESIGN DECISIONS
    - Broadcasts video changes to all widgets
    - Handles cross-widget communication (e.g., "segments validated" -> refresh reaches)
 
-3. TABS: the window shows four tabs, in this order: Review Queues (shown
-   when the window opens), Run Pipeline, Pipeline Dashboard, Export results.
+3. TABS: the window shows four tabs, in this order: Pipeline Dashboard (shown
+   when the window opens), Run Pipeline, Review Queues, Export results.
    One small "Advanced tabs" check box in the window's top right corner (off at
    every launch, never remembered) adds three more after them: Watcher
    Control, Quarantine, Setup. Six tools are not tabs: Crop Videos, DLC
@@ -50,13 +50,14 @@ KEY DESIGN DECISIONS
    a re-run erased its corrections and the watcher never read them.
 
 5. START-UP: the window opens with its tabs present but only the first one
-   (Review Queues) built. Any other tab holds a one-line note and builds --
+   (the dashboard) built. Any other tab holds a one-line note and builds --
    imports its tool's modules and does its start-up reads (folder scans, queue
    counts, version and settings files) -- the first time it is shown. A tab
-   that cannot be built says why in its place. Review Queues counts the queues
-   in the background after it is drawn, so the window is usable at once. The
-   dashboard counts the pipeline folders only when it is shown, so nothing
-   scans the pipeline at launch.
+   that cannot be built says why in its place. The dashboard is drawn at once
+   with "counting..." in its table; it counts the pipeline folders on a worker
+   thread and fills the numbers in when that finishes (a failed count says so,
+   with the reason as a tooltip), so the window is usable while it counts.
+   Review Queues, when first shown, counts its queues the same way.
 
    The saved pipeline index (the list of videos per stage) is not refreshed at
    launch. The screens that list videos from it (the ground-truth tool, the
@@ -93,11 +94,11 @@ USAGE
 
 THE TABS
 --------
-    Review Queues       - open the review windows, release finished videos
+    Pipeline Dashboard  - where the videos are, by place
     Run Pipeline        - one pass of this machine's watcher, by hand: every step,
                           check and review queue the automatic watcher uses, then
                           filing
-    Pipeline Dashboard  - where the videos are, by place
+    Review Queues       - open the review windows, release finished videos
     Export results      - the filed results as a spreadsheet
     Advanced tabs (check box, top right): Watcher Control, Quarantine, Setup
     Not tabs, each its own command: Crop Videos (mousereach-crop-window), DLC
@@ -126,18 +127,19 @@ from pathlib import Path
 # =============================================================================
 
 TABS = [
-    # Review the videos the pipeline holds for a person; the tab shown at launch.
-    ("queues", "Review Queues", "mousereach.review.queue_launcher_widget",
-     "ReviewQueuesWidget", {}, None),
+    # Dashboard: Overview of all videos and their pipeline status; the tab shown
+    # at launch. Its folder count runs on a worker thread.
+    ("dashboard", "Pipeline Dashboard", "mousereach.dashboard.widget",
+     "PipelineDashboard", {}, "dashboard"),
 
     # Run the pipeline by hand -- one pass of this machine's watcher
     # (the same code as Watcher Control's Run Once; see pipeline/batch_widget.py)
     ("2", "Run Pipeline", "mousereach.pipeline.batch_widget", "UnifiedPipelineWidget",
      {}, "2"),
 
-    # Dashboard: Overview of all videos and their pipeline status
-    ("dashboard", "Pipeline Dashboard", "mousereach.dashboard.widget",
-     "PipelineDashboard", {}, "dashboard"),
+    # Review the videos the pipeline holds for a person
+    ("queues", "Review Queues", "mousereach.review.queue_launcher_widget",
+     "ReviewQueuesWidget", {}, None),
 
     # The filed results as a spreadsheet, at the level a person picks -- the
     # same function as mousereach-results
@@ -617,12 +619,16 @@ def launch(video_path=None, steps=None):
     napari.run()
 
 
-def _open_alone(module_path):
+def _open_alone(module_path, command, what):
     """Open one tool in a window of its own, the way its module's own main()
-    does. The napari plugin search is switched off first: on a network drive it
-    can take many minutes (see launch())."""
+    does. ``--help`` / ``-h`` print a short usage and exit without opening
+    anything. The napari plugin search is switched off first: on a network
+    drive it can take many minutes (see launch())."""
+    import argparse
     import os
     from importlib import import_module
+    argparse.ArgumentParser(
+        prog=command, description="Open %s in a window of its own." % what).parse_args()
     os.environ.setdefault('NAPARI_DISABLE_PLUGIN_AUTOLOAD', '1')
     os.environ.setdefault('NAPARI_DISABLE_PLUGINS', '1')
     import_module(module_path).main()
@@ -631,21 +637,21 @@ def _open_alone(module_path):
 def crop_window():
     """mousereach-crop-window: Crop Videos in a window of its own (it is not a
     tab of the mousereach window; mousereach-crop is the command-line twin)."""
-    _open_alone("mousereach.video_prep.widget")
+    _open_alone("mousereach.video_prep.widget", "mousereach-crop-window", "Crop Videos")
 
 
 def dlc_window():
     """mousereach-dlc-window: DLC Analysis in a window of its own (it is not a
     tab; mousereach-dlc-batch and mousereach-dlc-quality are the command-line
     twins)."""
-    _open_alone("mousereach.dlc.widget")
+    _open_alone("mousereach.dlc.widget", "mousereach-dlc-window", "DLC Analysis")
 
 
 def view_features():
     """mousereach-view-features: the feature viewer in a window of its own (it
     is not a tab; mousereach-grasp-review prints a text summary of a features
     file)."""
-    _open_alone("mousereach.kinematics.widget")
+    _open_alone("mousereach.kinematics.widget", "mousereach-view-features", "the feature viewer")
 
 
 def main():

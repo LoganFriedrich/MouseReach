@@ -14,7 +14,7 @@ mousereach
 ```
 
 This opens the everyday MouseReach tools in a single napari window with four tabs
-(Review Queues, Run Pipeline, Pipeline Dashboard, Export results). The check box
+(Pipeline Dashboard, Run Pipeline, Review Queues, Export results). The check box
 "Advanced tabs" in the window's top right corner adds Watcher Control, Quarantine
 and Setup. You can:
 - Switch between tools using tabs
