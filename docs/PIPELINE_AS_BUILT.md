@@ -2582,6 +2582,26 @@ state are left as before.
 
 Tests: `tests/test_posed_registration_left_half_done_is_finished.py`.
 
+## a main loop that keeps failing says so, and waits longer each time
+
+**What it is.** The watcher's main loop caught every error, logged it, waited 5 s and
+began the next turn, while the node's status report still said "working". A fault that
+came back every turn (a broken database, a file it cannot read) therefore looked like a
+healthy node, and the loop retried it every few seconds for as long as it lasted.
+
+Now the loop counts the turns that failed in a row. Each failure is logged with the
+count and the wait ("Error in main loop (3 in a row; next turn in 20 s)"), and the
+wait doubles from 5 s up to at most 300 s. The node's status report carries
+`loop_errors` (how many in a row, since when, the last error), and the Nodes section of
+`mousereach-watch-status` shows a line "[!] main loop failed N time(s) in a row since
+<time>; last: <error>". The first turn that gets through the scans and the pick without an
+error ends the run (logged once at INFO) and the line goes away. A turn cut short
+before the pick (a stop, a pause, the shared drive away) ran none of the code that
+failed, so it leaves the count as it is. Errors inside a work item are handled by the
+item's own failure path, as before, and do not count here.
+
+Tests: `tests/test_main_loop_errors_are_reported.py`.
+
 ## the scan steps look at what changed
 
 **What was slow.** On a processing server with large review queues the scan between two drains

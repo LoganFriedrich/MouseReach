@@ -2207,6 +2207,40 @@ class BaseOrchestrator:
         except Exception as e:
             logger.debug(f"could not write node status: {e}")
 
+    # A main-loop turn that raised waits LOOP_ERROR_WAIT_S before the next
+    # turn, twice as long after each further one in a row, at most
+    # LOOP_ERROR_WAIT_CAP_S. WHY: the loop waited 5 s after every error and
+    # went on reporting "working", so a fault that repeated every turn (a
+    # dozen or more an hour) looked like a healthy node and filled the log.
+    LOOP_ERROR_WAIT_S = 5.0
+    LOOP_ERROR_WAIT_CAP_S = 300.0
+
+    def _note_loop_error(self, e: Exception) -> None:
+        """Count a main-loop turn that raised, log it, and put the run of
+        errors in the node's status report (``loop_errors``: how many in a
+        row, the last error, since when), which mousereach-watch-status and
+        the dashboard show. Never raises."""
+        try:
+            prev = getattr(self, '_loop_errors', None) or {}
+            n = int(prev.get('in_a_row') or 0) + 1
+            self._loop_errors = {
+                'in_a_row': n,
+                'last': f"{type(e).__name__}: {e}"[:300],
+                'since': prev.get('since') or datetime.now().isoformat(timespec='seconds'),
+            }
+            logger.error(f"Error in main loop ({n} in a row; next turn in "
+                         f"{self._loop_error_wait_s():.0f} s): {e}", exc_info=True)
+            self._report_node_status(
+                node_status.WORKING,
+                f"the main loop failed {n} time(s) in a row: {self._loop_errors['last']}")
+        except Exception:
+            pass
+
+    def _loop_error_wait_s(self) -> float:
+        n = int((getattr(self, '_loop_errors', None) or {}).get('in_a_row') or 1)
+        return float(min(self.LOOP_ERROR_WAIT_S * (2 ** min(max(n, 1) - 1, 16)),
+                         self.LOOP_ERROR_WAIT_CAP_S))
+
     def _work_report(self) -> dict:
         """What this node is doing and has done, for its status report.
 
@@ -2233,6 +2267,10 @@ class BaseOrchestrator:
         stopped = BaseOrchestrator._stopped_counts(self)
         if stopped is not None:
             report["stopped"] = stopped
+        # A run of main-loop errors (_note_loop_error), while it lasts.
+        loop_errors = getattr(self, "_loop_errors", None)
+        if loop_errors:
+            report[node_status.LOOP_ERRORS_KEY] = dict(loop_errors)
         # The last recording-send pass (recording_outbox), kept on self so every
         # status write carries it, not only the one right after the pass.
         outbox = getattr(self, "_outbox_report", None)
@@ -2498,6 +2536,8 @@ class BaseOrchestrator:
             writer()
 
         while not shutdown_event.is_set():
+            turn_failed = False
+            turn_reached_pick = False
             try:
                 # Asked to stop. Checked here, between work items, so whatever
                 # is in flight has already finished -- a pose is many minutes of
@@ -2571,6 +2611,7 @@ class BaseOrchestrator:
                 # Phase B: Process the highest-priority work item
                 with self._cycle.step("pick"):
                     work = self._get_next_work_item()
+                turn_reached_pick = True
 
                 if work is None:
                     self._cycle.log_if_slow()
@@ -2618,8 +2659,19 @@ class BaseOrchestrator:
                     shutdown_event.wait(timeout=self.config.poll_interval_seconds)
 
             except Exception as e:
-                logger.error(f"Error in main loop: {e}", exc_info=True)
-                time.sleep(5)
+                turn_failed = True
+                self._note_loop_error(e)
+                shutdown_event.wait(timeout=self._loop_error_wait_s())
+            finally:
+                # A turn that got through the scans and the pick without an
+                # error ends a run of errors. A turn cut short before that (a
+                # stop, a pause, the shared drive away) ran none of the code
+                # that failed, so it says nothing and the count stays.
+                if (turn_reached_pick and not turn_failed
+                        and getattr(self, '_loop_errors', None)):
+                    logger.info("Main loop: a turn ended without an error again, after "
+                                f"{self._loop_errors['in_a_row']} that failed in a row")
+                    self._loop_errors = None
 
         if watchdog is not None:
             watchdog.halt()
