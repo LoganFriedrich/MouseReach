@@ -2002,7 +2002,26 @@ def _release_to_posed(bundle: Path, stem: str, db) -> bool:
 # NAS (seconds each), so a deep queue occupied the loop for hours while
 # 'processing' climbed and not one pipeline ran. Returning is not more important
 # than running -- interleave them.
-MAX_RETURNS_PER_SCAN = 10
+#
+# Two bounds, per queue and per scan:
+#   * up to RETURNS_ALWAYS_PER_SCAN (10) returns, whatever they take -- what
+#     every scan did before the time budget existed;
+#   * past that, more returns while the scan has spent less than
+#     RETURN_SECONDS_PER_SCAN since its first return, up to
+#     MAX_RETURNS_PER_SCAN (50) in all.
+# WHY: ten per scan was a cap on count, not on time. When returns are quick
+# (local disk, small bundles) a queue of finished reviews drained ten per pass
+# while the loop had time to spare, and the videos waited passes for nothing;
+# when they are slow, ten was already the most the loop should give. The time
+# budget lets quick returns go on and stops slow ones at the old count.
+RETURNS_ALWAYS_PER_SCAN = 10
+RETURN_SECONDS_PER_SCAN = 120.0
+MAX_RETURNS_PER_SCAN = 50
+
+
+def _budget_clock() -> float:
+    """The clock the time budget is read from (a test replaces it)."""
+    return time.monotonic()
 
 # An EMPTY queue folder is only treated as residue once it is this old. WHY: a
 # router may have just created it and still be copying files in (cross-volume
@@ -2707,9 +2726,25 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
         if said is not None:
             said[stem] = words()
 
+    # Each queue's budget (MAX_RETURNS_PER_SCAN says why there are two
+    # bounds): ``started`` holds when that queue's first return of this scan
+    # was seen, so its time counts from there.
+    def _room(done: int, started: list) -> bool:
+        """Whether one more return fits in this queue's budget, ``done``
+        made so far in it."""
+        if done and started[0] is None:
+            started[0] = _budget_clock()
+        if done >= limit:
+            return False
+        if done < min(RETURNS_ALWAYS_PER_SCAN, limit):
+            return True
+        return _budget_clock() - started[0] < RETURN_SECONDS_PER_SCAN
+
+    triage_started = [None]
+
     def _budget_left():
-        return (summary["triage_returned"] + summary["deep_returned"]
-                + summary["diverted_to_deep"]) < limit
+        return _room(summary["triage_returned"] + summary["deep_returned"]
+                     + summary["diverted_to_deep"], triage_started)
 
     _warn_stale_incoming()
 
@@ -3190,13 +3225,14 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
     if visiting is not None:
         deep_bundles = [b for b in deep_bundles if str(b) in visiting]
     deep_states = _states(deep_bundles)
+    deep_started = [None]
     for bundle in deep_bundles:
         if _stopping():             # between bundles, as in the triage loop
             summary["stopped"] = 1
             logger.info("Return scan: stopped between bundles (stop requested) in the "
                         "re-segmentation queue")
             break
-        if summary["deep_returned"] >= limit:
+        if not _room(summary["deep_returned"], deep_started):
             summary["deferred"] += 1
             continue
         stem = bundle.name
@@ -3250,7 +3286,8 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
         # QC_RECHECK_BUDGET_S). Its own budget, after human-cleared returns
         # in the same pass, and bounded in time so re-checks never hold up
         # the work loop.
-        if (summary["qc_released"] >= limit or _return_backing_off(stem)
+        if (summary["qc_released"] >= min(RETURNS_ALWAYS_PER_SCAN, limit)
+                or _return_backing_off(stem)
                 or time.monotonic() > recheck_deadline):
             _again(bundle)          # its re-check waits for a later scan
             continue

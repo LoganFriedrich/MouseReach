@@ -7270,10 +7270,11 @@ class ProcessingOrchestrator(BaseOrchestrator):
     # its limits are right for that loop and wrong for a person who presses
     # "Run the pipeline now" and waits for the result:
     #
-    #   * at most MAX_RETURNS_PER_SCAN returns per queue per scan, so a long
-    #     queue never starves the work loop. A pass scanned ONCE, so a person
-    #     who had finished twelve reviews got ten back and no word about the
-    #     other two until they pressed again;
+    #   * a bounded number of returns per queue per scan (review_return.
+    #     MAX_RETURNS_PER_SCAN), so a long queue never starves the work loop.
+    #     A pass scanned ONCE, so a person who had finished more reviews than
+    #     one scan returns got some back and no word about the others until
+    #     they pressed again;
     #   * a return refused once is not tried again for an hour in the same
     #     open window (review_return.RETURN_RETRY_S). A person who had just
     #     removed what was in the way pressed Run and nothing happened;
@@ -7310,9 +7311,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # video the gate sends straight back to a queue in a state the scan
         # returns again would otherwise keep the pass going for ever.
         try:
-            from mousereach.watcher.review_return import MAX_RETURNS_PER_SCAN
+            # Counted at the returns every scan is allowed whatever they take
+            # (RETURNS_ALWAYS_PER_SCAN): a scan whose time budget runs out
+            # stops there, so the bound must not assume more per scan.
+            from mousereach.watcher.review_return import RETURNS_ALWAYS_PER_SCAN
             waiting = self._live_review_bundles()
-            self._pass_scans_left = waiting // max(1, MAX_RETURNS_PER_SCAN) + 2
+            self._pass_scans_left = waiting // max(1, RETURNS_ALWAYS_PER_SCAN) + 2
         except Exception:
             self._pass_scans_left = 2
         self._person_pass_return_scan()

@@ -107,7 +107,11 @@ def test_the_queues_are_scanned_even_when_the_machines_clock_reads_under_two_min
 
 def test_a_stop_request_ends_the_repeat(queues, monkeypatch):
     """The pass asks before every round, as it asks before every item."""
+    import mousereach.watcher.review_return as rr
     env = queues
+    # One scan returns ten here (its time budget spent at once), so the two
+    # left show whether a second scan ran.
+    monkeypatch.setattr(rr, "RETURN_SECONDS_PER_SCAN", 0.0)
     for s in _stems(12):
         deep_bundle(env, s)
     orch = _orch(env)

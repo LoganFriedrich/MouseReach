@@ -388,7 +388,7 @@ A video in state 'failed' is retried by the processing watcher after a wait, up 
 GETTING A TRIAGED VIDEO BACK INTO THE PIPELINE
 The review tool, opened on a bundle, saves the human's answers as {video}_causal_review.json inside that bundle folder (src/mousereach/review/causal_review_widget.py:880-885, :2843-2850). The {video}_triage.json file in the same folder is the automatic quality check's record and plays no part in release.
 
-A watcher in processing-server mode calls the return scan from its scan step every tenth polling cycle - roughly every five minutes at the default 30-second poll - and returns at most 10 bundles per scan so a deep queue does not starve actual processing (orchestrator.py:1388-1397, :1348, src/mousereach/watcher/review_return.py:222). A watcher in dlc_pc mode never calls it (its scan step, orchestrator.py:483-496, does only file discovery and DeepLabCut completion checks), so a GPU machine running with also_process true can put videos into triage but cannot take them out.
+A watcher in processing-server mode calls the return scan from its scan step every tenth polling cycle - roughly every five minutes at the default 30-second poll - and returns a bounded number of bundles per queue per scan (10 whatever they take, then more while the scan has spent under two minutes since its first return, at most 50; see "the review return's budget is time, not only a count") so a deep queue does not starve actual processing (orchestrator.py:1388-1397, :1348, src/mousereach/watcher/review_return.py:222). A watcher in dlc_pc mode never calls it (its scan step, orchestrator.py:483-496, does only file discovery and DeepLabCut completion checks), so a GPU machine running with also_process true can put videos into triage but cannot take them out.
 
 For each bundle in the triage queue the scan recomputes the picture from the bundle's own files and releases it only when there is at least one flagged segment, every flagged segment has an answer whose "reviewed" field is not false, and segmentation reads as sound OR a human's deep-review clear marker is in the bundle (the scan honors {video}_deep_review_cleared.json exactly as the gate does: such a bundle is never diverted to deep review and releases once its segments are answered -- otherwise the gate's honor and the scan's raw seg_failed divert would fight each other and a cleared video would lap the three states indefinitely). Before touching anything it makes sure the video has a row in this machine's watcher database, registering it if the review was cleared on another machine (review_return.py:134-146). It then locates the mp4 and pose file - in the bundle, then via the bundle manifest, then by searching the Analyzed archive - and refuses to return the bundle if no pose file can be found, so a cleared review is not spent on a run guaranteed to fail (review_return.py:40-95, :152-159). The data files are moved into the local Processing directory, the two bookkeeping files are deleted, the state is set to 'processing' (forced if the normal transition is rejected), and the now-empty bundle folder is removed (review_return.py:161-214).
 
@@ -2250,8 +2250,9 @@ now waits up to drain_seconds plus one item longer; nothing is skipped and none 
     5 minutes later than before; its own pace of "not within 120 s of the end of
     the last pass" is unchanged and now always holds. A reviewer is not waiting on
     it: the video has left the queue only when it is taken back. It also takes
-    back at most `MAX_RETURNS_PER_SCAN` (10) bundles per queue per scan, so a large
-    number of finished reviews comes back in steps of ten per queue per scan, and
+    back a bounded number of bundles per queue per scan (see "the review return's
+    budget is time, not only a count"), so a large number of finished reviews
+    comes back in steps per queue per scan, and
     scans are now further apart, so a large batch of cleared reviews takes longer
     to be taken back than it did while the loop scanned before every item. Videos
     already waiting in Processing are not held up by it.
@@ -2508,6 +2509,34 @@ time(s), tried again by itself, at most m" or "no automatic tries left, needs a
 person". The JSON output carries `error_count` on each failed row.
 
 Tests: `tests/test_failed_without_files_is_taken_in_again.py`.
+
+## the review return's budget is time, not only a count
+
+**What it is.** One return scan takes back, per queue (triage, re-segmentation):
+
+  * up to `RETURNS_ALWAYS_PER_SCAN` (10) videos, whatever they take -- what every
+    scan did before;
+  * past that, more while less than `RETURN_SECONDS_PER_SCAN` (120 s) has passed
+    since that queue's first return in this scan;
+  * never more than `MAX_RETURNS_PER_SCAN` (50).
+
+The rest are left for later scans ("deferred"), as before. Lifted quality holds
+sent back to the posed folder keep their own count of ten and their own re-check
+time, unchanged. All three numbers are in `watcher/review_return.py`; none is a
+setting.
+
+**Why.** Ten per scan was a count, not a time. When returns were quick (a video and
+a few small files per bundle) a batch of finished reviews came back ten per pass
+while the loop had time to spare, and the videos waited passes for nothing. When
+they are slow, ten was already the most a scan should hold the loop for, and a
+slow scan still stops there.
+
+**What does not change.** A scan that returns ten or fewer behaves exactly as
+before. A pass a person started ("Run the pipeline now") still scans again until a
+scan acts on nothing; its bound on the number of scans counts ten per scan.
+
+Tests: `tests/test_review_return_time_budget.py`; the cap of ten with the time
+budget spent is pinned in `tests/test_run_chosen_takes_back_one_finished_review.py`.
 
 ## the scan steps look at what changed
 
@@ -8148,8 +8177,9 @@ Tests: `tests/test_run_chosen_takes_back_one_finished_review.py`.
 limits are right for that loop and wrong for a person who presses **Run the pipeline now** and
 waits for the result -- and none of them was shown in the window:
 
-- **Ten per queue per scan.** A scan returns at most `MAX_RETURNS_PER_SCAN` (10) videos from each
-  queue, so a long queue never starves the work loop. A pass scanned once: a person who had
+- **Ten per queue per scan.** A scan returned at most ten videos from each queue (now a time
+  budget on top of ten: see "the review return's budget is time, not only a count"), so a long
+  queue never starves the work loop. A pass scanned once: a person who had
   finished twelve reviews got ten back, and the other two stayed in the queue until the next
   press, with no word.
 - **An hour's wait after a refused return.** A return that cannot go ahead (a file in the way, no
@@ -8166,7 +8196,7 @@ Control's **Run Once**, `mousereach-watch --once`; on a single machine, its proc
 1. The waits after refused returns are forgotten, so each is tried once more at the press.
 2. The review queues are scanned before the scan phase, always, whatever the clock reads.
 3. After everything waiting has been worked, the pass scans the queues again and works again,
-   until a scan acts on nothing. Each scan still returns at most ten per queue, so returning stays
+   until a scan acts on nothing. Each scan still returns a bounded number per queue, so returning stays
    interleaved with running; the pass simply does not stop while finished reviews remain. A video
    whose quality hold a scan lifts goes back to the posed folder and is registered and run in the
    same pass. The number of scans is bounded (enough for every bundle in the queues at the start,
@@ -8180,7 +8210,7 @@ Control's **Run Once**, `mousereach-watch --once`; on a single machine, its proc
    says so.
 
 **The automatic watcher is unchanged.** Its loop (`run`) and its scan phase call none of this:
-one scan every two minutes, ten per queue per scan, an hour's wait after a refused return.
+one scan every two minutes, the per-queue budget of each scan, an hour's wait after a refused return.
 
 Where it lives: `watcher/orchestrator.py` (`run_once`, `_run_once_drain`, the hooks
 `_person_pass_begins` / `_person_pass_after_drain`, `ProcessingOrchestrator.pass_summary_line`),

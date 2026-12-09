@@ -384,7 +384,10 @@ def test_the_unfiltered_scan_keeps_its_cap_its_cache_pruning_and_its_route_repai
         def states_of(self, ids):
             return {}
 
-    assert rr.MAX_RETURNS_PER_SCAN == 10
+    assert rr.RETURNS_ALWAYS_PER_SCAN == 10
+    # With the time budget spent at once, the scan stops at the count every
+    # scan is allowed (tests/test_review_return_time_budget.py covers the rest).
+    monkeypatch.setattr(rr, "RETURN_SECONDS_PER_SCAN", 0.0)
     summary = rr.scan_review_queues(_DB(), env["roots"]["PROCESSING"])
     assert summary["triage_returned"] == 10 and summary["deferred"] == 2
     assert len(returned) == 10
