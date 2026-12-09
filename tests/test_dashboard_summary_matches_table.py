@@ -118,7 +118,7 @@ def _rows(d):
 
 def _open_details(t):
     _pump(t.app, 0.6)
-    assert _until(t.app, lambda: t.d.summary_table.rowCount() > 0)
+    assert _until(t.app, lambda: t.d._scan_finished)
     t.d.details_section.toggle.setChecked(True)
     assert _until(t.app, lambda: hasattr(t.d, "overview_table")
                   and t.d.overview_table.rowCount() > 0)
@@ -168,7 +168,7 @@ def test_summary_table_and_statistics_totals_agree_under_the_stated_rule(window)
 def test_the_in_progress_row_does_not_claim_a_stopped_video_is_running(window):
     t = window
     _pump(t.app, 0.6)
-    assert _until(t.app, lambda: t.d.summary_table.rowCount() > 0)
+    assert _until(t.app, lambda: t.d._scan_finished)
     label, n = _rows(t.d)["in_progress"]
     assert n == 1
     assert "stopped" in label.lower()          # telling them apart needs the watcher's record

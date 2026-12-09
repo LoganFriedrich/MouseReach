@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 def _ready(t):
     _pump(t.app, 0.5)
-    assert _until(t.app, lambda: t.d.summary_table.rowCount() > 0)
+    assert _until(t.app, lambda: t.d._scan_finished)
     return t.d
 
 

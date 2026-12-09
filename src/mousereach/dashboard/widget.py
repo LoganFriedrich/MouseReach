@@ -197,6 +197,7 @@ class _FolderScanWorker(QObject):
     """Carries folder-scan progress + completion from the worker thread to the GUI."""
     progress = Signal(str)
     done = Signal()
+    failed = Signal(str)
 
 
 # Plain-language labels for the raw watcher states (which mean nothing to a
@@ -759,6 +760,8 @@ class PipelineDashboard(QWidget):
         # closed sections and are not built or filled until opened.
         self._details_built = False
         self._scan_finished = False
+        self._scan_error = None
+        self._closed = False
         self._sheet_info = None
         self._scan_finished_at = None
         self._catalog = {}
@@ -769,6 +772,8 @@ class PipelineDashboard(QWidget):
         # Use QTimer to load after UI renders to avoid blocking
         from qtpy.QtCore import QTimer
         QTimer.singleShot(100, self._safe_refresh)
+        # Drawn at once, before anything is counted: "Counting..." in the table.
+        self._update_summary()
 
     def _safe_refresh(self):
         """On load: kick off the folder scan (background) for the folder-scan
@@ -782,21 +787,37 @@ class PipelineDashboard(QWidget):
             pass
 
     def _start_folder_scan(self):
-        """Scan the whole pipeline tree on a background thread + render when done."""
+        """Count the whole pipeline tree on a worker thread, and fill the numbers in
+        when it is done. The tab is drawn at once, with "counting..." in its table;
+        what the scan is doing is one quiet line of text in the tab (never a
+        pop-up). One scan at a time. The worker touches no Qt object: it sets plain
+        attributes and emits signals, which reach this widget on its own thread."""
         if getattr(self, "_scan_thread", None) and self._scan_thread.is_alive():
-            show_info("Pipeline scan already running...")
+            self.summary_status.setText("Already counting the pipeline folders...")
             return
-        show_info("Scanning the pipeline folders (~30-60s the first time)...")
+        self._scan_error = None
+        self.summary_status.setText("Counting the pipeline folders (about a minute the "
+                                    "first time)...")
+        self.summary_status.setToolTip("")
+        self._update_summary()
         worker = _FolderScanWorker()
-        worker.progress.connect(lambda m: show_info(m))
+        worker.progress.connect(self._on_scan_progress)
         worker.done.connect(self._on_folder_scan_done)
+        worker.failed.connect(self._on_folder_scan_failed)
         self._scan_worker = worker
 
         import threading
 
+        def emit(signal, *args):
+            # The widget may be gone by the time the scan ends.
+            try:
+                signal.emit(*args)
+            except RuntimeError:
+                pass
+
         def job():
             try:
-                self.adapter.refresh_scan(progress=lambda m: worker.progress.emit(m))
+                self.adapter.refresh_scan(progress=lambda m: emit(worker.progress, m))
                 # What the tracking sheets say, for the summary's "against the
                 # sheets" counts. Read here, on the worker thread: the settings
                 # can raise and the file's reader can wait for a half-written
@@ -813,14 +834,46 @@ class PipelineDashboard(QWidget):
                 # force=True because a re-scan can bring in new videos.
                 ensure = getattr(self.adapter, "_ensure_version_data", None)
                 if ensure and self._details_built:
-                    worker.progress.emit("Reading version index...")
+                    emit(worker.progress, "Reading version index...")
                     ensure(force=True)
             except Exception as e:
-                worker.progress.emit(f"Scan error: {e}")
-            worker.done.emit()
+                emit(worker.failed, str(e) or type(e).__name__)
+                return
+            emit(worker.done)
 
         self._scan_thread = threading.Thread(target=job, daemon=True, name="folder-scan")
         self._scan_thread.start()
+
+    def _on_scan_progress(self, message):
+        """What the scan is doing, as the dashboard's own quiet status line."""
+        if not self._closed:
+            self.summary_status.setText("Counting: %s" % message)
+
+    def _on_folder_scan_failed(self, reason):
+        """The scan could not be made: say so, short, with the reason as the tip."""
+        if self._closed:
+            return
+        self._scan_error = reason
+        self.summary_status.setText("Count failed. Press Refresh counts to try again.")
+        self.summary_status.setToolTip(reason)
+        self._update_summary()
+
+    def _on_folder_scan_done(self):
+        if self._closed:
+            return
+        import time as _time
+        self._scan_finished = True
+        self._scan_finished_at = _time.time()      # when the folders were last read
+        # The title's number, from the scan worker's cheap read. Once the
+        # section has been opened its panel (_update_attention) owns the number.
+        if not self.problems_section.built:
+            _show_attention_count(self, getattr(self, "_cheap_attention", None))
+        self._refresh_data()        # fills the table and the "Counted ..." status line
+
+    def closeEvent(self, event):
+        # A scan that ends after the tab is closed finds nothing to fill in.
+        self._closed = True
+        super().closeEvent(event)
 
     def _start_attention_count(self):
         """The title's number, for a state source that has no folder scan (the
@@ -845,17 +898,6 @@ class PipelineDashboard(QWidget):
         self._cheap_attention = count
         if not self.problems_section.built:
             _show_attention_count(self, count)
-
-    def _on_folder_scan_done(self):
-        import time as _time
-        self._scan_finished = True
-        self._scan_finished_at = _time.time()      # when the folders were last read
-        # The title's number, from the scan worker's cheap read. Once the
-        # section has been opened its panel (_update_attention) owns the number.
-        if not self.problems_section.built:
-            _show_attention_count(self, getattr(self, "_cheap_attention", None))
-        self._refresh_data()
-        show_info(f"Pipeline scan complete: {len(self.all_files)} videos.")
 
     # Items shown in the red panel before "... and N more".
     ATTENTION_SHOWN = 8
@@ -1151,7 +1193,16 @@ class PipelineDashboard(QWidget):
         if table is None:
             return
         if not getattr(self, "_scan_finished", False):
-            table.setRowCount(0)
+            # Not counted yet (or the count failed): one row says so, and the
+            # numbers fill in when the count is done.
+            failed = bool(getattr(self, "_scan_error", None))
+            table.setRowCount(1)
+            label = QTableWidgetItem("Count failed" if failed else "Counting...")
+            label.setData(Qt.UserRole, "count_failed" if failed else "counting")
+            if failed:
+                label.setToolTip(self._scan_error)
+            table.setItem(0, 0, label)
+            table.setItem(0, 1, QTableWidgetItem(""))
             self._fit_summary_height()
             return
         project, cohort = self._selected_filter()

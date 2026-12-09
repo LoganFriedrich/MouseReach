@@ -185,7 +185,7 @@ def test_opening_the_tab_reads_only_the_small_attention_files_and_nothing_heavy(
 def test_opening_a_section_reads_once_and_closing_and_reopening_reads_nothing_more(dash):
     t = dash
     _pump(t.app, 0.7)
-    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d.summary_table.rowCount() > 0)
+    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d._scan_finished)
     _pump(t.app, 0.3)
 
     t.d.problems_section.toggle.setChecked(True)
@@ -225,7 +225,7 @@ def _title(t):
 def test_the_attention_title_carries_the_count_and_is_marked_when_above_zero(dash):
     t = dash
     _pump(t.app, 0.7)
-    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d.summary_table.rowCount() > 0)
+    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d._scan_finished)
     _pump(t.app, 0.3)
     # Nothing needs a person: no number, not marked.
     assert _title(t).startswith("Needs your attention") and "(" not in _title(t)
@@ -328,7 +328,7 @@ def test_the_attention_timer_stops_when_the_section_is_closed_and_restarts_when_
     t = dash
     monkeypatch.setattr(t.w.PipelineDashboard, "ATTENTION_EVERY_MS", 60)
     _pump(t.app, 0.7)
-    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d.summary_table.rowCount() > 0)
+    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d._scan_finished)
     assert getattr(t.d, "_attention_timer", None) is None       # nothing before the first opening
 
     t.d.problems_section.toggle.setChecked(True)
@@ -359,7 +359,7 @@ def test_a_panel_that_went_stale_while_closed_is_read_once_when_opened_again(das
     t = dash
     monkeypatch.setattr(t.w.PipelineDashboard, "ATTENTION_EVERY_MS", 300)
     _pump(t.app, 0.7)
-    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d.summary_table.rowCount() > 0)
+    assert _until(t.app, lambda: t.log.get("scan") == 1 and t.d._scan_finished)
     t.d.problems_section.toggle.setChecked(True)
     _pump(t.app, 0.1)
     t.d.problems_section.toggle.setChecked(False)
