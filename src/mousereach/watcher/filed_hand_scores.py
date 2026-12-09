@@ -44,10 +44,15 @@ features file to the checks that compare them. Whether a filed video found
 to disagree is re-opened is not decided; it is listed and left exactly as it
 is. Nothing is routed to a review queue.
 
-The walk reads each outcomes file once per run of the watcher: what a file
-says is remembered by (path, size, modification time), so later runs read
-only files that changed. It runs on its own thread, so the watcher's work
-does not wait for it.
+The walk reads each outcomes file once: what a file says is remembered by
+(path, size, modification time), in memory and in a file in the processing
+root (``verdict_cache_path``), so a restart of the watcher -- which used to
+read every filed outcomes file again, about 16 minutes -- reads only the files
+that changed or arrived. What is remembered is what the file says, never a
+comparison: the comparison with the hand scores is made afresh on every run
+from the files' current verdicts and the current scores. A file that could not
+be read is never written to the cache file. It runs on its own thread, so the
+watcher's work does not wait for it.
 
 ASCII-only text (Windows consoles cannot print Unicode).
 """
@@ -56,6 +61,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -65,10 +71,102 @@ LIST_KIND = "filed_hand_scores"           # <host>_filed_hand_scores.json
 NEVER_SCORED = "never_scored"
 OUTCOMES_SUFFIX = "_pellet_outcomes.json"
 
-# (path, size, mtime_ns) -> (video_id, kept verdict). Process-wide on purpose:
-# the walk is the expensive part and a file's kept verdict changes only when
-# the file does.
-_VERDICT_CACHE: Dict[Tuple[str, int, int], Tuple[str, Optional[str]]] = {}
+# (path, size, mtime_ns) -> (video_id, kept verdict, read_at). Process-wide on
+# purpose: the walk is the expensive part and a file's kept verdict changes only
+# when the file does. Kept on disk between runs too (_load_verdicts).
+_VERDICT_CACHE: Dict[Tuple[str, int, int], Tuple[str, Optional[str], Optional[str]]] = {}
+
+# Keys whose file could not be read. They stay in memory as they always did (the
+# file is not read again in this run), but are never written to the cache file:
+# a share that failed to answer once must not make a file "say nothing" for good.
+_UNREAD: set = set()
+
+VERDICT_CACHE_FORMAT = 1
+VERDICT_CACHE_FILE = "filed_hand_scores_cache.json"
+# While a long walk runs, what it has read so far is written this often, so a
+# stop part-way keeps the work already done.
+VERDICT_FLUSH_EVERY_S = 60.0
+_loaded_from: List[Optional[Path]] = [None]
+_flushed_at = [0.0]
+_new_since_flush = [0]
+
+
+def verdict_cache_path() -> Optional[Path]:
+    """Where the kept verdicts are written between runs: this machine's own
+    processing root, beside the version scan's cache. None when none is
+    configured (the cache is then in memory only)."""
+    from mousereach.config import Paths
+    root = getattr(Paths, "PROCESSING_ROOT", None)
+    return Path(root) / VERDICT_CACHE_FILE if root else None
+
+
+def _kept_stamp() -> str:
+    """Stamp of what _kept reads out of a file. A cache written by another
+    reading of the files is not used."""
+    import hashlib
+    import inspect
+    h = hashlib.sha256(str(VERDICT_CACHE_FORMAT).encode("ascii"))
+    h.update(inspect.getsource(_kept).encode("utf-8"))
+    h.update(OUTCOMES_SUFFIX.encode("ascii"))
+    return h.hexdigest()
+
+
+def _load_verdicts(path) -> None:
+    """Read the cache file into _VERDICT_CACHE, once per process and path. A
+    missing, damaged or foreign file is one log line and nothing kept: the walk
+    then reads every file. Never raises."""
+    if path is None or _loaded_from[0] == Path(path):
+        return
+    path = Path(path)
+    _loaded_from[0] = path
+    try:
+        if not path.is_file():
+            logger.info("Filed hand-score recheck: no verdict cache at %s yet; the walk "
+                        "reads every filed outcomes file", path)
+            return
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(doc, dict) or doc.get("format") != VERDICT_CACHE_FORMAT
+                or doc.get("code") != _kept_stamp()):
+            logger.info("Filed hand-score recheck: verdict cache %s was made by another "
+                        "version; the walk reads every filed outcomes file", path)
+            return
+        loaded = {}
+        for p_, size, mtime_ns, vid, verdict, read_at in doc["entries"]:
+            if (not isinstance(p_, str) or isinstance(size, bool) or not isinstance(size, int)
+                    or isinstance(mtime_ns, bool) or not isinstance(mtime_ns, int)
+                    or not isinstance(vid, str)
+                    or not (verdict is None or isinstance(verdict, str))
+                    or not (read_at is None or isinstance(read_at, str))):
+                raise ValueError("an entry is not what was written")
+            loaded[(p_, size, mtime_ns)] = (vid, verdict, read_at)
+        _VERDICT_CACHE.update(loaded)
+        logger.info("Filed hand-score recheck: %d verdicts kept from the last run (%s)",
+                    len(loaded), path)
+    except Exception as err:
+        logger.warning("Filed hand-score recheck: verdict cache %s not used (%s); the walk "
+                       "reads every filed outcomes file", path, err)
+
+
+def _save_verdicts(path, keep: Optional[set] = None) -> None:
+    """Write the cache file, atomically. ``keep``: the keys the walk saw; only
+    those are written (a file that changed or left the archive leaves the cache
+    file, so it does not grow). None writes every entry (a walk still going).
+    Never raises."""
+    if path is None:
+        return
+    try:
+        from mousereach.pipeline.fsutil import write_json_atomic
+        entries = [[k[0], k[1], k[2], v[0], v[1], v[2]]
+                   for k, v in _VERDICT_CACHE.items()
+                   if k not in _UNREAD and (keep is None or k in keep)]
+        write_json_atomic(Path(path), {"format": VERDICT_CACHE_FORMAT,
+                                       "code": _kept_stamp(), "entries": entries})
+        _flushed_at[0] = time.monotonic()
+        _new_since_flush[0] = 0
+    except Exception as err:
+        _flushed_at[0] = time.monotonic()
+        logger.warning("Filed hand-score recheck: could not save the verdict cache %s (%s); "
+                       "a restart reads every filed outcomes file", path, err)
 
 
 def _kept(path: Path, st) -> Tuple[str, Optional[str], Optional[str]]:
@@ -85,7 +183,9 @@ def _kept(path: Path, st) -> Tuple[str, Optional[str], Optional[str]]:
         read_at = hs.get("read_at") if isinstance(hs, dict) else None
     except (OSError, ValueError):
         verdict, read_at = None, None
+        _UNREAD.add(key)
     _VERDICT_CACHE[key] = (vid, verdict, read_at)
+    _new_since_flush[0] += 1
     return vid, verdict, read_at
 
 
@@ -95,12 +195,24 @@ class ListNotWritten(RuntimeError):
     scan (it does not mark the scores-file stamp done)."""
 
 
-def _walk(analyzed_root) -> Tuple[Dict[str, dict], int]:
-    """(never-scored candidates, number of outcomes files seen at all)."""
+def _walk(analyzed_root, should_stop=None, cache_path=None,
+          seen_keys: Optional[set] = None) -> Tuple[Dict[str, dict], int]:
+    """(never-scored candidates, number of outcomes files seen at all).
+
+    ``should_stop`` (optional): asked before every file; the walk then raises
+    ListNotWritten (a part of the archive says nothing about the rest).
+    ``cache_path`` (optional): where the verdicts read so far are written every
+    VERDICT_FLUSH_EVERY_S, so a stop part-way keeps them. ``seen_keys`` (an
+    optional set) collects the cache key of every file seen."""
     from mousereach.pipeline.analyzed_tree import iter_file_entries
     out: Dict[str, dict] = {}
     seen = 0
     for e in iter_file_entries(analyzed_root, "*" + OUTCOMES_SUFFIX):
+        if should_stop is not None and should_stop():
+            if cache_path is not None and _new_since_flush[0]:
+                _save_verdicts(cache_path)
+            raise ListNotWritten("a stop was requested; the walk of the filed outcomes "
+                                 "files was left part-way and the list as it was")
         seen += 1
         p = Path(e.path)
         try:
@@ -108,6 +220,11 @@ def _walk(analyzed_root) -> Tuple[Dict[str, dict], int]:
         except OSError:
             continue
         vid, verdict, read_at = _kept(p, st)
+        if seen_keys is not None:
+            seen_keys.add((str(p), st.st_size, st.st_mtime_ns))
+        if (cache_path is not None and _new_since_flush[0]
+                and time.monotonic() - _flushed_at[0] >= VERDICT_FLUSH_EVERY_S):
+            _save_verdicts(cache_path)
         if verdict == NEVER_SCORED:
             out[vid] = {"folder": p.parent, "filed_check_at": read_at}
     return out, seen
@@ -206,8 +323,14 @@ def _item(vid: str, cohort: Optional[str], says: str) -> dict:
             "video_id": vid, "cohort_id": cohort, "says": says}
 
 
-def run(nas_root, hostname: str, analyzed_root) -> List[dict]:
+def run(nas_root, hostname: str, analyzed_root, cache_path=None,
+        should_stop=None) -> List[dict]:
     """Find, compare and write this machine's list. Returns the items.
+
+    ``cache_path`` (optional): the file that keeps the verdicts read from the
+    filed outcomes files between runs (verdict_cache_path). ``should_stop``
+    (optional): says true when the watcher has been asked to stop; the walk
+    ends between two files and the list is left as it was.
 
     Raises (ListNotWritten, or the walk's own error) whenever the list is NOT
     replaced, so the caller does not count the run as done and tries again
@@ -226,10 +349,17 @@ def run(nas_root, hostname: str, analyzed_root) -> List[dict]:
     if root is None or not root.is_dir():
         raise ListNotWritten(f"the Analyzed folder {analyzed_root} cannot be read now; "
                              f"the list was left as it was")
-    candidates, seen = _walk(root)
+    _load_verdicts(cache_path)
+    seen_keys: set = set()
+    candidates, seen = _walk(root, should_stop=should_stop, cache_path=cache_path,
+                             seen_keys=seen_keys)
     if seen == 0:
         raise ListNotWritten(f"no outcomes file was found under {root} (unreadable "
                              f"share?); the list was left as it was")
+    # The walk saw the whole archive: write what it read, and only the files it
+    # saw (the file stays the size of the archive, never more).
+    if cache_path is not None:
+        _save_verdicts(cache_path, keep=seen_keys)
     items = compare(candidates)
     if not attention.write_list(nas_root, hostname, LIST_KIND, items):
         raise ListNotWritten(f"the attention list {hostname}_{LIST_KIND}.json could not "
@@ -248,8 +378,10 @@ class Rechecker:
         self._thread: Optional[threading.Thread] = None
         self._done_stamp = object()          # matches no stamp: first call runs
 
-    def maybe_start(self, nas_root, hostname: str, analyzed_root) -> bool:
-        """True when a run was started. Never raises."""
+    def maybe_start(self, nas_root, hostname: str, analyzed_root, cache_path=None,
+                    should_stop=None) -> bool:
+        """True when a run was started. Never raises. ``cache_path`` and
+        ``should_stop`` are passed to ``run``."""
         try:
             from mousereach.watcher import hand_scores
             if not nas_root or not analyzed_root:
@@ -264,7 +396,8 @@ class Rechecker:
 
             def job():
                 try:
-                    items = run(nas_root, hostname, analyzed_root)
+                    items = run(nas_root, hostname, analyzed_root,
+                                cache_path=cache_path, should_stop=should_stop)
                     self._done_stamp = stamp
                     if items:
                         logger.warning(f"{len(items)} item(s) about filed videos never "

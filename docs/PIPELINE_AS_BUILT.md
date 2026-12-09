@@ -2113,13 +2113,19 @@ interrupted work, version scan, posed-claim sweep, intake of newly posed videos,
   listed: a share that does not answer looks like an empty folder). Written atomically
   (`pipeline.fsutil.write_json_atomic`), at the end of a scan that changed it, and every two
   minutes during a long first scan, so a stop part-way keeps what was read.
+* **The comparison of filed videos with their hand scores keeps what each filed outcomes file
+  says** (`filed_hand_scores_cache.json`, same folder): the file's kept verdict and read time, by
+  path, size and modified time -- what the file says, never the comparison. The comparison with the
+  hand scores is made afresh on every run from those facts and the scores as they are now, so a
+  changed sheet is always seen. A file that could not be read is not written to the cache file;
+  the cache file holds only files the last complete walk saw.
 * **What a restart still reads.** One listing of every queue bundle, a handful of stats per
   bundle (its review copies, the durable copy), the version scan's listings, the posed folder's
   listing. The re-segmentation queue is not cached: each of its bundles is listed and looked at
   for its clear marker, and the quality re-check of the held ones reads a routing file per bundle,
   bounded to 30 s per scan as before.
 
-Tests: `tests/test_review_status_cache_on_disk.py`.
+Tests: `tests/test_review_status_cache_on_disk.py`, `tests/test_filed_hand_scores_cache_on_disk.py`.
 
 ## setup keeps every setting, and an unset pipeline root is not guessed
 
