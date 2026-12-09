@@ -114,11 +114,14 @@ def test_stop_with_four_lanes_busy_for_30_s_starts_nothing_and_ends_after_the_it
 # 2. A lane that hangs: does a stop still end the drain?
 # ---------------------------------------------------------------------------
 
-def test_a_hung_lane_does_not_hold_a_stopped_watcher(lane_world, tmp_path):
+def test_a_hung_lane_does_not_hold_a_stopped_watcher(lane_world, tmp_path, monkeypatch):
     """Found by the review: the drain waited for every busy lane with no time
     limit, so a lane hung in an item held a stopped watcher for ever. Now a
     lane still busy lanes.STOP_WAIT_S after the stop is ended and its video
-    put back as startup recovery would, without counting as a death."""
+    put back as startup recovery would, without counting as a death. (The
+    limit itself is minutes, above the longest live item; shortened here.)"""
+    from mousereach.watcher import lanes
+    monkeypatch.setattr(lanes, "STOP_WAIT_S", 5.0)
     orch, db, local, nas = _sleepy_world(lane_world, tmp_path, "hung", 2, VIDS[:1], 10 ** 6)
     th, done = _run_drain_in_thread(orch)
     assert _wait_for_starts(local, 1)

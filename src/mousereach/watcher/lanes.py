@@ -115,12 +115,21 @@ SHUTDOWN_WAIT_S = 30.0
 
 # After a stop (the stop flag, or the watcher shutting down) a drain waits for
 # the items the lanes hold -- an item in hand is finished, not cut off -- but
-# for at most this long. A lane still busy then is taken to be hung (a live
-# item takes 10 to 30 s): its process is ended and its video put back exactly
-# as after a lane that died (or as startup recovery would), without counting
-# towards "died twice". WHY: the drain waited with no limit, so one hung lane
-# held a stopped watcher for ever.
-STOP_WAIT_S = 35.0
+# for at most this long. A lane still busy then is taken to be hung: its
+# process is ended and its video put back exactly as after a lane that died
+# (or as startup recovery would), without counting towards "died twice". WHY
+# a limit: the drain waited with no limit, so one hung lane held a stopped
+# watcher for ever. WHY this long: the limit must sit well above the longest
+# LIVE item, or a stop cuts real work off part-way -- a filing in the middle
+# of its copies to the shared drive, a route in the middle of moving a
+# video's files into a review queue (which leaves them in the queue's hidden
+# build folder for a person to find). Items measured one at a time in the
+# processing watcher's own log: analysis about 20 s (longest 90 s), filing
+# about 40 s (one in a hundred over 4 minutes, longest over 6 minutes), and
+# lanes running side by side share the drive, so each takes longer. Ten
+# minutes is the stop watchdog's own grace (shared_drive.StopWatchdog), the
+# time after which the watcher is taken to be stuck rather than busy.
+STOP_WAIT_S = 600.0
 
 
 # ---------------------------------------------------------------------------

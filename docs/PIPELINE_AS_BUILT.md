@@ -2325,8 +2325,9 @@ for every lane to finish before it ends, so a scan never runs beside a lane.
 budget, the stop flag, the shared drive, the pause; right before an item starts:
 the pause and the stop flag again. A stop is seen within a second or so; the
 items the lanes already have are finished, and nothing new starts. The wait for
-them is limited: a lane still busy 35 s after the stop (`lanes.STOP_WAIT_S`; a
-live item takes 10 to 30 s) is taken to be hung, its process is ended (WARNING
+them is limited: a lane still busy 10 minutes after the stop (`lanes.STOP_WAIT_S`;
+well above the longest live item -- a filing can take several minutes -- so a
+stop never cuts a filing or a route off part-way) is taken to be hung, its process is ended (WARNING
 line naming the lanes) and its video put back as after a lane that dies (below),
 without counting towards "died twice". Before, one hung lane held a stopped
 watcher for ever. An item that accomplishes nothing or raises ends the picking and asks
