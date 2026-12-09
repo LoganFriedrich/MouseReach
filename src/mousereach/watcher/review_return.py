@@ -52,7 +52,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..config import Paths, is_outcome_free_tray
 from . import claim_marker, node_status
-from ..review.triage_status import held_for_segmentation, triage_status
+from ..review.triage_status import TriageStatus, held_for_segmentation, triage_status
 from .review_routing import LEFT_NOTE, _safe_move, same_path as _same_path
 
 try:
@@ -267,19 +267,32 @@ def _bundles(queue_root: Optional[Path]) -> List[Path]:
         return sorted(found)
 
 
-# Each scan read every triage bundle's segments, outcomes, assignments and
-# review files to decide whether it was cleared: seconds of every scan, every two
-# minutes, for a queue that mostly does not change between scans.
-# A bundle's verdict (triage_status) depends on its own files, the video's
-# ground truth, and the other copies of its review that triage_status merges in
-# (causal_review_io.review_dirs): the durable copy, the copy in the video's
-# filed folder and the copy in the other review queue. The cache key covers the
+# Reading a triage bundle's status (triage_status: its segments, outcomes,
+# assignments and review files, and the other copies of its review) costs about
+# a second over the share, and the queue holds thousands of bundles that mostly
+# do not change between scans. So a status is remembered, in two places.
+#
+# IN MEMORY (_status_cache), for as long as the watcher runs. The key covers the
 # bundle's files (listed with their sizes and modified times, one listing per
 # bundle, about 2 s for the whole queue), the ground-truth file's path and time,
 # and the durable copy's stamp -- and ONLY those. A change to the filed copy or
 # the other queue's copy alone is not noticed until one of the keyed files
 # changes too. (The review window saves into the bundle and the durable copy,
-# both keyed.)
+# both keyed.) That is the cheap key every scan can afford.
+#
+# ON DISK (the file at review_status_cache_path, _DiskCache below), so that the
+# first scan after a start does not read the whole queue again: it took about an
+# hour, during which the watcher did nothing else and did not look at its stop
+# flag. A restart is exactly when the files may have changed behind the cache's
+# back (a review saved while the watcher was stopped), and the gap in the cheap
+# key (the filed copy and the other queue's copy) would no longer be healed by
+# the restart. So an entry read from disk is used only when a stricter key is
+# the same now: the cheap key AND the stamp of EVERY copy of the review that
+# triage_status merges (causal_review_io.review_copy_paths) AND the tray type's
+# rule, and only when the code that decides a status is the code that wrote
+# it (_status_code_stamp). Anything else -- a bundle that is new, changed, or
+# whose entry does not read back -- is read in full, exactly as without a cache.
+# Once an entry has passed, it behaves as an in-memory one.
 _status_cache: Dict[str, tuple] = {}
 
 
@@ -359,14 +372,315 @@ def _durable_signature(stem: str) -> tuple:
         return ()
 
 
+def _copies_stamp(bundle: Path, stem: str):
+    """(path, size, modified time) of every place a copy of this video's review
+    can be (causal_review_io.review_copy_paths: the same list review_copies
+    reads), None for a place with no file. Returns None when a place cannot be
+    told apart from a file that is absent (the share did not answer)."""
+    from mousereach.review.causal_review_io import review_copy_paths, review_dirs
+    out = []
+    for p in review_copy_paths(stem, review_dirs(stem, bundle)):
+        try:
+            st = p.stat()
+            out.append((str(p), st.st_size, st.st_mtime_ns))
+        except (FileNotFoundError, NotADirectoryError):
+            out.append((str(p), None, None))
+        except OSError:
+            return None
+    return tuple(out)
+
+
+def _status_digest(bundle: Path, stem: str, key: tuple) -> Optional[str]:
+    """One fingerprint of everything a status was worked out from that can be
+    named without reading the files: the cheap key, the stamp of every copy of
+    the review, and whether the tray type is one that is never answered. None
+    when it cannot be taken (then nothing is kept or trusted for the bundle)."""
+    try:
+        copies = _copies_stamp(bundle, stem)
+        if copies is None:
+            return None
+        return _digest(key, copies, bool(is_outcome_free_tray(stem)))
+    except Exception as err:
+        logger.debug("%s: no fingerprint for the status cache: %s", stem, err)
+        return None
+
+
 def _cached_triage_status(bundle: Path, stem: str, signature: tuple):
     key = (signature, _gt_signature(stem), _durable_signature(stem))
     hit = _status_cache.get(str(bundle))
     if hit is not None and hit[0] == key:
         return hit[1]
-    st = triage_status(bundle, stem)
+    disk = _disk if _disk.active else None
+    digest = _status_digest(bundle, stem, key) if disk is not None else None
+    if digest is not None:
+        st = disk.status_for(str(bundle), stem, digest)
+        if st is not None:
+            _status_cache[str(bundle)] = (key, st)
+            return st
+    if digest is None:
+        st = triage_status(bundle, stem)
+        _status_cache[str(bundle)] = (key, st)
+        if disk is not None:
+            disk.forget_status(str(bundle))
+        return st
+    problems: list = []
+    st = triage_status(bundle, stem, problems=problems)
     _status_cache[str(bundle)] = (key, st)
+    if problems:
+        # Worked out with an input that could not be read (and so read as
+        # absent): good enough to act on for now, as before, but never kept on
+        # disk -- the next start reads the bundle again.
+        logger.debug("%s: status not kept on disk: %s", stem, "; ".join(problems[:3]))
+        disk.forget_status(str(bundle))
+    else:
+        disk.remember_status(str(bundle), digest, st)
     return st
+
+
+STATUS_CACHE_FORMAT = 1
+STATUS_CACHE_FILE = "review_status_cache.json"
+# While a long first scan runs, what has been read so far is written this often,
+# so a stop (or a crash) part-way keeps the work already done.
+STATUS_FLUSH_EVERY_S = 120.0
+
+
+def review_status_cache_path() -> Optional[Path]:
+    """Where the watcher keeps the review-return caches between runs: beside
+    the version scan's cache (reprocessor.local_cache_path), in this machine's
+    own processing root -- local disk, never the share. None when no processing
+    root is configured (the caches then live in memory only)."""
+    root = getattr(Paths, "PROCESSING_ROOT", None)
+    return Path(root) / STATUS_CACHE_FILE if root else None
+
+
+def _digest(*parts) -> str:
+    import hashlib
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str)
+                          .encode("utf-8")).hexdigest()
+
+
+# The code that decides a status. A status is a verdict worked out by rules, not
+# a fact read from a file, so a cache of it must not outlive a change to the
+# rules: the stamp of this code is kept with the cache, and a different stamp
+# means every bundle is read again. The modules are the ones triage_status
+# reaches while it works a status out. Left out on purpose, and why:
+#   mousereach.config (is_outcome_free_tray): its answer is part of the entry's
+#       fingerprint (_status_digest), so a change of it is noticed per bundle;
+#   mousereach.archive.core (filed_folder): its answer is the path of the filed
+#       copy of the review, which is part of the fingerprint (_copies_stamp);
+#   the other modules causal_review_io imports (staging, pipeline.manifest,
+#       pipeline.fsutil): used by functions a status does not call.
+# tests/test_review_status_cache_on_disk.py fails when one of the three modules
+# starts to import another part of the package, so this list is looked at again.
+_STATUS_CODE_MODULES = ("mousereach.review.triage_status",
+                        "mousereach.review.causal_review_io",
+                        "mousereach.review.bundle_media")
+_code_stamps: Dict[str, Optional[str]] = {}
+
+
+def _status_code_stamp() -> Optional[str]:
+    """Hash of the source of _STATUS_CODE_MODULES (line endings ignored), or
+    None when it cannot be taken (no source file: nothing is then kept)."""
+    if "status" not in _code_stamps:
+        stamp = None
+        try:
+            import hashlib
+            import importlib
+            h = hashlib.sha256(str(STATUS_CACHE_FORMAT).encode("ascii"))
+            for name in _STATUS_CODE_MODULES:
+                src = Path(importlib.import_module(name).__file__)
+                if src.suffix != ".py":
+                    raise ValueError(f"{name} has no source file ({src.name})")
+                h.update(name.encode("ascii"))
+                h.update(src.read_bytes().replace(b"\r\n", b"\n"))
+            stamp = h.hexdigest()
+        except Exception as err:
+            logger.warning("Review return: cannot stamp the code that decides a status "
+                           "(%s); statuses are not kept between runs", err)
+        _code_stamps["status"] = stamp
+    return _code_stamps["status"]
+
+
+def _bench_code_stamp() -> Optional[str]:
+    """Hash of what decides "this bundle is not held over its hand scores"
+    (_held_over_hand_scores, _bench_flags and the two names they read), or
+    None when it cannot be taken."""
+    if "bench" not in _code_stamps:
+        stamp = None
+        try:
+            import hashlib
+            import inspect
+            from mousereach.watcher import hand_scores
+            h = hashlib.sha256(str(STATUS_CACHE_FORMAT).encode("ascii"))
+            for text in (inspect.getsource(_held_over_hand_scores),
+                         inspect.getsource(_bench_flags),
+                         hand_scores.RECORD_KEY, hand_scores.FLAG_REASON):
+                h.update(text.encode("utf-8"))
+            stamp = h.hexdigest()
+        except Exception as err:
+            logger.warning("Review return: cannot stamp the hand-score test (%s); its "
+                           "verdicts are not kept between runs", err)
+        _code_stamps["bench"] = stamp
+    return _code_stamps["bench"]
+
+
+class _DiskCache:
+    """The review-return caches that survive a restart (module comment above
+    _status_cache says why and when an entry is trusted).
+
+    Two sections, in one file written whole and atomically
+    (pipeline.fsutil.write_json_atomic), each with the stamp of the code that
+    made it:
+      statuses  bundle path -> {"d": fingerprint, "s": TriageStatus.to_dict()}
+      not_held  bundle path -> fingerprint of the bundle's listing, for a
+                bundle whose outcomes file was read and found NOT to be held
+                over its hand scores (bench_recheck). That answer rests on the
+                outcomes file alone, which the listing covers, so it can be
+                kept; an answer that needs the hand scores themselves cannot,
+                and is not.
+
+    A missing, damaged or foreign file is one log line and an empty cache: the
+    scan then reads every bundle. Nothing here raises into the scan."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self.path: Optional[Path] = None
+        self.active = False
+        self.may_save = False
+        self.statuses: Dict[str, dict] = {}
+        self.not_held: Dict[str, str] = {}
+        self.dirty = False
+        self.last_flush = time.monotonic()
+        self._loaded_for: Optional[Path] = None
+        self._save_warned = False
+
+    # -- one scan -----------------------------------------------------------
+    def configure(self, path, may_save: bool) -> None:
+        """Start of a scan: use the cache at ``path`` (None: no cache)."""
+        self.active = False
+        if path is None:
+            return
+        path = Path(path)
+        if self._loaded_for != path:
+            self.reset()
+            self._loaded_for = path
+            self._load(path)
+        self.path, self.active, self.may_save = path, True, may_save
+
+    def release(self) -> None:
+        """End of a scan: write what is new, and stop being used."""
+        try:
+            self.flush()
+        finally:
+            self.active = False
+
+    # -- reading ------------------------------------------------------------
+    def _load(self, path: Path) -> None:
+        try:
+            if not path.is_file():
+                logger.info("Review return: no status cache at %s yet; the first scan "
+                            "reads every bundle", path)
+                return
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict) or doc.get("format") != STATUS_CACHE_FORMAT:
+                raise ValueError("not a cache of this format")
+            kept = []
+            for section, label, stamp, attr in (
+                    ("statuses", "statuses", _status_code_stamp(), "statuses"),
+                    ("not_held", "hand-score verdicts", _bench_code_stamp(), "not_held")):
+                part = doc.get(section)
+                if (stamp is None or not isinstance(part, dict) or part.get("code") != stamp
+                        or not isinstance(part.get("entries"), dict)):
+                    kept.append(f"no {label} (made by other code, or incomplete: read again)")
+                    continue
+                entries = {k: v for k, v in part["entries"].items() if isinstance(k, str)}
+                setattr(self, attr, entries)
+                kept.append(f"{len(entries)} {label}")
+            logger.info("Review return: kept from the last run: %s (%s)",
+                        ", ".join(kept), path)
+        except Exception as err:
+            self.statuses, self.not_held = {}, {}
+            logger.warning("Review return: status cache %s not used (%s); the first scan "
+                           "reads every bundle", path, err)
+
+    def status_for(self, bundle: str, stem: str, digest: str):
+        """The kept status of ``bundle`` when its fingerprint is ``digest``
+        and it reads back whole; else None (and a bad entry is dropped)."""
+        ent = self.statuses.get(bundle)
+        if not isinstance(ent, dict) or ent.get("d") != digest:
+            return None
+        try:
+            st = TriageStatus.from_dict(ent["s"])
+            if st.video_id != stem:
+                raise ValueError("another video's status")
+            return st
+        except Exception as err:
+            logger.debug("%s: kept status does not read back (%s); read again", stem, err)
+            self.forget_status(bundle)
+            return None
+
+    def is_not_held(self, bundle: str, digest: str) -> bool:
+        return self.active and self.not_held.get(bundle) == digest
+
+    # -- writing ------------------------------------------------------------
+    def remember_status(self, bundle: str, digest: str, st) -> None:
+        if _status_code_stamp() is None:
+            return
+        self.statuses[bundle] = {"d": digest, "s": st.to_dict()}
+        self.dirty = True
+        self._maybe_flush()
+
+    def forget_status(self, bundle: str) -> None:
+        if self.statuses.pop(bundle, None) is not None:
+            self.dirty = True
+
+    def remember_not_held(self, bundle: str, digest: str) -> None:
+        if _bench_code_stamp() is None or not self.active:
+            return
+        if self.not_held.get(bundle) != digest:
+            self.not_held[bundle] = digest
+            self.dirty = True
+            self._maybe_flush()
+
+    def prune(self, listed: set) -> None:
+        """Drop the entries of bundles that are no longer in the queue, so the
+        file never grows with bundles that left it."""
+        for table in (self.statuses, self.not_held):
+            for gone in [k for k in table if k not in listed]:
+                del table[gone]
+                self.dirty = True
+
+    def _maybe_flush(self) -> None:
+        if time.monotonic() - self.last_flush >= STATUS_FLUSH_EVERY_S:
+            self.flush()
+
+    def flush(self) -> None:
+        """Write the file if anything changed. Never raises."""
+        if not (self.dirty and self.may_save and self.path is not None):
+            return
+        status_stamp, bench_stamp = _status_code_stamp(), _bench_code_stamp()
+        doc = {"format": STATUS_CACHE_FORMAT}
+        if status_stamp is not None:
+            doc["statuses"] = {"code": status_stamp, "entries": self.statuses}
+        if bench_stamp is not None:
+            doc["not_held"] = {"code": bench_stamp, "entries": self.not_held}
+        try:
+            from mousereach.pipeline.fsutil import write_json_atomic
+            write_json_atomic(self.path, doc)
+            self.dirty = False
+            self.last_flush = time.monotonic()
+        except Exception as err:
+            self.last_flush = time.monotonic()
+            if not self._save_warned:
+                self._save_warned = True
+                logger.warning("Review return: could not save the status cache %s (%s); "
+                               "it is tried again, and a restart reads every bundle",
+                               self.path, err)
+
+
+_disk = _DiskCache()
 
 
 def _is_queue_metadata(name: str, stem: str) -> bool:
@@ -1253,11 +1567,20 @@ def bench_recheck(bundle: Path, stem: str, signature: tuple, st=None):
         hit = _bench_cache.get(str(bundle))
         if hit is not None and hit[0] == key:
             return hit[1]
+        # After a restart: "this bundle is not held over its hand scores" rests
+        # on its outcomes file alone, which the listing covers (_DiskCache), so
+        # the file need not be read again over the share.
+        listing = _digest(signature)
+        if _disk.is_not_held(str(bundle), listing):
+            _bench_cache[str(bundle)] = (key, BENCH_NOTHING)
+            return BENCH_NOTHING
         import json
         out = json.loads((bundle / f"{stem}_pellet_outcomes.json").read_text(encoding="utf-8"))
         action = BENCH_NOTHING
         if _held_over_hand_scores(out):
             action = _bench_act(bundle, stem, out, stamp, st)
+        else:
+            _disk.remember_not_held(str(bundle), listing)
         if action != BENCH_REFRESHED:
             _bench_cache[str(bundle)] = (key, action)
         return action
@@ -2115,11 +2438,29 @@ def _return_refused_says(stem: str) -> str:
 
 def scan_review_queues(db, processing_dir: Path,
                        limit: int = MAX_RETURNS_PER_SCAN, *,
-                       only=None, said: Optional[Dict[str, str]] = None) -> Dict[str, int]:
+                       only=None, said: Optional[Dict[str, str]] = None,
+                       cache_path=None, should_stop=None) -> Dict[str, int]:
     """Re-inject human-cleared held bundles, at most ``limit`` per scan.
 
     The remainder are picked up on subsequent cycles, so a deep queue drains
     steadily instead of blocking the pipeline until it is empty.
+
+    ``cache_path`` (keyword): the file that keeps what the scan has read of
+    each triage bundle between runs (review_status_cache_path();
+    ``_DiskCache`` and the block comment over ``_status_cache`` say what is
+    kept and when it is trusted). Left None -- a call from a test, or a
+    person's "Run chosen videos" -- the scan keeps nothing on disk and reads
+    nothing from it. With ``only`` the file is read but never written.
+
+    ``should_stop`` (keyword): a function that says true when the watcher has
+    been asked to stop (the orchestrator's _stop_requested). Asked before every
+    bundle, in both queues: the scan then ends AT ONCE, between two bundles,
+    never inside one -- each bundle's return stays all or nothing -- and
+    reports ``"stopped": 1`` in its summary. A scan that was stopped does no
+    queue-wide upkeep (no pruning, no repair of unfinished routes: they are
+    worked out from the whole queue, and this scan did not see it) and keeps
+    what it had read of the queue so far. WHY: the first scan after a start
+    can take an hour, and the stop flag was read only between cycles.
 
     ``only`` (keyword): video ids. The scan then looks at THOSE videos'
     bundles and no others -- "Run chosen videos" taking back one video whose
@@ -2146,9 +2487,29 @@ def scan_review_queues(db, processing_dir: Path,
     person who chose the video. Left None (the automatic watcher), nothing
     is recorded and no sentence is built.
     """
+    _disk.configure(cache_path, may_save=only is None)
+    try:
+        return _scan_review_queues(db, processing_dir, limit, only=only, said=said,
+                                   should_stop=should_stop)
+    finally:
+        _disk.release()         # writes what this scan read, even if it stopped
+
+
+def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
+                        said: Optional[Dict[str, str]], should_stop) -> Dict[str, int]:
+    """The scan itself; scan_review_queues says what it does."""
     summary = {"triage_returned": 0, "deep_returned": 0, "deferred": 0,
                "diverted_to_deep": 0}
     wanted = None if only is None else {str(v) for v in only}
+    stopped = False
+
+    def _stopping() -> bool:
+        if should_stop is None:
+            return False
+        try:
+            return bool(should_stop())
+        except Exception:
+            return False
 
     def _say(stem, words):
         # ``words`` is a function that builds the sentence. It is called only
@@ -2188,9 +2549,13 @@ def scan_review_queues(db, processing_dir: Path,
         return True
 
     # TRIAGE: every triaged element resolved (and segmentation sound).
-    seen_bundles = set()
     triage_signatures: Dict[str, tuple] = {}
     triage_bundles = _bundles(Paths.TRIAGE_REVIEW)
+    # The whole queue as listed, before any filter or budget: what the caches
+    # are pruned against. (They were pruned against the bundles the loop got
+    # to, which dropped the cached status of every bundle a spent budget had
+    # deferred.)
+    listed_bundles = {str(b) for b in triage_bundles}
     if wanted is not None:
         triage_bundles = [b for b in triage_bundles if b.name in wanted]
     triage_states = _states(triage_bundles)
@@ -2199,11 +2564,15 @@ def scan_review_queues(db, processing_dir: Path,
     from .review_routing import listed_for_a_person
     gt_listed = listed_for_a_person(GT_NOT_COUNTED_KIND)
     for bundle in triage_bundles:
+        # Asked before every bundle, so a stop is seen within the time one
+        # bundle takes. Between bundles only: nothing below is cut in half.
+        if _stopping():
+            stopped = True
+            break
         if not _budget_left():
             summary["deferred"] += 1
             continue
         stem = bundle.name
-        seen_bundles.add(str(bundle))
         try:
             signature = _bundle_signature(bundle)
             triage_signatures[str(bundle)] = signature
@@ -2564,9 +2933,25 @@ def scan_review_queues(db, processing_dir: Path,
     # filtered call saw one video's bundle, so pruning by what it saw would
     # drop every other video's cached status, and the repair would be handed
     # one video's listings.
+    if stopped:
+        # Nothing queue-wide from a scan that did not see the queue: no
+        # pruning, no route repair. What it read is kept (scan_review_queues).
+        summary["stopped"] = 1
+        logger.info("Return scan: stopped between bundles (stop requested); %d of %d "
+                    "triage bundle(s) were looked at", len(triage_signatures),
+                    len(triage_bundles))
+        return summary
     if wanted is None:
-        for gone in [k for k in _status_cache if k not in seen_bundles]:
+        for gone in [k for k in _status_cache if k not in listed_bundles]:
             _status_cache.pop(gone, None)
+        # The caches on disk keep only bundles still in the queue -- but not
+        # from a listing that shows no queue at all (a share that did not
+        # answer looks like an empty folder).
+        try:
+            if Paths.TRIAGE_REVIEW and Path(Paths.TRIAGE_REVIEW).is_dir():
+                _disk.prune(listed_bundles)
+        except OSError:
+            pass
         # Routes that did not finish (block comment at ROUTE_REPAIR_INTERVAL_S),
         # reusing the triage listings this pass already took.
         try:
@@ -2586,6 +2971,11 @@ def scan_review_queues(db, processing_dir: Path,
         deep_bundles = [b for b in deep_bundles if b.name in wanted]
     deep_states = _states(deep_bundles)
     for bundle in deep_bundles:
+        if _stopping():             # between bundles, as in the triage loop
+            summary["stopped"] = 1
+            logger.info("Return scan: stopped between bundles (stop requested) in the "
+                        "re-segmentation queue")
+            break
         if summary["deep_returned"] >= limit:
             summary["deferred"] += 1
             continue

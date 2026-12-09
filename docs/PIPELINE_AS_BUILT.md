@@ -1782,6 +1782,8 @@ videos come back").
    bundle's files with their sizes and modified times (one cheap listing per bundle)
    and the video's ground-truth file, and re-reads the bundle only when either changed
    -- a person saving an answer changes the bundle, so it is read on the next scan.
+   (The verdicts are also kept on disk across a watcher restart, under a stricter
+   key: see "a watcher restart no longer costs an hour, and the stop flag works inside the scans".)
 
 Tests: `tests/test_review_return_local_pose.py`.
 
@@ -2065,6 +2067,59 @@ entries for files the scan just saw are written back, so videos that left the ar
 file. A missing, damaged or older-format file only means a cold first scan; deleting it is always
 safe. The by-hand `mousereach-version-check` keeps its caches in memory only. Tests:
 `tests/test_version_scan_cache_on_disk.py`.
+
+## a watcher restart no longer costs an hour, and the stop flag works inside the scans
+
+**What was wrong.** After every start the processing server's watcher spent about an hour in its
+first cycle, doing nothing else, and ignored `watcher_stop.flag` meanwhile (the flag was read only
+at the top of a cycle). The hour was: the review return reading every bundle of the triage queue
+over the share (thousands of bundles, about a second each), because the verdict worked out for a
+bundle was kept in memory only; the comparison of every filed outcomes file with the hand scores
+(about 16 minutes, on its own thread, once per start), for the same reason; and, to a lesser
+degree, the version scan, the posed-folder intake and the posed-claim sweep.
+
+**What a start does now** (processing server; the first cycle's steps in order: put back
+interrupted work, version scan, posed-claim sweep, intake of newly posed videos, review return):
+
+* **The review return keeps what it read of each triage bundle** in
+  `review_status_cache.json`, in the machine's own processing root beside
+  `version_scan_cache.json` (local disk, never the share). Per bundle it holds the verdict
+  (`TriageStatus`: which pellets were asked, which are answered, whether the cuts are in doubt,
+  and so on) and, for a bundle that is not held over its hand scores, the fact that its outcomes
+  file said so.
+* **When a kept verdict is used.** Only if the files it was worked out from are provably the same
+  as now. The key is: the listing of the bundle (every entry's name, size and modified time); the
+  ground-truth file's path, size and modified time; **every place a copy of the video's review can
+  be** (the bundle, the same-named bundle in the other queue, the video's filed folder, the
+  durable copy: path, size and modified time, or "no file"); and whether the tray type is one that
+  is never answered. The key is stored as one SHA-256 fingerprint per bundle. In memory, while the
+  watcher runs, the cheaper key of before is used (the listing, the ground truth and the durable
+  copy); the stricter one is the price of trusting a file after a restart, when a review may have
+  been saved while nothing watched.
+* **The rules count too.** A verdict is the result of rules, not a fact read from a file. The file
+  carries a stamp of the source of the code that decides it (`triage_status.py`,
+  `causal_review_io.py`, `bundle_media.py`; for the hand-score fact, the two small functions that
+  read it) and of the file format. After a deploy that changes those, nothing in the file is used
+  and every bundle is read once. A deploy that changes anything else keeps the file.
+* **What is never kept.** A verdict worked out while an input could not be read (a file that was
+  there but did not parse, or a share that did not answer) -- the read counts as "absent", which is
+  right for acting now and wrong to remember. It is read again at the next start.
+* **A bundle that is new, changed, or whose entry does not read back whole is read in full**,
+  exactly as without the file. A missing, damaged or foreign file is one log line ("status cache
+  ... not used" or "no status cache ... yet") and a full scan; it is rewritten whole afterwards.
+  Deleting the file is always safe.
+* **The file does not grow.** At the end of a scan that saw the whole queue, entries for bundles
+  that are no longer in the triage queue are dropped (not when the queue folder could not be
+  listed: a share that does not answer looks like an empty folder). Written atomically
+  (`pipeline.fsutil.write_json_atomic`), at the end of a scan that changed it, and every two
+  minutes during a long first scan, so a stop part-way keeps what was read.
+* **What a restart still reads.** One listing of every queue bundle, a handful of stats per
+  bundle (its review copies, the durable copy), the version scan's listings, the posed folder's
+  listing. The re-segmentation queue is not cached: each of its bundles is listed and looked at
+  for its clear marker, and the quality re-check of the held ones reads a routing file per bundle,
+  bounded to 30 s per scan as before.
+
+Tests: `tests/test_review_status_cache_on_disk.py`.
 
 ## setup keeps every setting, and an unset pipeline root is not guessed
 
