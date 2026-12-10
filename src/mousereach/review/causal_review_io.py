@@ -1948,7 +1948,10 @@ def index_review_by_segment(review_doc, current_segments=None,
         human_segmentation: the current segmentation was made by a person
             (``boundary_source == "human"`` in its segments file).
         voided: a list; when given, every record a re-cut voided is appended
-            to it (for counting and the notes; a voided answer is dropped).
+            to it (for counting and the notes; after any re-cut an answer
+            follows its frames and is placed only on the same presentation,
+            otherwise it is kept on record and its pellet is asked with the
+            answer shown).
 
     Returns:
         (mapping, notes) -- mapping is {current segment_num: review record};
