@@ -201,14 +201,27 @@ Open: outcome + causal reach (possible tracking artifact)
   mismatch (hand: X, algo: Y)* when a check against the hand-scored sheet
   sent the video to triage. A note a person wrote when
   sending it is shown as written.
-- **Nothing else**. The tool never says that a segment was
-  re-cut, that a person answered something before, or how: a reviewer answers
-  what is open, and those words only made it unclear what to do: a segment is
-  in triage because its correct answer is not known, and that is all the
-  reviewer needs to be told. Pellets already answered are not walked at all (see "Triage
-  walks only the pellets still open"); an answer given earlier in the same
-  session is filled in again if you go back to it, without comment. How
-  earlier answers were matched is logged at debug level only.
+- **Earlier answer** -- only after a re-run from segmentation that a person
+  ordered (`mousereach-rerun-from-segmentation`): an answer given before the
+  new cuts that could not be put on one new pellet (its frames straddle a new
+  boundary, two answered presentations fell in one new pellet, or the reach it
+  names now lies in another pellet) is applied to nothing and its pellet is
+  asked again. On that open pellet the banner shows each such answer whose
+  frames touch it, in words: the frames it was given on, the reviewer, the
+  outcome, the causal reach's frames, any ignore window and the note, for
+  example `Earlier answer (frames 200-299, reviewer_a): retrieved, causal
+  reach frames 250-260; note: "paw pulled it in"`
+  (`causal_review_io.earlier_answers_on`). The answer stays on record in the
+  review file; the new answer is saved beside it.
+- **Nothing else**. Apart from the earlier answer above, the tool never says
+  that a segment was re-cut, that a person answered something before, or how:
+  a reviewer answers what is open, and those words only made it unclear what
+  to do: a segment is in triage because its correct answer is not known, and
+  that is all the reviewer needs to be told. Pellets already answered are not
+  walked at all (see "Triage walks only the pellets still open"); an answer
+  given earlier in the same session is filled in again if you go back to it,
+  without comment. How earlier answers were matched is logged at debug level
+  only.
 
 In **Re-segmentation Review** the banner says why the whole video was sent there
 and what to do (every recorded reason is shown):
@@ -701,9 +714,9 @@ On reopening, `_load_saved_review` drops the placeholders and jumps to the first
 
 ### A person-started re-run from segmentation keeps the answers by their frames
 
-A video in the re-segmentation queue that no person has worked on there can be re-run from the segmentation step too, by name, with `mousereach-rerun-from-segmentation --from-resegmentation` (CLI_REFERENCE.md says which are taken). Why it was in that queue -- the "Escalate: bad segmentation" reason with the reviewer's note -- is kept in `<video>_reason_before_rerun_<time>.json` beside the video, and the banners of the triage and re-segmentation windows and the re-segmentation tool's header show it as "Earlier: ..." wherever the video ends.
+A video in the re-segmentation queue whose boundaries no person set or confirmed there can be re-run from the segmentation step too, by name, with `mousereach-rerun-from-segmentation --from-resegmentation` (CLI_REFERENCE.md says which are taken). A person's answers and notes do not keep a video out of the re-run, in either queue: an answer is tied to the frames it was given on and says nothing about where the boundaries are, so it is kept and put back by frame as below; only boundaries a person set or confirmed (a re-segmentation, a clear, ground truth) keep it out. Why it was in that queue -- the "Escalate: bad segmentation" reason with the reviewer's note -- is kept in `<video>_reason_before_rerun_<time>.json` beside the video, and the banners of the triage and re-segmentation windows and the re-segmentation tool's header show it as "Earlier: ..." wherever the video ends.
 
-When chosen triage videos are re-run from the segmentation step (`mousereach-rerun-from-segmentation`, or the Run Pipeline tab's button), the segments file the new cut writes carries `segmenter_recut_by_frames` and the answers given before it are not voided by a moved cut: each stays with the pellet whose stretch is essentially the same presentation: the stretch it was given on and the new stretch hold more than half of each other, no other old stretch and no other new stretch takes more than a small edge (a tenth) of them, and every frame it names (causal reach, interaction frame, ignore window) lies inside the new stretch, so a cut that moved a few frames keeps its answers (`causal_review_io.answer_is_same_presentation`). An answer kept aside by an earlier re-cut is considered again by the same rule on the next one. Any other answer (a merge, a split, a cut that moved across its frames, a named reach now in another stretch) is kept in the file as a previous answer, applied nowhere, and its pellet is asked again in triage (`recut_voided_segments`, flagged `answered_before_recut`; `recut_answer_fates` lists every answer as attached or kept). Any other re-cut keeps the rule below.
+When chosen triage videos are re-run from the segmentation step (`mousereach-rerun-from-segmentation`, or the Run Pipeline tab's button), the segments file the new cut writes carries `segmenter_recut_by_frames` and the answers given before it are not voided by a moved cut: each stays with the pellet whose stretch is essentially the same presentation: the stretch it was given on and the new stretch hold more than half of each other, no other old stretch and no other new stretch takes more than a small edge (a tenth) of them, and every frame it names (causal reach, interaction frame, ignore window) lies inside the new stretch, so a cut that moved a few frames keeps its answers (`causal_review_io.answer_is_same_presentation`). An answer kept aside by an earlier re-cut is considered again by the same rule on the next one. Any other answer (a merge, a split, a cut that moved across its frames, a named reach now in another stretch) is kept in the file as a previous answer, applied nowhere, and its pellet is asked again in triage (`recut_voided_segments`, flagged `answered_before_recut`; `recut_answer_fates` lists every answer as attached or kept), with that earlier answer shown in words on the pellet its frames touch (see "Earlier answer" under the banner above). Any other re-cut keeps the rule below.
 
 ### A re-cut voids the answers given before it -- unless the pellet did not move
 
@@ -836,7 +849,8 @@ asked. The pellet is flagged in the outcomes file with the code `answered_before
 pellet, and the gate's routing reason in the watcher log names it.
 
 The screen says nothing about this: as everywhere in triage and deep review, the window never
-says that a video was re-cut or that a pellet was answered before (see "Nothing else" above). A
+says that a video was re-cut or that a pellet was answered before (see "Nothing else" above;
+the one exception is a re-run from segmentation a person ordered, "Earlier answer"). A
 voided pellet is simply open again. Which answers were voided, and why, is logged at debug level
 and kept in the review file.
 

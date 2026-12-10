@@ -1,7 +1,8 @@
 """Re-run from segmentation for videos that wait in the RE-SEGMENTATION queue (mousereach-rerun-from-segmentation --from-resegmentation).
 
-Off by default: without the flag such a video is refused as before. With it, only a video no person has worked on there is taken: a person's cuts, a clear, an
-answer, a note, a claim or a recent change keeps it in the queue, and so does a reason a new cut does not settle or a video the trial segmenter cut already. The
+Off by default: without the flag such a video is refused as before. With it, only a video whose boundaries no person set or confirmed there and that nobody is at
+work on is taken: a person's cuts, a clear, a claim, a recent change or a review copy that cannot be read keeps it in the queue, and so does a reason a new cut does
+not settle or a video the trial segmenter cut already. A person's answers and notes do NOT keep it there: they are kept and put back by frame. The
 reason it was in the queue (a reviewer's escalation note included) is kept in a file of its own that goes with the video wherever it ends, and the review windows
 show it.
 
@@ -192,32 +193,75 @@ def test_a_clear_keeps_it_in_the_queue(queues):
     _refused_and_untouched(env, b, "_deep_review_cleared.json is a person's file")
 
 
-def test_an_answer_keeps_it_in_the_queue(queues):
+# ---------------------------------------------------------------- answers and notes do NOT keep it in the queue
+# A person's answer or note is tied to frames and says nothing about the boundaries: the video is re-cut and every answer is kept (put back by frame afterwards:
+# test_rerun_answers_follow_their_frames.py).
+
+ANSWERED = {"segments": [{"segment_num": 3, "segment_span": {"start": 300, "end": 399}, "reviewer": "reviewer_a", "reviewed_at": "2020-01-09T09:00:00",
+                          "human": {"outcome": "untouched", "causal_reach": None}, "answers": {"reviewed": True}, "notes": "tail through the slit here"}]}
+
+
+def _taken_back_with_its_review(env, monkeypatch, b):
+    """The video is taken back and run from segmentation (the pipeline step stood in)."""
+    seen = _stand_in_pipeline(env, monkeypatch)
+    _row(env, V, "deep_review")
+    out = rr.rerun_from_segmentation([V], from_resegmentation=True)
+    assert out[0]["did"] == "taken back and run by hand", out
+    assert not b.exists()
+    assert seen["resume"] == "segmentation"
+    return out
+
+
+@pytest.mark.parametrize("review", [
+    ANSWERED,                                                                                                       # an answer, with a reviewer's note
+    {"segments": [{"segment_num": 3, "human": {"outcome": "uncertain"}, "answers": {"reviewed": True}}]},           # an "uncertain" call
+    _unanswered(note="tail through the slit here"),                                                                 # a note alone
+    {"segments": [{"segment_num": 3, "human": {"outcome": "untouched"}, "answers": {"reviewed": True, "recheck": True,
+                                                                                    "abnormal_ranges": [{"start_frame": 310, "end_frame": 320}]},
+                   "true_segment_num": 4, "segmentation_wrong": True}]},                                            # a recheck, an ignore window, a number statement
+], ids=["answer_and_note", "uncertain", "note", "other_marks"])
+def test_answers_and_notes_do_not_keep_it_in_the_queue(queues, monkeypatch, review):
     env = queues
-    b = reseg_bundle(env, review={"segments": [{"segment_num": 3, "human": {"outcome": "untouched"}, "answers": {"reviewed": True}}]})
-    _refused_and_untouched(env, b, "1 answered pellet record(s)")
+    b = reseg_bundle(env, review=review)
+    assert rr.resegmentation_refusal(V) is None
+    _taken_back_with_its_review(env, monkeypatch, b)
+    kept = json.loads((env["roots"]["PROCESSING"] / ("%s_causal_review.json" % V)).read_text(encoding="utf-8"))
+    assert kept["segments"] == review["segments"]                     # the bundle's copy travelled with the video, unchanged
 
 
-def test_an_answer_only_in_the_durable_copy_keeps_it_in_the_queue(queues):
+def test_an_answer_only_in_the_durable_copy_does_not_keep_it_and_the_durable_copy_keeps_it(queues, monkeypatch):
     env = queues
     b = reseg_bundle(env, review=_unanswered())
     durable = env["tmp"] / "review_records" / "reviews"
     durable.mkdir(parents=True, exist_ok=True)
-    (durable / ("%s_causal_review.json" % V)).write_text(json.dumps(
-        {"segments": [{"segment_num": 5, "human": {"outcome": "retrieved"}, "answers": {"reviewed": True}}]}), encoding="utf-8")
-    _refused_and_untouched(env, b, "answered pellet record(s)")
+    rec = {"segment_num": 5, "segment_span": {"start": 500, "end": 599}, "reviewed_at": "2020-01-09T09:00:00",
+           "human": {"outcome": "retrieved", "causal_reach": {"start": 540, "end": 560}}, "answers": {"reviewed": True}}
+    (durable / ("%s_causal_review.json" % V)).write_text(json.dumps({"segments": [rec]}), encoding="utf-8")
+    assert rr.resegmentation_refusal(V) is None
+    _taken_back_with_its_review(env, monkeypatch, b)
+    after = json.loads((durable / ("%s_causal_review.json" % V)).read_text(encoding="utf-8"))
+    from mousereach.review.causal_review_io import is_answered
+    held = [r for r in list(after.get("segments") or []) + list(after.get("unmatched_answers") or []) if is_answered(r)]
+    assert any(r.get("segment_span") == rec["segment_span"] and r["human"] == rec["human"] for r in held)   # merged into, never lost
 
 
-def test_an_uncertain_call_keeps_it_in_the_queue(queues):
+def test_the_preview_says_the_answers_are_kept(queues):
     env = queues
-    b = reseg_bundle(env, review={"segments": [{"segment_num": 3, "human": {"outcome": "uncertain"}, "answers": {"reviewed": True}}]})
-    _refused_and_untouched(env, b, "marked uncertain")
+    b = reseg_bundle(env, review=ANSWERED)
+    before = _files(b)
+    _row(env, V, "deep_review")
+    out = rr.rerun_from_segmentation([V], preview=True, from_resegmentation=True)
+    assert out[0]["did"] == "would take back"
+    assert "1 earlier answered pellet record(s)" in out[0]["said"] and "by their frames" in out[0]["said"]
+    assert _files(b) == before and env["dispatched"] == []
 
 
-def test_a_reviewers_note_keeps_it_in_the_queue(queues):
+def test_a_review_copy_that_cannot_be_read_keeps_it_in_the_queue(queues):
     env = queues
-    b = reseg_bundle(env, review=_unanswered(note="tail through the slit here"))
-    _refused_and_untouched(env, b, "1 reviewer note(s)")
+    b = reseg_bundle(env, aged=False)
+    (b / ("%s_causal_review.json" % V)).write_text("{not json", encoding="utf-8")
+    _age(b)
+    _refused_and_untouched(env, b, "cannot be read")
 
 
 def test_a_review_window_keeps_it_in_the_queue(queues, monkeypatch):

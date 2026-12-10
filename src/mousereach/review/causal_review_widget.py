@@ -68,6 +68,7 @@ from .causal_review_io import (
     answer_sends_to_reseg,
     algo_files_on_other_cuts,
     plain_review_note,
+    earlier_answers_on,
     update_corpus_index,
     flag_session,
     GUI_LOCK_WAIT_S,
@@ -1151,7 +1152,11 @@ The notes box travels with the video.
         when there is a reason beyond that -- nothing else. Only that segment
         (a reviewer needs only the note for the segment being looked at).
         Nothing about earlier answers or re-cut segments: a reviewer answers
-        what is open, and those words only made it unclear what to do.
+        what is open, and those words only made it unclear what to do -- with
+        one exception: after a re-run from segmentation a person ordered, an
+        earlier answer the new cuts could not place is shown in words on the
+        open pellet its frames touch (causal_review_io.earlier_answers_on), so
+        the answer is not lost to the person asked again.
         """
         if not self._video_stem or not self._segment_list:
             banner.setVisible(False)
@@ -1166,6 +1171,14 @@ The notes box travels with the video.
             why = plain_flag_reason(seg.get("flag_reason")) if seg.get("flag_reason") else ""
             lines.append("<b>Open:</b> %s%s" % (self._TRIAGE_KIND_WORDS.get(kind, "open"),
                                                 " (%s)" % why if why else ""))
+            import html as _html
+            try:
+                span = (int(seg.get("start_frame")), int(seg.get("end_frame")))
+            except (TypeError, ValueError):
+                span = None
+            for words in earlier_answers_on(span, getattr(self, "_unmatched_answers", None),
+                                            getattr(self, "_segments_data", None)):
+                lines.append(_html.escape(words))
         # The lab suspended the hand-score comparison for this session
         # (hand_scores.suspension): say so on every segment, so a reviewer
         # knows there is no bench score to weigh and why.

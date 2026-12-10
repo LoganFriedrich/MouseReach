@@ -2133,6 +2133,80 @@ def recut_answer_fates(review_doc, current_segments=None, human_segmentation: bo
 
 
 # ---------------------------------------------------------------------------
+# An earlier answer a person-started re-run could not place, in words
+# ---------------------------------------------------------------------------
+# After a person-started re-run from the segmentation step an answer whose
+# frames no longer fall in one stretch of the new cuts is not applied: it stays
+# on record and its pellet is asked again (recut_voided_segments). The person
+# asked again sees that earlier answer in words on the pellet its frames touch,
+# so nothing the earlier reviewer saw is lost to them. Only after such a re-run
+# (the current cuts carry SEGMENTER_RECUT_BY_FRAMES_KEY): after any other re-cut
+# the window says nothing about earlier answers (docs/REVIEW_TOOLS.md).
+
+_OUTCOME_WORDS = {
+    "retrieved": "retrieved",
+    "displaced_sa": "displaced (in the scoring area)",
+    "displaced_outside": "displaced (outside the scoring area)",
+    "untouched": "untouched",
+    "abnormal_exception": "a non-reach event (no causal reach)",
+}
+
+
+def earlier_answer_words(rec) -> str:
+    """One earlier answer in words for the person asked again: the frames it was
+    given on, the outcome, the causal reach's frames, the ignore windows, and
+    the reviewer's note, as saved. Never raises."""
+    rec = rec or {}
+    human = rec.get("human") or {}
+    answers = rec.get("answers") or {}
+    span = _span_of(rec)
+    head = ("frames %d-%d" % span) if span else "frames not recorded"
+    if answers.get("is_boundary"):
+        body = "a boundary record"
+    else:
+        ho = human.get("outcome")
+        body = _OUTCOME_WORDS.get(ho, str(ho).replace("_", " ") if ho else "no outcome")
+    reach = _decided_reach(rec)
+    if reach:
+        body += ", causal reach frames %d-%d" % reach
+    for w in answers.get("abnormal_ranges") or []:
+        if isinstance(w, dict) and w.get("start_frame") is not None and w.get("end_frame") is not None:
+            body += ", ignore window frames %s-%s" % (w["start_frame"], w["end_frame"])
+    note = str(rec.get("notes") or "").strip()
+    if note:
+        body += '; note: "%s"' % note
+    who = rec.get("reviewer") or ""
+    return "Earlier answer (%s%s): %s" % (head, ", " + str(who) if who else "", body)
+
+
+def earlier_answers_on(span, unmatched, seg_doc) -> List[str]:
+    """The words (earlier_answer_words) of every earlier answer that is on
+    record but not applied (``unmatched``: restore_review_for_segments' second
+    value) and whose frames touch the current pellet ``span`` (first, last):
+    its recorded frames overlap it, or a frame it names (causal reach,
+    interaction frame, ignore window) lies in it. Empty unless the current
+    cuts were set by a person-started re-run from the segmentation step
+    (recut_keys: CUTS_BY_FRAMES_KEY). Never raises."""
+    try:
+        if not span or not recut_keys(seg_doc).get(CUTS_BY_FRAMES_KEY):
+            return []
+        span = (int(span[0]), int(span[1]))
+        out = []
+        for rec in unmatched or []:
+            if not isinstance(rec, dict) or not is_answered(rec):
+                continue
+            own = _span_of(rec)
+            named = _named_frames(rec)
+            if (own is not None and _overlap(own, span)) or any(_overlap(fr, span) for fr in named):
+                words = earlier_answer_words(rec)
+                if words not in out:
+                    out.append(words)
+        return out
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
 # An answer whose causal reach lies outside its pellet: the cuts are in doubt
 # ---------------------------------------------------------------------------
 
