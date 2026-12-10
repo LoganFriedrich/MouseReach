@@ -332,7 +332,9 @@ def mislabel_on_current_cuts(video_id: str, processing_dir: Path) -> Optional[st
 # stands after a re-cut but cannot be applied (recut_voided_open). A code word, so the triage window shows only what is open on
 # the pellet (plain_flag_reason gives no label for it): a reviewer is never
 # told a video was re-cut or answered before (docs/REVIEW_TOOLS.md, "Nothing
-# else").
+# else") -- except after a re-run from segmentation a person ordered, where
+# the window shows the earlier answer it could not place in words on that
+# pellet (causal_review_io.earlier_answers_on).
 RECUT_FLAG_REASON = "answered_before_recut"
 
 

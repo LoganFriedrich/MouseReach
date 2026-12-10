@@ -68,6 +68,7 @@ from .causal_review_io import (
     answer_sends_to_reseg,
     algo_files_on_other_cuts,
     plain_review_note,
+    earlier_answers_on,
     update_corpus_index,
     flag_session,
     GUI_LOCK_WAIT_S,
@@ -1151,7 +1152,12 @@ The notes box travels with the video.
         when there is a reason beyond that -- nothing else. Only that segment
         (a reviewer needs only the note for the segment being looked at).
         Nothing about earlier answers or re-cut segments: a reviewer answers
-        what is open, and those words only made it unclear what to do.
+        what is open, and those words only made it unclear what to do -- with
+        one exception: on a video that has had a re-run from segmentation a
+        person ordered, an earlier answer, recheck or note the new cuts could
+        not place is shown in words on the open pellet its frames touch, or
+        the nearest pellet when none does (causal_review_io.earlier_answers_on),
+        so it is not lost to the person asked again.
         """
         if not self._video_stem or not self._segment_list:
             banner.setVisible(False)
@@ -1166,6 +1172,22 @@ The notes box travels with the video.
             why = plain_flag_reason(seg.get("flag_reason")) if seg.get("flag_reason") else ""
             lines.append("<b>Open:</b> %s%s" % (self._TRIAGE_KIND_WORDS.get(kind, "open"),
                                                 " (%s)" % why if why else ""))
+            import html as _html
+            try:
+                span = (int(seg.get("start_frame")), int(seg.get("end_frame")))
+            except (TypeError, ValueError):
+                span = None
+            every = []
+            for s in self._segment_list:
+                try:
+                    every.append((int(s.get("start_frame")), int(s.get("end_frame"))))
+                except (TypeError, ValueError):
+                    continue
+            for words in earlier_answers_on(span, getattr(self, "_unmatched_answers", None),
+                                            getattr(self, "_segments_data", None),
+                                            current_spans=every,
+                                            review_doc=getattr(self, "_review_history_doc", None)):
+                lines.append(_html.escape(words))
         # The lab suspended the hand-score comparison for this session
         # (hand_scores.suspension): say so on every segment, so a reviewer
         # knows there is no bench score to weigh and why.
@@ -1666,6 +1688,8 @@ The notes box travels with the video.
                    for s in self._segment_list]
         human = self._segmentation_is_human()
         doc, merge_notes = merge_review_copies(copies, current, human_segmentation=human)
+        # The review's record of an ordered re-run (causal_review_io.review_rerun_history), for the banner's earlier answers.
+        self._review_history_doc = {k: v for k, v in (doc or {}).items() if k != "segments"}
         # Each saved answer goes back on the CURRENT segment whose frames it
         # covers, as the release check and the results step match it -- never
         # by segment number, which a re-cut reassigns (restore_review_for_segments

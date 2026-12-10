@@ -2013,7 +2013,7 @@ It runs on the processing machine or on a single machine (`watcher.mode`
 
 ### `mousereach-rerun-from-segmentation`
 
-*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue that no person has worked on. Written by hand; a regenerated file must keep it.*
+*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue whose boundaries no person set or confirmed there. Written by hand; a regenerated file must keep it.*
 
 ```
 usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
@@ -2033,7 +2033,10 @@ video, before anything is moved): a video not in the triage queue (see --from-
 resegmentation), a crystallized one, one the watcher is working on, one open
 in a review window, one whose cuts a person set or confirmed or whose reach,
 outcome or assignment file holds a person's mark, and any video on a machine
-that would refuse the run (its role, a stop request, the one-watcher lock).
+that would refuse the run (its role, a stop request, the one-watcher lock),
+and one whose review holds an open "are you sure?" recheck or a copy that
+cannot be read. A person's answers and notes never refuse a video: they are
+kept and put back by frame.
 
 positional arguments:
   videos                video names
@@ -2047,13 +2050,16 @@ options:
                         nothing
   --from-resegmentation
                         also take NAMED videos that wait in the re-
-                        segmentation queue, when no person has worked on them
-                        there (no cuts, confirmation, answer, note, clear,
-                        claim or change in the last 30 minutes) and they were
-                        sent there by "Escalate: bad segmentation", a failed
-                        segmentation or cuts too close together; the reason
-                        they were there is kept in a file beside the video.
-                        --project still takes triage videos only
+                        segmentation queue, when no person set or confirmed
+                        their boundaries there and nobody is at work on them
+                        (no cuts, confirmation, clear, claim or change in the
+                        last 30 minutes) and they were sent there by
+                        "Escalate: bad segmentation", a failed segmentation or
+                        cuts too close together; a person's answers and notes
+                        do not keep a video there (they are put back by
+                        frame); the reason they were there is kept in a file
+                        beside the video. --project still takes triage videos
+                        only
 ```
 
 One line is printed per video (`[OK]` or `[NOT DONE]`, then what was done or why not); the exit code is 1 when any video was refused. The take-back is the
@@ -2061,11 +2067,30 @@ return scan's own (`watcher/review_return.py`), the run by hand is `mousereach-r
 
 `--from-resegmentation` is off unless given; without it a video in the re-segmentation queue is refused as before. With it, a NAMED video there (`--project`
 still lists triage videos only) is taken back the same way when the reason it was sent there is one a new cut answers ("Escalate: bad segmentation", with or
-without the reviewer's note; `segmentation_failed`; cuts too close for a pellet to be answered) and no person has worked on it there. It stays in the queue, with
-the reason said, when its bundle holds a person's file (cuts set or confirmed by hand, a clear, an earlier clear set aside, ground truth, any unknown file), any
-copy of its review holds an answer, an "uncertain" call, a note, a segment-number correction, an ignore window or a recheck request, a review window or a mover
-holds it, a file in it changed in the last 30 minutes (by the file server's clock), it also has a folder in the triage queue, or the trial segmenter already cut
-it. During the take-back the command holds the video's review claim, so a review window passes it by, and asks all of this once more. A video with a bundle in
+without the reviewer's note; `segmentation_failed`; cuts too close for a pellet to be answered) and no person set or confirmed its boundaries there. It stays in
+the queue, with the reason said, when its bundle holds a person's file (cuts set or confirmed by hand, a clear, an earlier clear set aside, ground truth, any
+unknown file), a copy of its review cannot be read, a review window or a mover holds it, a file in it changed in the last 30 minutes (by the file server's clock),
+it also has a folder in the triage queue, or the trial segmenter already cut it.
+
+A person's answers and notes do NOT keep a video in either queue (an answer, an "uncertain" call, a note, a segment-number statement or an ignore window, in any
+copy of its review): an answer is tied to the frames it was given on and says nothing about where the boundaries are. Two things in the review still refuse, in
+either queue: a copy that cannot be read (its answers could not be put back, and the next save of the review would rewrite the durable copy without them), and
+an open "are you sure?" recheck (a pellet sent back with `--recheck` whose frames no answer given since covers, on whatever cuts) -- the refusal names the
+frames; answer those pellets in the review window of the queue the video is in, save, and run the command again. No copy of the
+review is deleted or replaced: the bundle's copy goes with the video, and the durable copy is only merged into (a backup is kept first), as at every review
+return. After the new cuts each answer is put back on the pellet whose new stretch is the same presentation it was given on (its frames, never its pellet number:
+the stretch shares most frames with the one answered, no other presentation was merged into it or split from it, and every frame the answer names -- causal
+reach, interaction frame, ignore window -- lies inside it). An answer that cannot be placed that way (its frames straddle a new boundary, two answered
+presentations fall in one new stretch, the reach it names now lies in another stretch) is applied to nothing, stays on record in the review file, and its pellet
+goes to a person in the triage queue; the triage window shows that earlier answer in words on the pellet its frames touch. An answer whose frames lie past every
+new pellet (the new cuts end before it) is asked on the nearest pellet and shown there; if that pellet holds an earlier answer of its own, neither is applied
+until a person answers it again. Notes follow their frames the same way: a save puts a note back on the record of the pellet it belongs to, or keeps it aside
+and its pellet is asked with the note shown; no save drops one (a note the person cleared on that pellet stays cleared; a note past every new pellet is kept on the
+nearest pellet's record without touching its answer). The command records the re-run at take-back (`answers_follow_frames_since`) in the video's segments
+file and in every copy of its review, so the history survives a re-run whose segmenter places no cut and a video whose first segments file the fixer writes;
+every writer of the review keeps it, and the re-cut rule reads it from either place:
+every later re-cut of it follows the answers and notes by their frames too -- the cuts a person sets in the segment fixer when the trial hands the video back
+to the re-segmentation queue, and any later cuts of the segmenter. A video never re-run this way keeps the ordinary rule. During the take-back the command holds the video's review claim, so a review window passes it by, and asks all of this once more. A video with a bundle in
 both queues is refused with or without the flag (the re-segmentation bundle supersedes the triage folder). Before the take-back the
 queue's reason is copied into `<video>_reason_before_rerun_<time>.json` beside the video; that file goes with it into Processing and on to the next queue or the
 filed folder, and the review windows show it. `--preview` says per video what would happen.

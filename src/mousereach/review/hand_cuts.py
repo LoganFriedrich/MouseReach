@@ -12,11 +12,16 @@ lost or poisons the data:
    file with that mark instead of re-cutting it (segmentation/core/batch.py),
    supersede and re-runs keep it (archive/supersede.is_human_cuts), and
    ``corrected_at`` is when the cuts were set
-   (causal_review_io.cuts_set_at), so an answer a person gave on the OLD
-   cuts stands only on a pellet whose frames did not move; any other is void
-   and dropped, and its pellet takes the call of the algorithms re-run on the
-   new cuts, asked in triage only if they flag it
-   (causal_review_io.answer_survives_recut).
+   (causal_review_io.cuts_set_at). What then happens to an answer a person
+   gave on the OLD cuts depends on the video: on a video that has had a
+   person-started re-run from segmentation (its segments file or its review
+   records it, causal_review_io.ordered_rerun_history / review_rerun_history)
+   each answer follows its frames onto the new pellet that is the same
+   presentation, and one that cannot be placed is asked again in triage with
+   the earlier answer shown; on any other video an answer stands only on a
+   pellet whose frames did not move, any other is void and dropped, and its
+   pellet takes the call of the algorithms re-run on the new cuts, asked in
+   triage only if they flag it (causal_review_io.answer_survives_recut).
 2. Everything computed from the old cuts is archived and removed
    (``invalidate_stale_downstream``), so the pipeline recomputes it from the
    new cuts instead of describing frames that no longer belong together.
@@ -477,12 +482,14 @@ def apply_ground_truth_cuts(seg_path, video_stem: str, extra_dirs=()) -> Optiona
 
 
 def asked_again_note(bundle: Path, stem: str) -> str:
-    """Words for the status line when, after these cuts, earlier answers on
-    pellets whose frames did NOT move cannot be applied and will be asked in
-    triage after the re-run (review_gate.recut_voided_open). Answers on pellets
-    whose frames moved are dropped, never asked, so they are not counted.
-    '' when there are none or the check cannot run -- the gate makes the same
-    check either way, so the note is information only."""
+    """Words for the status line when, after these cuts, earlier answers will
+    be asked again in triage after the re-run (review_gate.recut_voided_open,
+    the gate's own count): on a video that has had a person-started re-run
+    from segmentation, every answer the new cuts could not place; on any other
+    video, answers on pellets whose frames did NOT move that cannot be applied
+    (an answer on a pellet whose frames moved is dropped there, not asked, and
+    not counted). '' when there are none or the check cannot run -- the gate
+    makes the same check either way, so the note is information only."""
     try:
         from mousereach.watcher.review_gate import recut_voided_open
         n = len(recut_voided_open(stem, bundle))
@@ -490,8 +497,8 @@ def asked_again_note(bundle: Path, stem: str) -> str:
         return ""
     if not n:
         return ""
-    return ("  %d pellet(s) answered on the old cuts, frames unchanged, will be asked "
-            "again in triage after the re-run." % n)
+    return ("  %d pellet(s) answered on the old cuts will be asked again in triage "
+            "after the re-run." % n)
 
 
 def release_after_hand_cuts(bundle, stem: str) -> str:
