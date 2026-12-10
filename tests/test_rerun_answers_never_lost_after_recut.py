@@ -249,7 +249,10 @@ def test_history_case2_no_segments_file_and_the_fixer_writes_the_first_one(durab
     copies = io.review_copies(STEM, [bundle])
     assert io.review_rerun_history(copies)                                       # ... the review does
     view = _gate_view(copies, person)
-    assert sorted(view["mapping"]) == [1, 2, 3, 4] and view["asked"] == set()
+    # The cuts the answers were given on are on no record (no earlier segments
+    # file): the unmoved pellets keep theirs, the moved ones are never placed
+    # on a guess and are asked.
+    assert sorted(view["mapping"]) == [1, 4] and view["asked"] == {2, 3}
     # a later save keeps the record
     _triage_save(bundle, person, view)
     assert io.review_rerun_history(_read(bundle)) and io.review_rerun_history(_read(durable))

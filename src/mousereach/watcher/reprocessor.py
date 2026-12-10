@@ -84,7 +84,7 @@ def no_manifest_attention_items(video_ids) -> list:
                  f"never re-runs it for a newer one. Its filed results are unchanged. "
                  f"To bring it current, press 'Re-run video' for it in the Pipeline "
                  f"Dashboard: it is run again from segmentation and filed with a manifest, "
-                 f"and it leaves this list at the next version scan. The re-run may ask the video's review questions again, because a new cut voids the earlier answers."),
+                 f"and it leaves this list at the next version scan. The re-run may ask some of the video's review questions again: after a new cut each earlier answer is placed on its pellet by its frames, or asked again with it shown."),
     } for vid in sorted(video_ids)]
 
 
@@ -1124,7 +1124,9 @@ class ReprocessingScanner:
                 return []
             summary['answers_checked'] += 1
             from mousereach.kinematics.core.answers_applied import unapplied_answers
-            missing = unapplied_answers(video_id, Path(m).parent)
+            # By the rule filed videos were filed by: an answer that rule
+            # voided does not mark a filed video (answers_applied says why).
+            missing = unapplied_answers(video_id, Path(m).parent, rule="filed")
             if not missing:
                 self._answers_ok[video_id] = fp
             return missing

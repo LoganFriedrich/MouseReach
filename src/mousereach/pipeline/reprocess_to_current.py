@@ -652,9 +652,9 @@ def _reprocess_video_to_current(video_id, dlc_h5, video_file, work_dir, *,
         return summary
     if decision != DECISION_CLEAN:
         if decision == DECISION_TRIAGE:
-            # Pellets holding an unchanged-pellet answer no reader applies are
-            # flagged so the triage window walks them (review_gate.flag_recut_voided
-            # says why; a voided answer is dropped and flags nothing).
+            # Pellets holding an earlier answer a re-cut could not place are
+            # flagged so the triage window walks them, with the answer shown
+            # (review_gate.flag_recut_voided says why).
             from mousereach.watcher.review_gate import flag_recut_voided
             summary["flagged_recut_voided"] = flag_recut_voided(video_id, work_dir)
         summary["held"] = _stage_review_bundle(

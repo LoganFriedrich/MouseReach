@@ -135,7 +135,7 @@ def test_an_answer_whose_reach_now_lies_in_another_stretch_is_kept_and_its_pelle
     current = io.segments_from_segmentation(doc)
     mapping, _ = io.index_review_by_segment(review, current)
     assert mapping == {}
-    assert io.recut_voided_segments(review, current) == {2}
+    assert io.recut_voided_segments(review, current) == {2, 3}   # its pellet, and the one now holding the reach
     assert len(io.recut_answer_fates(review, current)["kept"]) == 1
 
 

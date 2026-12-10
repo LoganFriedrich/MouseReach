@@ -72,5 +72,6 @@ def test_an_answer_given_before_the_recut_whose_frames_are_no_pellet_is_asked():
     chosen, _, notes = cio.newest_statements([copy], current, True)
     assert chosen == {}, chosen
     assert any("asked again" in n for n in notes), notes
-    # Frames 600-1700 lie mostly in new pellet 2 (1150-2149): that pellet is asked.
-    assert cio.recut_voided_segments(copy, current, True) == {2}
+    # Frames 600-1700 lie mostly in new pellet 2 (1150-2149) and its causal
+    # reach (700-710) in pellet 1 (150-1149): both are asked.
+    assert cio.recut_voided_segments(copy, current, True) == {1, 2}

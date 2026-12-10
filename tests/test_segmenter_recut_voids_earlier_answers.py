@@ -166,12 +166,15 @@ def test_an_answer_given_after_the_recut_stands(tmp_path, segment):
     assert mapping[2]["human"]["outcome"] == "retrieved"
 
 
-def test_unreadable_earlier_cuts_still_let_every_answer_follow_its_frames(tmp_path, segment):
-    # a NORMAL run (the current segmenter, no re-run marker) cuts the video again over a file it cannot read, as it always did
+def test_unreadable_earlier_cuts_place_only_the_unmoved_answer_and_ask_the_rest(tmp_path, segment):
+    # a NORMAL run (the current segmenter, no re-run marker) cuts the video again over a file it cannot read, as it always did.
+    # With the replaced cuts unknown, a moved answer cannot be shown to be the same presentation: never placed on a guess, asked.
     work = _folder(tmp_path / "work", seg_text="{ not json")
     seg = segment(NEW_CUTS, work)
     assert seg.get(io.SEGMENTER_RECUT_AT_KEY) and io.SEGMENTER_REPLACED_KEY not in seg
-    assert io.answered_segments(_review(work), io.segments_from_segmentation(seg)) == {1, 2, 3}
+    current = io.segments_from_segmentation(seg)
+    assert io.answered_segments(_review(work), current) == {1}
+    assert io.recut_voided_segments(_review(work), current) == {2, 3}
 
 
 def test_unreadable_earlier_cuts_of_a_rerun_video_are_a_broken_step_and_nothing_is_cut_over_them(tmp_path, monkeypatch):

@@ -1973,7 +1973,8 @@ re-segmentation queue (deep review): the review gate returns DEEP_REVIEW with a 
 return scan diverts a triage bundle holding such an answer with the same reason (the route a
 "this segment is really pellet N" statement takes). The review window records such an
 answer instead of refusing it. Settled by a person's cuts saved or confirmed after the answer;
-answers voided by a re-cut, or replaced by a newer answer on that pellet, do not count. Before,
+answers a re-cut could not place (kept on record, asked again), or replaced by a newer answer
+on that pellet, do not count. Before,
 the matching dropped the answer without a word (the pellet stayed open in triage, or the results
 step refused the video). Tests: `tests/test_reach_outside_goes_to_resegmentation.py`. See
 REVIEW_TOOLS.md, "A reach outside its pellet sends the video to re-segmentation".
@@ -6196,7 +6197,7 @@ find it out of date: a newer algorithm never reaches it. The scan does more than
   the processing server, and a graphics-card PC whose `watcher.also_process` is on; writing
   the list never stops that scan from going on to ask for re-poses), shown in the Pipeline Dashboard's red panel.
   What to do for one: press **Re-run video** for it in the Pipeline Dashboard; it is run again
-  from segmentation and filed with a manifest, and it leaves the list at the next scan. That re-run may ask the video's review questions again, because a new cut voids the earlier answers. The
+  from segmentation and filed with a manifest, and it leaves the list at the next scan. That re-run may ask some of the video's review questions again: after the new cut each earlier answer is placed on its pellet by its frames, and one that cannot be placed is asked again with it shown. The
   scan itself does not re-run such a video (it does not know which versions made it);
 - a video is named only when the scan's listing of the Analyzed tree shows its features file
   filed and no manifest beside it; a scan that could not list the tree, or listed nothing (a
@@ -6424,7 +6425,8 @@ and the segmenter keeps such a file when it finds one beside the pose. Three bul
 
 - **The versioned supersede move** (used by `mousereach-repose-videos`, by bring-current and by
   filing a re-run over a filed video) archives a person's segments file only when the file
-  replacing it is a person's cuts too (a newer re-cut, which voids everything after it). Otherwise
+  replacing it is a person's cuts too (a newer re-cut, which makes every result built on the old
+  cuts stale; a person's answers follow their frames). Otherwise
   the file stays where it is. So a re-posed filed video keeps its person's cuts in its folder, the
   re-run copies them down, and the segmenter keeps them.
 - **Filing** refuses, with the reason "the filed folder of <video> holds a person's cuts ... and
@@ -6531,11 +6533,11 @@ WHAT HOLDS NOW.
   segments file (then there are no person's cuts and no re-cut). A segments file a person saved
   whose cuts cannot be read stops the kinematics (no features file) instead of guessing.
 - **One re-cut rule.** `causal_review_io.answer_survives_recut`
-  decides it for every reader (through `index_review_by_segment`; `hand_scores` calls it directly):
-  once a person has saved the current cuts, no answer given before then stands, on any pellet,
-  including one whose frames did not move. Answers persist only through re-runs on the same cuts.
-  Saving in the fixer is a re-cut even if no cut moved (the save also discards every result built
-  on the old cuts).
+  decides it for every reader (through `index_review_by_segment`; `hand_scores` calls it directly).
+  What the rule says was changed twice since this was written (an unmoved pellet's answer kept,
+  then every answer followed by its frames); SUPERSEDED, see "after every re-cut the answers
+  follow their frames" below. Saving in the fixer is a re-cut even if no cut moved (the save also
+  discards every result built on the old cuts).
 - **Never dropped silently.** The gate sends such pellets to triage, flagged
   `answered_before_recut`, as before. The results step now checks the same thing itself
   (`recut_voided_segments` on its own reading of every review copy, less pellets ground truth
@@ -6563,7 +6565,11 @@ WHAT HOLDS NOW.
 
 THE RULE. An answer on a pellet whose frames did not change in a re-cut is kept.
 
-WHAT HOLDS NOW. `causal_review_io.answer_survives_recut` (still the one place; every reader --
+SUPERSEDED by "after every re-cut the answers follow their frames" below: an answer on a pellet
+whose frames moved is no longer voided; it is placed by its frames or asked again. What follows
+is the rule as it was when written.
+
+WHAT HELD THEN. `causal_review_io.answer_survives_recut` (still the one place; every reader --
 review window, release check, review gate, results step -- reaches it through
 `index_review_by_segment`, and inherits the change):
 - an answer given at or after a person's re-cut stands;
@@ -8353,8 +8359,14 @@ from ground truth, the segmenter's new cuts, a re-run from segmentation a person
 earlier answer stands on the new pellet that is the same presentation as its frames (the old and
 new stretch hold more than half of each other, no other presentation takes more than a tenth of
 either, every frame the answer names lies inside: `causal_review_io.answer_is_same_presentation`).
-Any other earlier answer (a merge, a split, no frames recorded) is kept in the review file,
-applied nowhere, and its pellet is asked again in triage with the earlier answer shown in words.
+The answer's own frames must be a pellet of the cuts this re-cut replaced (recorded in the
+segments file): an answer given on older cuts (two re-cuts ago) or with no record of them is never
+placed on a guess, because the neighbouring old presentations a merge would take in are unknown.
+Any other earlier answer (a merge, a split, older cuts, no frames recorded) is kept in the review
+file, applied nowhere, and asked again in triage with the earlier answer shown in words, on the
+pellet holding most of its frames AND on every pellet holding a frame it names (its causal reach,
+an interaction frame, an ignore window: `pellets_for`), so the pellet holding the reach never
+takes the algorithm's call unasked.
 Two earlier answers in one new pellet are asked with both shown; when they differ, neither is
 applied. Notes and rechecks follow the same way; no save drops one. An answer is never applied to
 a pellet whose frames do not hold it. Before, this held only on a video with an ordered re-run in
@@ -8376,13 +8388,23 @@ placed answers; the fixer's status line (`hand_cuts.asked_again_note`) counts th
 will be asked; exports read the features file and so carry the placed answers. Segmentation
 itself is not changed.
 
-SCOPE. Nothing filed is reopened or changed: a kinematics-only re-run of a filed video asks
-nothing (`keep_filed`), and nothing automatic reopens a filed video. A video waiting in a queue
-is not re-read while it waits; when it next passes the review gate or reaches the kinematics
-step, its earlier answers are placed by their frames or their pellets are asked in triage.
+SCOPE. Nothing filed is reopened or changed. Filed videos were filed by the earlier rule, under
+which an answer on a moved pellet of a video without re-run history was voided; counted by today's
+rule such an answer would look "not applied". So the two paths that touch filed results decide
+re-cuts by the rule the video was filed by (`causal_review_io.rule_filed_videos_were_filed_by`:
+by frames only with the ordered re-run's history, carried on each pellet as `cuts_rerun_history`):
+the version scan's content check (`answers_applied.unapplied_answers(..., rule="filed")`, from
+`ReprocessingScanner._answers_missing`) does not mark a filed video for an answer that rule
+voided, while an answer that rule applied and the features file lacks still marks it as before;
+and a kinematics-only re-run of a filed video (`FeatureExtractor.resolve_decisions` with
+`keep_filed`, checked before filing with the same rule) neither asks nor applies such an answer.
+A video waiting in a queue is not re-read while it waits; when it next passes the review gate or
+reaches the kinematics step, its earlier answers are placed by their frames or their pellets are
+asked in triage.
 
 Tests: `tests/test_recut_one_span_rule.py`, `tests/test_recut_voided_answers_are_dropped.py`,
 `tests/test_recut_voids_earlier_answers.py`, `tests/test_segmenter_recut_voids_earlier_answers.py`,
 `tests/test_rerun_answers_follow_their_frames.py` (their names are kept; their cases now place or
 ask), and `tests/test_rerun_answers_never_lost_after_recut.py`, whose guard runs every sequence on
-a video with and without a re-run in its history.
+a video with and without a re-run in its history; `tests/test_recut_answers_never_applied_on_a_guess.py`
+(successive re-cuts, the reach's pellet asked, filed videos unchanged).

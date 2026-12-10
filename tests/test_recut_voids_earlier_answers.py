@@ -119,7 +119,8 @@ def test_the_results_apply_an_answer_that_follows_its_frames(run_dir, monkeypatc
     monkeypatch.setattr(io, "review_dirs", lambda *a, **k: [folder])
     _outcomes(folder, outcome="retrieved")
     (folder / f"{VID}_segments.json").write_text(json.dumps(
-        {"boundaries": [0, 100], "boundary_source": "human", "corrected_at": CUT_AT}),
+        {"boundaries": [0, 100], "boundary_source": "human", "corrected_at": CUT_AT,
+         "algo_boundaries": [0, 121]}),                     # the cuts it was given on
         encoding="utf-8")
     (folder / f"{VID}_causal_review.json").write_text(json.dumps({
         "video_name": VID, "reviewed_at": BEFORE, "segments": [{

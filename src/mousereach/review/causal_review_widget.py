@@ -3924,8 +3924,8 @@ The notes box travels with the video.
                 other_copies=[self.video_path.parent] if self.video_path else (),
                 problems=save_problems,
                 # An answer given now on a person's cuts is stamped now, never
-                # with a voided earlier answer's time; an earlier answer the
-                # re-cut keeps (pellet unmoved) keeps its own (stamp_segment_reviewers).
+                # with an earlier unplaced answer's time; an earlier answer on an
+                # unmoved pellet keeps its own (stamp_segment_reviewers).
                 cuts_set_at=cuts_set_at(getattr(self, "_segments_data", None)),
                 cuts_replaced=replaced_cuts(getattr(self, "_segments_data", None)),
                 # A queue bundle is never recreated: if it left the queue

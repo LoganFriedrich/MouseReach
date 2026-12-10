@@ -1749,7 +1749,8 @@ after a save that releases).
         seg.pop("guided_walk", None)
 
         # Archive the original, then archive and remove every output computed
-        # from the old cuts (a boundary change voids them), then replace the
+        # from the old cuts (a boundary change makes them stale; a person's
+        # answers are not among them: they follow their frames), then replace the
         # segments file in one step. Nothing is written when either of the
         # first two cannot be done.
         try:

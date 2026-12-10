@@ -26,6 +26,8 @@ overwrites the prior entry in both per-video file and index.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import logging
 import os
@@ -483,11 +485,12 @@ def build_segment_record(
     review silently starts describing a different stretch of footage.
 
     With the span stored, a review is matched to the pellet whose frames it
-    was actually about, never to whatever pellet now carries its number. A
-    re-cut (a person's or the segmenter's) voids an answer given before it
-    unless its pellet's frames are exactly unchanged (answer_survives_recut): the answer is then kept as a record only and its
-    pellet takes the re-run algorithms' call (asked only if they flag it),
-    never re-attached to the new cuts by frame span.
+    was actually about, never to whatever pellet now carries its number. After
+    any re-cut (a person's or the segmenter's) an answer given before it
+    stands on the new pellet that is certainly the same presentation
+    (answer_survives_recut); any other is kept as a record, applied nowhere,
+    and every pellet its frames touch is asked again with it shown
+    (recut_voided_segments).
 
     Optional because reviews written before this field existed do not have it;
     those were backfilled in place from the segmentation each was made against
@@ -630,16 +633,17 @@ def stamp_segment_reviewers(
     the current cuts. A person's answer in THIS
     save never inherits a time from before then -- it was given now, on the
     new cuts. WHY: an answer re-given after a re-cut is often the same as the
-    voided one (same pellet number, same outcome); inheriting the old time
-    left it void (answer_survives_recut), so the pellet was asked again on
-    every pass for ever. ``carried``: segment numbers whose record this save
-    did not answer but took back from an earlier copy (carry_earlier_answers)
-    -- those keep their own time, so a voided answer carried along as a record
-    is never made to look as if it had been given on the new cuts.
+    earlier one that could not be placed (same pellet number, same outcome);
+    inheriting the old time left it unplaced (answer_survives_recut), so the
+    pellet was asked again on every pass for ever. ``carried``: segment
+    numbers whose record this save did not answer but took back from an
+    earlier copy (carry_earlier_answers) -- those keep their own time, so an
+    unplaced answer carried along as a record is never made to look as if it
+    had been given on the new cuts.
     ``replaced``: the cut frames the person's re-cut replaced (replaced_cuts).
-    An earlier answer the re-cut rule KEEPS (answer_survives_recut: its
-    pellet's frames are the same on those cuts and on this record's frames)
-    keeps its own reviewer and time: it was given by that person, then, and
+    An earlier answer kept as the very same answer on the very same frames
+    (_kept_across_recut: its pellet's frames are the same on those cuts and on
+    this record's frames) keeps its own reviewer and time: it was given by that person, then, and
     restamping it would credit it to whoever saved next. Without
     ``replaced`` no earlier answer can be shown to be kept, and it is
     restamped as above.
@@ -1426,6 +1430,36 @@ SEGMENTER_REPLACED_KEY = "segmenter_recut_replaced"
 # re-cut (recut_keys), for readers of the review file.
 SEGMENTER_RECUT_BY_FRAMES_KEY = "segmenter_recut_by_frames"
 CUTS_BY_FRAMES_KEY = "cuts_by_frames"
+# Carried on every current segment when the video has the ordered re-run's
+# history (ordered_rerun_history). Read only under the rule filed videos were
+# filed by (rule_filed_videos_were_filed_by).
+CUTS_RERUN_HISTORY_KEY = "cuts_rerun_history"
+
+# FILED VIDEOS DO NOT CHANGE WITH THE RE-CUT RULE. Before every re-cut
+# followed the answers by their frames, only a video with the ordered re-run's
+# history did; on any other a re-cut kept an answer only on a pellet whose
+# frames were unchanged and voided the rest. Filed videos were filed by that
+# rule. Inside rule_filed_videos_were_filed_by() recut_of decides as it did
+# then (by frames only with that history), so the version scan's check of a
+# filed features file (answers_applied.unapplied_answers, rule="filed") and a
+# kinematics-only re-run of a filed video (FeatureExtractor.resolve_decisions
+# with keep_filed) neither require nor apply an answer that rule voided. WHY:
+# an answer voided then would otherwise count as "not applied" now, and the
+# scan would re-run filed videos and change their results; nothing filed is
+# reopened by a rule change. An answer that rule applied and the features file
+# lacks still marks the video, as before.
+_FILED_RULE = contextvars.ContextVar("mousereach_recut_filed_rule", default=False)
+
+
+@contextlib.contextmanager
+def rule_filed_videos_were_filed_by():
+    """Decide re-cuts as filed videos were filed: answers follow their frames
+    only on a video with the ordered re-run's history (_FILED_RULE says why)."""
+    token = _FILED_RULE.set(True)
+    try:
+        yield
+    finally:
+        _FILED_RULE.reset(token)
 
 # A video that has had a person-started re-run from the segmentation step keeps
 # that in its history: when the first such re-run cut it (ISO time). Written by
@@ -1464,8 +1498,14 @@ def review_rerun_history(docs) -> Optional[str]:
 
 def _recut_for(review_doc, current_segments) -> Optional["Recut"]:
     """recut_of(current_segments). The review's ORDERED_RERUN_KEY decides
-    nothing any more: every re-cut follows the answers by their frames."""
-    return recut_of(current_segments)
+    nothing (every re-cut follows the answers by their frames) except under
+    the rule filed videos were filed by (_FILED_RULE), where it counts as the
+    video's history as it did then."""
+    recut = recut_of(current_segments)
+    if (_FILED_RULE.get() and recut is not None and not recut.by_frames
+            and review_rerun_history(review_doc)):
+        recut = recut._replace(by_frames=True)
+    return recut
 
 
 def _frames_of(raw) -> Optional[List[int]]:
@@ -1603,6 +1643,8 @@ def recut_keys(seg_doc) -> Dict[str, Any]:
     old = replaced_cuts(seg_doc)
     if old is not None:
         out[REPLACED_CUTS_KEY] = old
+    if ordered_rerun_history(seg_doc):
+        out[CUTS_RERUN_HISTORY_KEY] = True
     return out
 
 
@@ -1636,7 +1678,11 @@ def recut_of(current_segments) -> Optional["Recut"]:
     # at which a person noted that a reach did something to a pellet stay the
     # same. (Before, only a video with an ordered re-run in its history did;
     # on any other an answer on a pellet whose frames moved was voided and
-    # never asked.)
+    # never asked.) Under the rule filed videos were filed by (_FILED_RULE)
+    # only a video with that history follows its answers by frames.
+    if _FILED_RULE.get():
+        return Recut(at, replaced, current,
+                     any((s or {}).get(CUTS_RERUN_HISTORY_KEY) for s in current_segments or []))
     return Recut(at, replaced, current, True)
 
 
@@ -1722,11 +1768,13 @@ SAME_PRESENTATION_EDGE = 0.10
 def _same_presentation_stretch(rec, review_doc, recut: "Recut"):
     """The new stretch ``(first, last)`` that is essentially the same presentation the answer ``rec`` was given on, or None.
 
-    The old stretch O is the answer's own ``segment_span``; S is the new stretch that shares most frames with it. S is O's counterpart when ALL hold:
+    The old stretch O is the answer's own ``segment_span``; S is the new stretch that shares most frames with it. O must be one of the pellets of
+    the cuts this re-cut replaced (recorded): otherwise the old presentations around it are unknown and nothing is applied. S is O's counterpart
+    when ALL hold:
       * O and S correspond one to one: each contains more than half of the other;
       * no other old stretch overlaps S by more than the small edge (SAME_PRESENTATION_EDGE of S) and no other new stretch overlaps O by more than the same share of
-        O: no merge and no split. The other old stretches are the cuts the re-cut replaced (when O is one of them) and the frames of the other answers on record that
-        do not overlap O;
+        O: no merge and no split. The other old stretches are the cuts the re-cut replaced and the frames of the other answers on record that do not
+        overlap O;
       * every frame the answer names (its causal reach as picked and as checked, an interaction frame, an ignore window) lies inside S. An answer that names no
         frames ("untouched") needs the first two alone."""
     span = _span_of(rec or {})
@@ -1734,6 +1782,16 @@ def _same_presentation_stretch(rec, review_doc, recut: "Recut"):
         return None
     if span in recut.current:
         return span
+    # The merge check below needs the old presentations around the answer: the
+    # cuts the re-cut replaced, which are known only when the answer's own
+    # stretch is one of them. An answer given on older cuts (two re-cuts ago:
+    # its stretch is not among the recorded replaced cuts) or on cuts no record
+    # shows is never applied on a guess: it is kept on record and its pellet
+    # asked with it shown (recut_voided_segments). WHY: with the neighbouring
+    # old presentations unknown, a stretch that took in part of the next
+    # presentation passes every other check.
+    if not recut.replaced or span not in recut.replaced:
+        return None
     best, best_ov = None, 0
     for sp in recut.current:
         ov = _overlap(span, sp)
@@ -1750,7 +1808,7 @@ def _same_presentation_stretch(rec, review_doc, recut: "Recut"):
     for sp in recut.current:
         if sp != best and _overlap(span, sp) > edge_old:
             return None                                              # a split: another new stretch holds a real part of the old one
-    olds = set(recut.replaced or ()) if recut.replaced and span in recut.replaced else set()
+    olds = set(recut.replaced)
     for other in _all_answered(review_doc):
         osp = _span_of(other)
         if osp is not None and not _overlap(osp, span):
@@ -2185,7 +2243,7 @@ def _aside_key(rec) -> tuple:
 def pellets_for(rec, spans) -> set:
     """The current pellets an earlier record is put to a person on, given
     ``spans`` ``{segment_num: (first, last)}``: the ones its recorded frames
-    overlap most; else the ones a frame it names lies in; else -- its frames
+    overlap most, and every one a frame it names lies in; else -- its frames
     lie wholly outside every current pellet, e.g. past the end of the new
     cuts -- the nearest. A record with no frames: the pellet with its number,
     else the nearest number. Empty only when there are no pellets. WHY the
@@ -2204,10 +2262,15 @@ def pellets_for(rec, spans) -> set:
         return {min(spans, key=lambda sn: (abs(sn - num), sn))}
     scored = [(_overlap(rspan, sp), sn) for sn, sp in spans.items()]
     best = max((ov for ov, _ in scored), default=0)
-    if best:
-        return {sn for ov, sn in scored if ov == best}
+    # Every pellet holding a frame the answer names (its causal reach, an
+    # interaction frame, an ignore window) is asked too. WHY: the pellet
+    # holding the causal reach is the one the answer is about; asking only the
+    # one with most of its frames let that pellet take the algorithm's call
+    # unasked.
     named = _named_frames(rec) if is_answered(rec) else []
     hit = {sn for sn, sp in spans.items() if any(_overlap(fr, sp) for fr in named)}
+    if best:
+        return {sn for ov, sn in scored if ov == best} | hit
     if hit:
         return hit
 
@@ -2445,8 +2508,8 @@ def reach_outside_answers(review_doc, current_segments=None,
     read from the review's statements and its ``unmatched_answers`` (where
     every copy's dropped answers are carried, merge_review_copies).
     Not counted:
-      * an answer the re-cut rule voids (answer_survives_recut): it is dropped
-        anyway and asks nothing;
+      * an answer the re-cut rule cannot place (answer_survives_recut): it is
+        applied nowhere and its pellet is asked again (recut_voided_segments);
       * an answer given before a PERSON last set or confirmed the cuts
         (``person_cut_at``, the segments file's ``corrected_at``): that person
         had the last word on the cuts. Without this a video re-cut in

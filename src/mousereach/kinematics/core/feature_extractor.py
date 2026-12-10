@@ -612,7 +612,23 @@ class FeatureExtractor:
         RecutVoidedAnswers for a new run) exactly as extract() documents; the
         caller resets ``self.problems`` first. ``keep_filed``: see extract().
         ``ask_voided=False``: an earlier answer a re-cut could not place is
-        not raised (a check that only reads, answers_applied.py)."""
+        not raised (a check that only reads, answers_applied.py).
+
+        A kinematics-only re-run of a filed video (``keep_filed``) decides
+        re-cuts by the rule the video was filed by
+        (causal_review_io.rule_filed_videos_were_filed_by): a rule change
+        never changes a filed video's results."""
+        if keep_filed is not None:
+            from mousereach.review.causal_review_io import rule_filed_videos_were_filed_by
+            with rule_filed_videos_were_filed_by():
+                return self._resolve_decisions(reaches_path, outcomes_path, review_path,
+                                               assignments_path, keep_filed, ask_voided)
+        return self._resolve_decisions(reaches_path, outcomes_path, review_path,
+                                       assignments_path, keep_filed, ask_voided)
+
+    def _resolve_decisions(self, reaches_path, outcomes_path, review_path,
+                           assignments_path, keep_filed, ask_voided):
+        """resolve_decisions' work, under whichever re-cut rule it set."""
         # Load reaches
         with open(reaches_path) as f:
             reaches_data = json.load(f)

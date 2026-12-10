@@ -35,8 +35,13 @@ the two can never disagree):
     (causal_reach_owned_by_person);
   * every reach a person placed (reach_source human_review / ground_truth),
     by frames.
-Answers given on cuts that have since moved do not apply (the pellet's span
-changed) and are not required here.
+An answer given before a re-cut is required where the extractor places it:
+on the same-presentation pellet by its frames (causal_review_io.
+answer_survives_recut). One that cannot be placed is not applied anywhere
+and its pellet is asked again; it is not required here. The version scan
+over filed videos decides re-cuts by the rule they were filed by
+(``rule="filed"``), so it never marks a filed video because the rule
+changed.
 
 Never writes. Never raises: a failure to read is returned as a line, so the
 caller holds rather than files on a guess.
@@ -88,14 +93,30 @@ def _any_answer(video_id: str, folder: Path, review_path=None) -> bool:
     return find_gt(video_id, extra_dirs=gt_dirs) is not None
 
 
-def unapplied_answers(video_id: str, folder, review_path=None) -> List[str]:
+def unapplied_answers(video_id: str, folder, review_path=None, rule: str = "current") -> List[str]:
     """One line per pellet whose person's answer the features file in
     ``folder`` does not carry; empty when every answer is in it (or the video
     has no pellets to answer -- an Easy/Flat tray has no outcomes file).
 
     ``review_path``: the review copy to start from (resolve_review_path(
     video_id, folder) when None); every other copy is merged in as the
-    extractor does."""
+    extractor does.
+
+    ``rule``: "current" (the archive step, before filing) decides re-cuts by
+    today's rule, the one the features file was just made by; "filed" (the
+    version scan over filed videos) by the rule filed videos were filed by
+    (causal_review_io.rule_filed_videos_were_filed_by): an answer that rule
+    voided is not required, so a rule change never marks a filed video for a
+    re-run; an answer that rule applied and the file lacks still marks it."""
+    if rule == "filed":
+        from mousereach.review.causal_review_io import rule_filed_videos_were_filed_by
+        with rule_filed_videos_were_filed_by():
+            return _unapplied_answers(video_id, folder, review_path)
+    return _unapplied_answers(video_id, folder, review_path)
+
+
+def _unapplied_answers(video_id: str, folder, review_path=None) -> List[str]:
+    """unapplied_answers' work, under whichever re-cut rule it set."""
     folder = Path(folder)
     features_p = folder / f"{video_id}_features.json"
     reaches_p = folder / f"{video_id}_reaches.json"

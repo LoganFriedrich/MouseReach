@@ -27,8 +27,9 @@ The segmentation fixer (review/fix_segmentation_widget.py) has always saved
 this way. The per-step boundary review screen ("Step 2b - Review Boundaries",
 ``mousereach-segment-review``, the Boundaries tab of "Review Tool (Tabbed)")
 must not rewrite the segments file in place WITHOUT the mark: the next segmenter
-run would replace the person's cuts, answers given on the old cuts would not be voided,
-and nothing after segmentation would be recomputed. Both save through here.
+run would replace the person's cuts, answers given on the old cuts would not be
+placed by their frames (or asked again), and nothing after segmentation would be
+recomputed. Both save through here.
 
 WHERE A CUT EDITOR MAY NOT SAVE (``save_refusal``)
 --------------------------------------------------
