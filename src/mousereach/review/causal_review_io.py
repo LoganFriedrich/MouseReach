@@ -1984,6 +1984,7 @@ def index_review_by_segment(review_doc, current_segments=None,
                 "segment %s review covers frames %d-%d, shorter than any real "
                 "footage (a zero-length-segment artifact); dropped"
                 % (old_num, rspan[0], rspan[1]))
+            _set_aside(rec)          # after an ordered re-run: kept and asked, never lost
             continue
         verdict = recut_verdict(rec, review_doc, recut)
         if verdict not in RECUT_KEPT:
@@ -2101,6 +2102,38 @@ def index_review_by_segment(review_doc, current_segments=None,
             "%s and %s); neither is applied -- a person must answer it again"
             % (sn, rspan[0], rspan[1], b, a))
     if recut is not None and recut.by_frames:
+        # Two earlier answers in one new pellet. The same-presentation test
+        # lets a merge through when the other old pellet was a sliver (less
+        # than SAME_PRESENTATION_EDGE of the new one): the big old pellet's
+        # answer is applied and the sliver's is set aside on that same pellet.
+        # Asked nowhere, it was seen by no one (recut_voided_segments asks
+        # only unanswered pellets). So: an earlier answer that is not applied,
+        # on a pellet whose applied answer is also earlier and says something
+        # else (another outcome or another causal reach), un-applies it --
+        # neither stands until a person answers, both are shown. Answers that
+        # agree leave it applied; recut_voided_segments still asks the pellet.
+        # Not decided in code: whether an "untouched" sliver contradicts a
+        # reach outside its frames -- a person is asked.
+        applied = {id(r) for r in mapping.values()}
+        for other in records:
+            if id(other) in applied or not is_answered(other):
+                continue
+            ospan = _span_of(other)
+            if ospan is None or not any(_overlap(ospan, sp) for sp in spans.values()):
+                continue                                             # past every pellet: below
+            if recut_verdict(other, review_doc, recut) == RECUT_AFTER:
+                continue
+            for sn in pellets_for(other, spans):
+                held = mapping.get(sn)
+                if (held is None or not is_answered(held) or _same_answer(held, other)
+                        or recut_verdict(held, review_doc, recut) == RECUT_AFTER):
+                    continue
+                _set_aside(held)
+                mapping.pop(sn, None)
+                notes.append(
+                    "segment %d: earlier answers about frames %d-%d and %s disagree; neither is "
+                    "applied -- a person must answer it again"
+                    % (sn, ospan[0], ospan[1], "%d-%d" % _span_of(held) if _span_of(held) else "?"))
         # An earlier answer, recheck or note whose frames lie wholly outside
         # every current pellet (the new cuts end before it, or skip it) belongs
         # to no pellet; it is put to a person on the nearest one (pellets_for).
@@ -2133,6 +2166,14 @@ def index_review_by_segment(review_doc, current_segments=None,
                     "is put to a person on this nearest pellet; its own earlier answer is not "
                     "applied until a person answers it again" % (sn, ospan[0], ospan[1]))
     return mapping, notes
+
+
+def _same_answer(a, b) -> bool:
+    """Two answers say the same about a pellet: the same outcome and the same
+    causal reach frames (a reach id is not compared: it is only valid in the
+    reach file that gave it)."""
+    return (((a or {}).get("human") or {}).get("outcome") == ((b or {}).get("human") or {}).get("outcome")
+            and _decided_reach(a) == _decided_reach(b))
 
 
 def open_recheck(rec) -> bool:
@@ -2283,8 +2324,27 @@ def recut_voided_segments(review_doc, current_segments=None,
             continue
         # The pellet its frames overlap most; with none over its frames (the
         # new cuts end before them), the nearest (pellets_for).
-        out |= pellets_for(rec, spans)
-    return out - answered
+        for sn in pellets_for(rec, spans):
+            held = mapping.get(sn)
+            if sn in answered and not (by_frames and is_answered(rec) and _earlier_other(held, rec, review_doc, recut_now)):
+                continue
+            out.add(sn)
+    return out
+
+
+def _earlier_other(held, rec, review_doc, recut) -> bool:
+    """recut_voided_segments, after an ordered re-run: the pellet's applied
+    answer ``held`` was itself given before the re-cut and is not a copy of
+    the set-aside answer ``rec``. Then the pellet is asked although it is
+    answered: an earlier answer landed on it that is not the one applied
+    (two old pellets in one new one), and a person must see both. WHY: asking
+    only unanswered pellets left such an answer kept but asked nowhere. An
+    answer given on the new cuts settles it."""
+    if held is None or recut is None:
+        return False
+    if recut_verdict(held, review_doc, recut) == RECUT_AFTER:
+        return False
+    return not (_span_of(held) == _span_of(rec) and _same_answer(held, rec))
 
 
 def recut_answer_fates(review_doc, current_segments=None, human_segmentation: bool = False) -> Dict[str, list]:

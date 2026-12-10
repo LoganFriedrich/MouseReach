@@ -336,6 +336,76 @@ def test_d4_a_note_on_a_pellet_that_moved_a_little_stays_on_that_pellet_through_
     assert _fate(note, _gate_view(copies, trial), copies) == "applied"
 
 
+# ---------------------------------------------------------------- two earlier answers in one new pellet
+# The four shapes met on real re-run videos: a small old pellet (a sliver of 9 to 34 frames, or a short pellet merged into a long one) whose answer differs from
+# the long one's. The long old pellet passes the same-presentation test (the small one is under a tenth of the new pellet), so its answer was applied and the
+# small one's was set aside on that same pellet -- asked nowhere.
+
+MERGED_SHAPES = {
+    "sliver_untouched_after_a_displaced_pellet": ([33000, 35350, 37200, 37210], [(2, "displaced_outside", (35489, 35502)), (3, "untouched", None)],
+                                                  [33000, 35352, 37211], 2),
+    "two_pellets_merged_displaced_both_ways": ([7579, 11525, 11774], [(1, "displaced_outside", (8843, 8864)), (2, "displaced_sa", (11706, 11726))],
+                                               [7579, 11774], 1),
+    "sliver_untouched_after_a_displaced_sa_pellet": ([5901, 7787, 7796], [(1, "displaced_sa", (6034, 6048)), (2, "untouched", None)], [5901, 7803], 1),
+    "sliver_untouched_after_a_retrieved_pellet": ([2058, 3911, 3945], [(1, "retrieved", (2326, 2339)), (2, "untouched", None)], [2058, 3955], 1),
+}
+
+
+@pytest.mark.parametrize("name", sorted(MERGED_SHAPES))
+def test_two_earlier_answers_that_disagree_in_one_new_pellet_apply_neither_and_ask_with_both_shown(durable, tmp_path, name):
+    old, given, new, pellet = MERGED_SHAPES[name]
+    answers = [_rec(n, old, outcome, reach) for n, outcome, reach in given]
+    bundle = tmp_path / "bundle"
+    _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": answers})
+    trial = _trial(new, old)
+    for _step in range(2):                                   # as the re-run leaves it, and after a triage save that answers nothing new
+        view = _gate_view(io.review_copies(STEM, [bundle]), trial)
+        assert pellet in view["asked"], (name, view["asked"])
+        assert not io.is_answered(view["mapping"].get(pellet) or {}), "an earlier answer is applied while another one disagrees"
+        for a in answers:
+            assert any("frames %d-%d" % io._span_of(a) in w for w in view["shown"][pellet]), (name, view["shown"][pellet])
+        assert [_fate(a, view) for a in answers] == ["asked"] * len(answers)
+        _triage_save(bundle, trial, view)
+    # a person answers the pellet on the new cuts: settled, nothing asked any more
+    view = _gate_view(io.review_copies(STEM, [bundle]), trial)
+    current = view["current"]
+    segs = []
+    for s in current:
+        rec = {"segment_num": s["segment_num"], "segment_span": {"start": s["start_frame"], "end": s["end_frame"]},
+               "human": {"outcome": None}, "answers": {"reviewed": False}, "notes": ""}
+        if s["segment_num"] == pellet:
+            rec = {"segment_num": pellet, "segment_span": rec["segment_span"], "human": {"outcome": "untouched", "causal_reach": None},
+                   "answers": {}, "notes": ""}
+        segs.append(rec)
+    io.save_causal_review(STEM, bundle, segs, {}, reviewer="reviewer_c", unmatched_answers=view["unmatched"],
+                          cuts_set_at=io.cuts_set_at(trial), cuts_replaced=io.replaced_cuts(trial))
+    after = _gate_view(io.review_copies(STEM, [bundle]), trial)
+    assert after["asked"] == set() and io.is_answered(after["mapping"][pellet])
+    kept = [r for r in io._all_answered(after["merged"])]
+    for a in answers:                                        # the earlier answers stay on record
+        assert any(r.get("segment_span") == a["segment_span"] and r["human"]["outcome"] == a["human"]["outcome"] for r in kept)
+
+
+def test_two_earlier_answers_that_agree_in_one_new_pellet_keep_it_applied_and_ask_it(durable, tmp_path):
+    old = [0, 100, 195, 200]                                 # pellet 3 is a 5-frame sliver
+    answers = [_rec(2, old), _rec(3, old)]                   # both untouched
+    bundle = tmp_path / "bundle"
+    _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": answers})
+    view = _gate_view(io.review_copies(STEM, [bundle]), _trial([0, 100, 200], old))
+    assert view["mapping"][2]["segment_span"] == answers[0]["segment_span"]
+    assert view["asked"] == {2} and any("frames 195-199" in w for w in view["shown"][2])
+
+
+def test_an_untouched_sliver_beside_a_reach_outside_it_is_still_asked_not_decided(durable, tmp_path):
+    # the reach that touched the long pellet lies outside the sliver's frames: maybe no contradiction in fact, but a person decides that
+    old, given, new, pellet = MERGED_SHAPES["sliver_untouched_after_a_retrieved_pellet"]
+    answers = [_rec(n, old, outcome, reach) for n, outcome, reach in given]
+    bundle = tmp_path / "bundle"
+    _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": answers})
+    view = _gate_view(io.review_copies(STEM, [bundle]), _trial(new, old))
+    assert pellet in view["asked"] and pellet not in view["mapping"]
+
+
 # ---------------------------------------------------------------- the guard: every step of every sequence
 
 def _items():
