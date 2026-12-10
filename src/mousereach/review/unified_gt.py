@@ -1322,8 +1322,9 @@ def _overlay_gt_determinations(algo_gt: UnifiedGroundTruth, saved_gt: UnifiedGro
     # the same-numbered pellet now. WHY: after a re-cut, the saved "pellet 7"
     # is other footage than today's pellet 7, and an outcome a person
     # determined landed on a pellet nobody judged -- and was saved there as
-    # theirs. A re-cut voids the answers given on the old cuts; they are not
-    # moved onto new pellets either. Such an outcome is kept in
+    # theirs. This editor does not move a saved outcome onto a new pellet
+    # (the review answers' by-frames rule is not applied here). Such an
+    # outcome is kept in
     # unmatched_outcomes (written back on save, never applied, listed when the
     # file is opened); an earlier save's unmatched answers are carried along
     # the same way. A file that records no cuts for a pellet (an older file,

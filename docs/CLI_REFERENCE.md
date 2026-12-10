@@ -2087,10 +2087,9 @@ new pellet (the new cuts end before it) is asked on the nearest pellet and shown
 until a person answers it again. Notes follow their frames the same way: a save puts a note back on the record of the pellet it belongs to, or keeps it aside
 and its pellet is asked with the note shown; no save drops one (a note the person cleared on that pellet stays cleared; a note past every new pellet is kept on the
 nearest pellet's record without touching its answer). The command records the re-run at take-back (`answers_follow_frames_since`) in the video's segments
-file and in every copy of its review, so the history survives a re-run whose segmenter places no cut and a video whose first segments file the fixer writes;
-every writer of the review keeps it, and the re-cut rule reads it from either place:
-every later re-cut of it follows the answers and notes by their frames too -- the cuts a person sets in the segment fixer when the trial hands the video back
-to the re-segmentation queue, and any later cuts of the segmenter. A video never re-run this way keeps the ordinary rule. During the take-back the command holds the video's review claim, so a review window passes it by, and asks all of this once more. A video with a bundle in
+file and in every copy of its review, and every writer keeps it, as a record only: the re-cut rule is the same on every video. Every later re-cut of it
+follows the answers and notes by their frames too -- the cuts a person sets in the segment fixer when the trial hands the video back to the
+re-segmentation queue, and any later cuts of the segmenter -- as every re-cut of any video does. During the take-back the command holds the video's review claim, so a review window passes it by, and asks all of this once more. A video with a bundle in
 both queues is refused with or without the flag (the re-segmentation bundle supersedes the triage folder). Before the take-back the
 queue's reason is copied into `<video>_reason_before_rerun_<time>.json` beside the video; that file goes with it into Processing and on to the next queue or the
 filed folder, and the review windows show it. `--preview` says per video what would happen.

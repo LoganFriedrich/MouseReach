@@ -1,20 +1,16 @@
-"""A re-cut by the SEGMENTER voids earlier answers exactly as a person's does.
+"""A re-cut by the SEGMENTER treats earlier answers exactly as a person's does.
 
-A re-cut voids every answer given
-before it, except an answer on a pellet whose frames the re-cut did not
-change. A person's re-cut in the segment fixer has followed it since the
-fixer stamps its save (``corrected_at`` and the cuts it replaced). But a
-triage return whose algorithm cuts are out of date resumes at segmentation,
-and the SEGMENTER cuts again: its new file recorded no time, so the review
-readers saw no re-cut at all and fitted the earlier answers onto the new cuts
-by frame overlap -- an answer about other footage applied to a pellet nobody
-judged on these cuts.
-
-Now the segmenter records, in the file it writes, when its cuts replaced
-different ones and which cuts they replaced (separate keys, never the fixer's
-person-only ones), and every reader uses the same one rule
-(causal_review_io.answer_survives_recut). The same cuts again are not a
-re-cut. A person's mislabel statement is still settled only by a person.
+After every re-cut an answer given before it follows its frames: it stands on
+the new pellet that is the same presentation, or it is kept and its pellet is
+asked again. A triage return whose algorithm cuts are out of date resumes at
+segmentation, and the SEGMENTER cuts again; it records, in the file it writes,
+when its cuts replaced different ones and which cuts they replaced (separate
+keys, never the fixer's person-only ones), so every reader applies the one
+rule (causal_review_io.answer_survives_recut) and never fits an answer by
+plain overlap. The same cuts again are not a re-cut. A person's mislabel
+statement is still settled only by a person. (The file keeps its old name:
+until the rule was made one, answers on pellets the segmenter moved were
+voided.)
 
 Everything under tmp_path; invented ids. The segmenter's cut-finding is
 replaced by a stub that returns given cuts; the file it writes is the real
@@ -111,18 +107,17 @@ def _review(folder):
     return json.loads((folder / f"{VID}_causal_review.json").read_text(encoding="utf-8"))
 
 
-def test_a_segmenter_recut_voids_answers_on_pellets_it_moved(tmp_path, segment):
+def test_a_segmenter_recut_keeps_answers_on_pellets_it_moved_a_little(tmp_path, segment):
     work = _folder(tmp_path / "work")
     seg = segment(NEW_CUTS, work)
+    assert seg.get(io.SEGMENTER_RECUT_AT_KEY)
     answered = io.answered_segments(_review(work), io.segments_from_segmentation(seg))
-    # Pellet 1 (frames 0-99) did not move: its answer stands. Pellets 2 and 3
-    # moved: their answers were given on other footage and are void.
-    assert answered == {1}
+    # Pellet 1 (frames 0-99) did not move. Pellets 2 and 3 moved ten frames:
+    # the same presentations, so their answers follow their frames.
+    assert answered == {1, 2, 3}
 
 
-def test_the_gate_drops_the_voided_answers_and_asks_nothing(tmp_path, segment):
-    # the voided answers on pellets 2 and 3 are
-    # dropped; the re-run algorithm flagged nothing, so the video is clean
+def test_the_gate_applies_the_placed_answers_and_asks_nothing(tmp_path, segment):
     work = _folder(tmp_path / "work")
     segment(NEW_CUTS, work)
     _downstream(work)
@@ -155,24 +150,31 @@ def test_the_same_cuts_again_keep_an_earlier_recut_record(tmp_path, segment):
     for key in (io.SEGMENTER_RECUT_AT_KEY, io.SEGMENTER_REPLACED_KEY):
         assert again.get(key) == first.get(key)
     answered = io.answered_segments(_review(work), io.segments_from_segmentation(again))
-    assert answered == {1}
+    assert answered == {1, 2, 3}
 
 
 def test_an_answer_given_after_the_recut_stands(tmp_path, segment):
     work = _folder(tmp_path / "work")
     seg = segment(NEW_CUTS, work)
     doc = _review(work)
-    doc["segments"].append(_answer(2, when="2999-01-01T00:00:00", cuts=NEW_CUTS))
+    doc["segments"].append(dict(_answer(2, when="2999-01-01T00:00:00", cuts=NEW_CUTS),
+                                human={"outcome": "retrieved", "causal_reach": None}))
     doc["segments"] = [r for r in doc["segments"]
                        if not (r["segment_num"] == 2 and r["reviewed_at"] == BEFORE)]
-    assert io.answered_segments(doc, io.segments_from_segmentation(seg)) == {1, 2}
+    mapping, _ = io.index_review_by_segment(doc, io.segments_from_segmentation(seg))
+    assert sorted(mapping) == [1, 2, 3]
+    assert mapping[2]["human"]["outcome"] == "retrieved"
 
 
-def test_unreadable_earlier_cuts_void_every_earlier_answer(tmp_path, segment):
-    # a NORMAL run (the current segmenter, no re-run marker) cuts the video again over a file it cannot read, as it always did
+def test_unreadable_earlier_cuts_place_only_the_unmoved_answer_and_ask_the_rest(tmp_path, segment):
+    # a NORMAL run (the current segmenter, no re-run marker) cuts the video again over a file it cannot read, as it always did.
+    # With the replaced cuts unknown, a moved answer cannot be shown to be the same presentation: never placed on a guess, asked.
     work = _folder(tmp_path / "work", seg_text="{ not json")
     seg = segment(NEW_CUTS, work)
-    assert io.answered_segments(_review(work), io.segments_from_segmentation(seg)) == set()
+    assert seg.get(io.SEGMENTER_RECUT_AT_KEY) and io.SEGMENTER_REPLACED_KEY not in seg
+    current = io.segments_from_segmentation(seg)
+    assert io.answered_segments(_review(work), current) == {1}
+    assert io.recut_voided_segments(_review(work), current) == {2, 3}
 
 
 def test_unreadable_earlier_cuts_of_a_rerun_video_are_a_broken_step_and_nothing_is_cut_over_them(tmp_path, monkeypatch):
@@ -195,7 +197,7 @@ def test_bring_current_passes_the_filed_cuts(tmp_path, segment):
     seg = segment(NEW_CUTS, work, output_dir=work,
                   previous_cuts=filed / f"{VID}_segments.json")
     assert seg.get(io.SEGMENTER_REPLACED_KEY) == OLD_CUTS
-    assert io.answered_segments(_review(work), io.segments_from_segmentation(seg)) == {1}
+    assert io.answered_segments(_review(work), io.segments_from_segmentation(seg)) == {1, 2, 3}
 
 
 def test_a_segmenter_recut_does_not_settle_a_persons_mislabel(tmp_path, segment):

@@ -58,8 +58,10 @@ def test_a_determined_reach_lands_on_the_reach_with_its_frames_not_its_id(tmp_pa
 
 def test_an_outcome_given_on_other_cuts_is_kept_but_not_put_on_another_pellet(tmp_path):
     # Saved on cuts 0/100/200/300; today a new cut at 50 renumbers the pellets.
-    # A re-cut voids the answers given on the old cuts: the saved pellet-2
-    # answer is put on no pellet (not today's 2, not today's 3) and is kept.
+    # The ground-truth editor puts a saved outcome back only on a pellet whose
+    # frames are exactly its own in the saved cuts AND has the same number:
+    # the saved pellet-2 answer is put on no pellet (not today's 2, not
+    # today's 3) and is kept.
     _algo(tmp_path, [0, 50, 100, 200, 300], {})
     _saved(tmp_path, [0, 100, 200, 300], [],
            [{"segment_num": 2, "outcome": "retrieved"}])

@@ -56,9 +56,10 @@ HELP_TEXT = """
 
 <h3>What Saving Does</h3>
 <p>Saving marks the cuts as a person's, exactly as the Segmentation Fixer does:
-re-running segmentation keeps them. An answer given on the old cuts still
-stands on a pellet whose frames did not move; on any other it is dropped, and
-that pellet goes to triage only if the re-run algorithms flag it. The old segments file and everything computed from the old cuts
+re-running segmentation keeps them. An answer given on the old cuts follows its
+frames: it stands on the new pellet that is the same presentation; one that
+cannot be placed is kept and its pellet is asked again in triage with the
+earlier answer shown. The old segments file and everything computed from the old cuts
 (reaches, outcomes, reach assignment, kinematics) are copied into an
 <code>_archived</code> folder and removed -- on every save, even when no boundary
 was moved -- so reach detection and every later step must run again on the new
@@ -1257,7 +1258,8 @@ class BoundaryReviewWidget(QWidget):
         Written exactly as the segmentation fixer writes them
         (review/hand_cuts.py says why each part is needed): marked
         ``boundary_source: "human"`` with ``corrected_at``, so the segmenter
-        never re-cuts them and every answer given on the old cuts is void;
+        never re-cuts them and every answer given on the old cuts follows its
+        frames (or its pellet is asked again);
         the replaced segments file and everything computed from the old cuts
         (reaches, outcomes, reach assignment, kinematics) are archived and
         removed, so the later steps run again on the new cuts; and the file is

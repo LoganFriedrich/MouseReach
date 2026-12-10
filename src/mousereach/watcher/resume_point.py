@@ -30,25 +30,23 @@ applies each answer to the segment whose frames it covers, on the remade reach,
 outcome or assignment outputs. That is the case when the start moves earlier
 to reach, outcome or assignment because an output is out of date (below).
 
-A RE-CUT VOIDS THE EARLIER ANSWERS ON PELLETS IT MOVED. The
-design rule is that re-segmentation voids everything after it, a person's
-earlier outcome and causal-reach answers included -- except an answer on a
-pellet whose frames the re-cut did not change:
-voided answers are kept as a record only and never applied. Every review
-reader does this when the current cuts come from a re-cut, by a person or
-by the segmenter (causal_review_io.index_review_by_segment, keyed on
+AFTER A RE-CUT THE EARLIER ANSWERS FOLLOW THEIR FRAMES. Everything the
+machine computed from the old cuts is remade; a person's earlier outcome and
+causal-reach answers are not thrown away. Every review reader, when the
+current cuts come from a re-cut by a person or by the segmenter
+(causal_review_io.index_review_by_segment, keyed on
 causal_review_io.cuts_set_at -- the segments file's corrected_at for a
-person's cuts, segmenter_recut_at for the segmenter's -- and the cuts that
-re-cut replaced): an answer given before then counts
-only on an unchanged pellet (causal_review_io.answer_survives_recut). So the deep-review return (resumes at reach on the new
-cuts) treats those pellets as unanswered: the voided answer is dropped and
-the pellet takes the re-run algorithms' call, sent to triage only if they
-flag it (causal_review_io.recut_voided_segments). The
-same holds for a triage return whose algorithm cuts are out of date or
-unreadable (current_start moves its start back to segmentation, so the
-segmenter cuts again): the segmenter records in its new file when its cuts
-replaced different ones and which (causal_review_io.segmenter_recut_record),
-and the same rule voids the earlier answers on pellets that moved. This
+person's cuts, segmenter_recut_at for the segmenter's), puts an answer given
+before then on the new pellet that is the same presentation as its frames
+(causal_review_io.answer_survives_recut); one that cannot be placed is kept
+on record, applied nowhere, and its pellet is asked again in triage with the
+earlier answer shown (causal_review_io.recut_voided_segments). So the
+deep-review return (resumes at reach on the new cuts) applies the placed
+answers and sends the rest to triage. The same holds for a triage return
+whose algorithm cuts are out of date or unreadable (current_start moves its
+start back to segmentation, so the segmenter cuts again): the segmenter
+records in its new file when its cuts replaced different ones
+(causal_review_io.segmenter_recut_record), and the same rule follows. This
 module only decides where a run starts and does not touch the review file.
 
 WHY deep review always resumes at reach: deep review is where cuts are fixed,

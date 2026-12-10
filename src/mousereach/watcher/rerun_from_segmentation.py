@@ -28,9 +28,9 @@ stretch of the new cuts (a split, a merge, a named reach now in another stretch)
 (causal_review_io.recut_voided_segments; the gate flags it and sends the video to triage, where the window shows the earlier answer in words on that pellet:
 causal_review_io.earlier_answers_on). No copy of the review is deleted or replaced by the run: the bundle's travels with the video and the durable copy is only
 merged into (review_return._ensure_durable_review, a backup first). Answers and notes therefore never refuse a video; an open "are you sure?" recheck does, and
-so does a copy of the review that cannot be read (_review_records_of_a_person). The video keeps the re-run in its history (causal_review_io.ORDERED_RERUN_KEY):
-every later re-cut of it -- a person's in the segment fixer after the trial hands it back, or the segmenter's -- follows the answers and notes by their frames too,
-and one that cannot be placed (also one past the end of the new cuts) is asked on the nearest pellet with the earlier answer or note shown. Only an answer follows
+so does a copy of the review that cannot be read (_review_records_of_a_person). Every later re-cut of it -- a person's in the segment fixer after the trial
+hands it back, or the segmenter's -- follows the answers and notes by their frames too (as every re-cut of every video does; the re-run is also recorded in the
+video's history, causal_review_io.ORDERED_RERUN_KEY, as a record only), and one that cannot be placed (also one past the end of the new cuts) is asked on the nearest pellet with the earlier answer or note shown. Only an answer follows
 its frames on the new cuts: a PERSON'S WORK in the other files is never replaced. A bundle whose segments file is a
 person's cuts (``boundary_source: human``) or carries ``cuts_confirmed``, or whose reach, outcome or assignment file carries a person's mark (the tool's own
 ``review_routing.is_person_file``), or one of those files cannot be read, is refused before anything moves, with the reason named per video. For a bundle that is
@@ -491,9 +491,8 @@ def _record_rerun_history(bundle: Path, video_id: str) -> List[tuple]:
     every file back (_undo_history). A file that already records it is left alone.
 
     WHY here and not only in the segmenter: the segmenter writes the history only into a new segments file, and a re-run whose segmenter places no cut writes
-    none (the old file stays), and a video with no segments file gets its first one from the fixer -- either way the history was lost and a person's later
-    cuts voided the answers the re-run had promised to keep. The review copies are where the answers are; every writer of a review keeps the field
-    (causal_review_io.review_rerun_history) and the re-cut rule reads it (causal_review_io._recut_for). A video with no review copy has no answer to keep."""
+    none (the old file stays), and a video with no segments file gets its first one from the fixer. The review copies are where the answers are; every writer
+    of a review keeps the field (causal_review_io.review_rerun_history). A record only: the re-cut rule is the same on every video and reads no history."""
     from mousereach.pipeline.fsutil import write_json_atomic
     from mousereach.review.causal_review_io import ORDERED_RERUN_KEY, review_copy_paths, review_dirs
     now = datetime.now().isoformat(timespec="seconds")

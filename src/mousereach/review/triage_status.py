@@ -591,9 +591,9 @@ def triage_status(directory: Path, video_id: str,
     # (index_gt_outcomes_by_segment -> index_review_by_segment): matched by
     # the frames of the pellet in the ground truth's own cuts, and -- when a
     # re-cut set the current cuts after the ground truth was made -- standing
-    # only where that pellet's frames are unchanged (answer_survives_recut).
-    # A pellet whose ground-truth answer a re-cut voided is not resolved by
-    # it: it is asked only if the algorithms flag it (triaged), like any pellet.
+    # on the new pellet that is the same presentation (answer_survives_recut).
+    # A pellet a ground-truth answer could not be placed on is not resolved
+    # by it here.
     from .causal_review_io import cuts_taken_as_made, segments_from_segmentation
     gt_full, gt_segs = gt_resolved_segments(
         video_id, extra_dirs=(directory,),

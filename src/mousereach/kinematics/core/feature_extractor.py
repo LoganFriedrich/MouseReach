@@ -456,18 +456,16 @@ class KinematicsProblem(Exception):
 
 class RecutVoidedAnswers(KinematicsProblem):
     """Raised by FeatureExtractor.extract when a person's earlier answer on one
-    or more pellets stands under the re-cut rule (the pellet's frames did not
-    move) but no reader applies it -- it was kept aside (``unmatched_answers``)
-    -- and nobody has answered those pellets on the new cuts
+    or more pellets could not be placed by its frames after a re-cut (it is
+    not the same presentation on the new cuts: a merge, a split, no frames
+    recorded; or two earlier answers landed in one pellet) and nobody has
+    answered those pellets on the new cuts
     (causal_review_io.recut_voided_segments). ``segments`` lists the pellets.
+    The same rule on every video, after every re-cut.
 
-    NOT raised for an answer a re-cut voided because its pellet's frames
-    moved: such an answer is dropped and the pellet takes the re-run
-    algorithms' call.
-
-    WHY a refusal and not the algorithm's call: the person's answer still
-    stands on that footage; filing the algorithm's call unasked would put it
-    back in their place with only a log line to show for it. The watcher's review gate normally sends such a
+    WHY a refusal and not the algorithm's call: the person's answer is about
+    that footage; filing the algorithm's call unasked would put it in their
+    place with only a log line to show for it. The watcher's review gate normally sends such a
     video to triage before kinematics; this is the second, independent check
     at the step that writes the numbers. The watcher answers it by routing
     the video to triage with those pellets flagged
@@ -478,8 +476,8 @@ class RecutVoidedAnswers(KinematicsProblem):
         self.segments = sorted(int(s) for s in segments)
         super().__init__([
             "segment(s) %s: a person's answer given before the cuts were redone "
-            "still stands on frames the re-cut did not move, but it was kept aside "
-            "and cannot be applied -- ask again in triage" % ", ".join(str(s) for s in self.segments)])
+            "could not be placed on the new cuts by its frames; it is kept, not "
+            "applied -- ask again in triage" % ", ".join(str(s) for s in self.segments)])
 
 
 class FeatureExtractor:
@@ -593,7 +591,7 @@ class FeatureExtractor:
         # What a kinematics-only re-run of a filed video wrote differently
         # from the filed results (filed_decisions.settle_against_filed).
         self.changes_from_filed = []
-        # Pellets whose person's answer a re-cut voided (resolve_decisions).
+        # Pellets holding an earlier answer a re-cut could not place (resolve_decisions).
         self.recut_voided = []
 
     def resolve_decisions(self, reaches_path, outcomes_path, review_path=None,
@@ -613,8 +611,24 @@ class FeatureExtractor:
         Appends to ``self.problems`` and raises KinematicsProblem (or
         RecutVoidedAnswers for a new run) exactly as extract() documents; the
         caller resets ``self.problems`` first. ``keep_filed``: see extract().
-        ``ask_voided=False``: a re-cut that voided a person's answer is not
-        raised (a check that only reads, answers_applied.py)."""
+        ``ask_voided=False``: an earlier answer a re-cut could not place is
+        not raised (a check that only reads, answers_applied.py).
+
+        A kinematics-only re-run of a filed video (``keep_filed``) decides
+        re-cuts by the rule the video was filed by
+        (causal_review_io.rule_filed_videos_were_filed_by): a rule change
+        never changes a filed video's results."""
+        if keep_filed is not None:
+            from mousereach.review.causal_review_io import rule_filed_videos_were_filed_by
+            with rule_filed_videos_were_filed_by():
+                return self._resolve_decisions(reaches_path, outcomes_path, review_path,
+                                               assignments_path, keep_filed, ask_voided)
+        return self._resolve_decisions(reaches_path, outcomes_path, review_path,
+                                       assignments_path, keep_filed, ask_voided)
+
+    def _resolve_decisions(self, reaches_path, outcomes_path, review_path,
+                           assignments_path, keep_filed, ask_voided):
+        """resolve_decisions' work, under whichever re-cut rule it set."""
         # Load reaches
         with open(reaches_path) as f:
             reaches_data = json.load(f)
@@ -670,9 +684,9 @@ class FeatureExtractor:
         # made, however short (causal_review_io.index_review_by_segment).
         # And the pellets themselves: their frames come from the segments file
         # (causal_review_io.pellet_span, the definition the review window and
-        # the gate use), together with when a person set those cuts and which
-        # cuts they replaced -- answers given before then stand only on a
-        # pellet whose frames did not change (causal_review_io.answer_survives_recut).
+        # the gate use), together with when a re-cut set those cuts and which
+        # cuts it replaced -- answers given before then follow their frames
+        # onto the same-presentation pellet (causal_review_io.answer_survives_recut).
         _human_seg = False
         _seg_doc = None
         _seg_file = Path(reaches_path).with_name(
@@ -730,8 +744,8 @@ class FeatureExtractor:
                 f"the person's answers (review and ground truth) could not be applied: {_e}")
         if self.problems:
             raise KinematicsProblem(self.problems)
-        # A person's answer on these pellets stands (frames unchanged by the
-        # re-cut) but was kept aside, so it cannot be applied, and nobody has
+        # A person's earlier answer on these pellets could not be placed by
+        # its frames after a re-cut, so it is not applied, and nobody has
         # answered them on the new cuts. A NEW run asks again in triage
         # (RecutVoidedAnswers). A kinematics-only re-run of a FILED video asks
         # nothing: no answer applies there now, so the
@@ -842,8 +856,8 @@ class FeatureExtractor:
                 applied; every outcome and causal reach no person decides
                 stays as filed (filed_decisions.settle_against_filed). Never
                 refused for that; ``self.changes_from_filed`` says what
-                differs. A re-cut that voided a person's answer is not asked
-                again here either: the filed decision stands on that pellet.
+                differs. An earlier answer a re-cut could not place is not
+                asked here either: the filed decision stands on that pellet.
             owed: accepted for older callers and ignored. Every
                 person's answer can change a filed decision.
 

@@ -333,8 +333,8 @@ NO_KINEMATICS_REASON = "not filed: no kinematics"
 
 class RoutedToReview(str):
     """What _make_features returns when the kinematics step sent the video to
-    a review queue instead of writing features (a person's earlier answer on
-    a pellet a re-cut did not move that no reader applies must be asked:
+    a review queue instead of writing features (a person's earlier answer a
+    re-cut could not place by its frames must be asked:
     feature_extractor.RecutVoidedAnswers).
     A reason like any other, so a caller that only checks "no features" still
     never files the video; the two pipeline callers check for it and hold the
@@ -893,8 +893,16 @@ class BaseOrchestrator:
         kinematics step's own lookups cannot vouch for any of that; a check of
         the file that is about to be filed can."""
         try:
+            row = self.db.get_video(video_id) or {}
+        except Exception:
+            row = {}
+        # A kinematics-only re-run of a filed video is made, and checked, by
+        # the re-cut rule the video was filed by (answers_applied: rule).
+        keep = bool(last_filed_at(row)) and (row.get('reprocess_scope') == 'kinematics')
+        rule = "filed" if keep else "current"
+        try:
             from mousereach.kinematics.core.answers_applied import unapplied_answers
-            missing = unapplied_answers(video_id, folder)
+            missing = unapplied_answers(video_id, folder, rule=rule)
         except Exception as e:
             missing = [f"the check could not run ({e})"]
         if not missing:
@@ -910,11 +918,6 @@ class BaseOrchestrator:
         if pose is None:
             why = "no pose file beside the results, so the answer could not be applied"
         else:
-            try:
-                row = self.db.get_video(video_id) or {}
-            except Exception:
-                row = {}
-            keep = bool(last_filed_at(row)) and (row.get('reprocess_scope') == 'kinematics')
             why = self._make_features(video_id, Path(folder), pose, False,
                                       keep_filed_decisions=keep)
             if isinstance(why, RoutedToReview):
@@ -922,7 +925,7 @@ class BaseOrchestrator:
             if not why:
                 try:
                     from mousereach.kinematics.core.answers_applied import unapplied_answers
-                    still = unapplied_answers(video_id, folder)
+                    still = unapplied_answers(video_id, folder, rule=rule)
                 except Exception as e:
                     still = [f"the check could not run ({e})"]
                 if not still:
@@ -10249,8 +10252,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
             # exactly as before holds were restored. WHY: such a video carries
             # a person's answers, and _restored_hold_start re-cuts on any
             # segmenter version the running code does not make -- a re-cut,
-            # which voids (drops) the person's answers on every pellet whose
-            # frames move. _resume_point keeps the cuts while
+            # after which an answer whose pellet is no longer the same
+            # presentation is asked again. _resume_point keeps the cuts while
             # they pass the declared-version test.
             _restored_hold = _held and bool(
                 (self._score_waits.get(video_id) or {}).get("restored"))

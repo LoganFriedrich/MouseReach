@@ -1,14 +1,14 @@
 """One definition of a pellet's frames, and one re-cut rule, for the review
 gate, the review window and the results step.
 
-Rule ("If resegmenting doesn't alter,
-then it's fine to keep"): an answer given before a person's re-cut stands
-when its pellet's frames are exactly the same on the cuts it was given on and
-on the current cuts. If they moved at all, or the files do not show which cuts
-it was given on, it is void -- never carried by overlap or by number -- and
-dropped: its pellet takes the call of the algorithms
-re-run on the new cuts and goes to triage only if they flag it. An answer
-given after the re-cut always stands.
+Rule (every re-cut, every video): an answer given before a re-cut follows its
+frames -- it stands on the new pellet that is the same presentation (a cut
+that moved a little keeps it); any other (a merge, a split, no frames
+recorded) is not applied, stays on record, and its pellet is asked again in
+triage. An answer given after the re-cut always stands. (Until the rule was
+made one, an answer on a pellet whose frames moved at all was voided and
+dropped on a video with no ordered re-run in its history; those tests are
+rewritten below to the one rule.)
 
 Before: the gate and the window framed a pellet from the segments file (it
 ends the frame before the next cut) while the results step framed it from the
@@ -23,11 +23,9 @@ the frame before the cut -- not what the reach detector writes.
 Now: causal_review_io.pellet_span is the only place a pellet's frames are
 defined and answer_survives_recut the only place the re-cut rule is decided;
 the results step takes its pellets from the segments file (current_pellets).
-The gate and the results step keep the same earlier answers (unmoved pellets)
-and void the same ones, which are dropped. The one earlier answer that stands
-but that no reader applies -- one a save kept aside (unmatched_answers) on a
-pellet that did not move -- is asked again: by the gate, which sends the
-video to triage, and by the results step, which refuses to write features
+The gate and the results step place the same earlier answers. An earlier
+answer they cannot place is asked again: by the gate, which sends the video
+to triage, and by the results step, which refuses to write features
 (RecutVoidedAnswers) and, in the watcher, routes the video to triage the same
 way.
 
@@ -178,19 +176,20 @@ def test_an_unmoved_pellets_answer_is_kept_by_the_gate_and_the_results_step(run)
     assert {r.get("outcome_source") for r in seg1["reaches"]} == {"human_review"}
 
 
-def test_an_unmoved_pellet_keeps_its_answer_while_a_moved_ones_is_dropped(run):
-    """Pellet 2's frames moved, so its earlier
-    answer is void and simply dropped -- not asked again -- and it takes the re-run algorithm's call."""
+def test_an_unmoved_pellet_keeps_its_answer_and_a_moved_one_follows_its_frames(run):
+    """Pellet 2 was 100-189 and is 100-199 after a person's re-cut on a video
+    never re-run: the same presentation, so its answer stands there -- not
+    voided, not left to the algorithm's call."""
     folder, pose = run
     _review(folder, _answer(1, BEFORE), _answer(2, BEFORE, outcome="displaced_sa"))
     seg_doc = json.loads((folder / f"{VID}_segments.json").read_text(encoding="utf-8"))
     current = io.segments_from_segmentation(seg_doc)
     doc = json.loads((folder / f"{VID}_causal_review.json").read_text(encoding="utf-8"))
-    assert io.answered_segments(doc, current, human_segmentation=True) == {1}
+    assert io.answered_segments(doc, current, human_segmentation=True) == {1, 2}
     assert io.recut_voided_segments(doc, current, human_segmentation=True) == set()
     segs = _extract(folder, pose)["segments"]
     assert segs[0]["outcome"] == "untouched"
-    assert segs[1]["outcome"] == "retrieved"
+    assert segs[1]["outcome"] == "displaced_sa"
 
 
 def _replace_cuts(folder, old_cuts):
@@ -208,12 +207,10 @@ def _replace_cuts(folder, old_cuts):
     os.utime(path, ns=(when.st_atime_ns, when.st_mtime_ns))
 
 
-def test_a_pellet_moved_by_one_frame_is_voided_and_dropped(run):
+def test_a_pellet_moved_by_one_frame_keeps_its_answer(run):
     """The person moved the second cut by ONE frame (199 -> 200): pellet 2
-    was 100-198, is 100-199. Its earlier answer is void and dropped -- the
-    gate passes the video (the algorithm flagged nothing) and the results
-    step writes the algorithm's call -- while pellet 1 (0-99, unmoved) keeps
-    its answer. Pellet 2 is not asked again."""
+    was 100-198, is 100-199 -- the same presentation, so its answer stands
+    and the results step writes the person's call; nothing is asked."""
     folder, pose = run
     one_frame = [0, 100, 199, 300]
     _replace_cuts(folder, one_frame)
@@ -224,56 +221,46 @@ def test_a_pellet_moved_by_one_frame_is_voided_and_dropped(run):
     assert decision == rg.DECISION_CLEAN, reason
     segs = _extract(folder, pose)["segments"]
     assert segs[0]["outcome"] == "untouched"
-    assert segs[1]["outcome"] == "retrieved"
+    assert segs[1]["outcome"] == "displaced_sa"
 
 
-def test_an_answer_with_no_record_of_its_cuts_is_dropped(run):
-    """Pellet 1 keeps its earlier answer; pellet 2's earlier answer carries
-    no frames, so nothing shows which cuts it was given on: it is treated as
-    moved -- void and dropped, and counted as such."""
+def test_an_answer_with_no_frames_is_asked_again_on_its_pellet(run):
+    """Pellet 2's earlier answer carries no frames, so it cannot be placed by
+    them: it is not applied, and its pellet (by its number) is asked again --
+    the gate sends the video to triage and the results step refuses."""
     folder, pose = run
     no_frames = dict(_answer(2, BEFORE, outcome="displaced_sa"))
     no_frames.pop("segment_span")
     _review(folder, _answer(1, BEFORE), no_frames)
-    assert rg.recut_voided_open(VID, folder) == set()
+    assert rg.recut_voided_open(VID, folder) == {2}
     seg_doc = json.loads((folder / f"{VID}_segments.json").read_text(encoding="utf-8"))
     recut = io.recut_of(io.segments_from_segmentation(seg_doc))
-    assert io.recut_verdict(no_frames, None, recut) == io.RECUT_NO_RECORD
-    segs = _extract(folder, pose)["segments"]
-    assert segs[0]["outcome"] == "untouched"
-    assert segs[1]["outcome"] == "retrieved"
+    assert io.recut_verdict(no_frames, None, recut) == io.RECUT_MOVED
+    with pytest.raises(RecutVoidedAnswers) as refused:
+        _extract(folder, pose)
+    assert refused.value.segments == [2]
 
 
-def test_without_the_replaced_cuts_on_file_an_earlier_answer_is_dropped(run):
-    # the segments file does not say which cuts the re-cut replaced: no
-    # record, treated as moved, so the answer is dropped and not asked
+def test_without_the_replaced_cuts_on_file_an_earlier_answer_still_follows_its_frames(run):
+    # the segments file does not say which cuts the re-cut replaced: the
+    # answer's own frames are a current pellet, so it stands there
     folder, pose = run
     _replace_cuts(folder, None)
     _review(folder, _answer(1, BEFORE))
     assert rg.recut_voided_open(VID, folder) == set()
-    assert _extract(folder, pose)["segments"][0]["outcome"] == "retrieved"
+    assert _extract(folder, pose)["segments"][0]["outcome"] == "untouched"
 
 
-def test_a_moved_pellets_answer_is_dropped_and_the_pellet_asked_only_if_flagged(run):
-    """The voided answer flags nothing and holds
-    nothing: the gate passes the video and the results step writes the
-    algorithm's call. The pellet goes to triage only when the re-run
-    algorithm flags it -- the same gate rule as any new video."""
+def test_a_moved_pellets_answer_is_placed_by_its_frames_and_asks_nothing(run):
+    """The answer on old 100-189 is placed on new 100-199 (the same
+    presentation): the gate passes the video and the results step writes
+    the person's call."""
     folder, pose = run
     _review(folder, _answer(2, BEFORE, outcome="displaced_sa"))
     decision, reason, _ = rg.evaluate_gate(VID, folder)
     assert decision == rg.DECISION_CLEAN, reason
     assert rg.flag_recut_voided(VID, folder) == []
-    outcomes_path = folder / f"{VID}_pellet_outcomes.json"
-    outcomes = json.loads(outcomes_path.read_text(encoding="utf-8"))
-    assert not [s for s in outcomes["segments"] if s.get("flagged_for_review")]
-    assert _extract(folder, pose)["segments"][1]["outcome"] == "retrieved"
-    # the re-run algorithm flags pellet 2: triage, for the algorithm's reason
-    outcomes["segments"][1].update(flagged_for_review=True, flag_reason="low_confidence")
-    outcomes_path.write_text(json.dumps(outcomes), encoding="utf-8")
-    decision, reason, _ = rg.evaluate_gate(VID, folder)
-    assert decision == rg.DECISION_TRIAGE, reason
-    assert rg.RECUT_FLAG_REASON not in reason
+    assert _extract(folder, pose)["segments"][1]["outcome"] == "displaced_sa"
 
 
 def _review_aside(folder, *records):
@@ -283,21 +270,28 @@ def _review_aside(folder, *records):
         "segments": [], "unmatched_answers": list(records)}), encoding="utf-8")
 
 
-def test_an_unmoved_pellets_answer_kept_aside_is_still_asked_again(run):
-    """The one earlier answer still asked: pellet 1 did not move, so its
-    answer stands, but a save kept it aside where no reader applies it.
-    Unasked, the algorithm's call would replace an answer that stands."""
+def test_an_answer_a_save_kept_aside_is_placed_again_by_its_frames(run):
+    """Pellet 1 did not move; a save had kept its answer aside. The re-cut
+    rule considers it again by its frames: it stands on pellet 1 and is
+    applied, nothing is asked."""
     folder, pose = run
     _review_aside(folder, _answer(1, BEFORE))
-    assert rg.recut_voided_open(VID, folder) == {1}
+    assert rg.recut_voided_open(VID, folder) == set()
+    seg1 = _extract(folder, pose)["segments"][0]
+    assert seg1["outcome"] == "untouched"
+
+
+def test_an_aside_answer_that_cannot_be_placed_is_asked_again(run):
+    folder, pose = run
+    no_frames = dict(_answer(2, BEFORE, outcome="displaced_sa"))
+    no_frames.pop("segment_span")
+    _review_aside(folder, no_frames)
+    assert rg.recut_voided_open(VID, folder) == {2}
     decision, reason, _ = rg.evaluate_gate(VID, folder)
     assert decision == rg.DECISION_TRIAGE and rg.RECUT_FLAG_REASON in reason, reason
-    with pytest.raises(RecutVoidedAnswers) as refused:
-        _extract(folder, pose)
-    assert refused.value.segments == [1]
 
 
-def test_a_moved_pellets_answer_kept_aside_is_dropped(run):
+def test_a_moved_pellets_answer_kept_aside_is_placed_by_its_frames(run):
     folder, _ = run
     _review_aside(folder, _answer(2, BEFORE, outcome="displaced_sa"))
     assert rg.recut_voided_open(VID, folder) == set()
@@ -346,8 +340,10 @@ class _DB:
 def test_the_watcher_routes_a_refused_video_to_triage_instead_of_failing_it(run, monkeypatch):
     from mousereach.watcher import orchestrator as orch
     folder, pose = run
-    # pellet 1 unmoved, its answer kept aside: the one case still asked
-    _review_aside(folder, _answer(1, BEFORE))
+    # an earlier answer with no frames on pellet 2: it cannot be placed, so it is asked
+    no_frames = dict(_answer(2, BEFORE, outcome="displaced_sa"))
+    no_frames.pop("segment_span")
+    _review_aside(folder, no_frames)
     (folder / f"{VID}_processing_manifest.json").write_text("{}", encoding="utf-8")
     routed = []
     monkeypatch.setattr(rg, "route_recut_voided_to_triage",
@@ -356,7 +352,7 @@ def test_the_watcher_routes_a_refused_video_to_triage_instead_of_failing_it(run,
     o.db = _DB()
     why = o._make_features(VID, folder, pose, skip_outcomes=False)
     assert isinstance(why, orch.RoutedToReview), why
-    assert routed == [(VID, [1])]
+    assert routed == [(VID, [2])]
     assert not (folder / f"{VID}_features.json").exists()
 
 
@@ -388,11 +384,10 @@ def _window_record(num, outcome, answered=True, cuts=NEW_CUTS):
 
 
 def test_the_same_answer_given_again_after_the_recut_counts(run, monkeypatch):
-    """Pellet 2's cuts moved; its pre-cut answer is void (dropped). The
-    pellet is then asked for another reason (the algorithm flags it) and the
-    person gives the SAME answer on the new cuts. The save must stamp it
-    with this save's time -- inheriting the voided answer's time (same
-    number, same answer) would leave it void and ask it for ever."""
+    """Pellet 2's cuts moved a little; its pre-cut answer follows its frames.
+    The person gives the SAME answer on the new cuts. The save stamps it with
+    this save's time (its frames are not the earlier answer's), so it is an
+    answer given on the new cuts."""
     folder, pose = run
     monkeypatch.setattr(io, "durable_review_path", lambda stem: None)
     # the earlier answers as the window saved them, on the old cuts
@@ -403,7 +398,7 @@ def test_the_same_answer_given_again_after_the_recut_counts(run, monkeypatch):
     seg_doc = json.loads((folder / f"{VID}_segments.json").read_text(encoding="utf-8"))
     current = io.segments_from_segmentation(seg_doc)
     before = json.loads((folder / f"{VID}_causal_review.json").read_text(encoding="utf-8"))
-    assert io.answered_segments(before, current, human_segmentation=True) == {1}
+    assert io.answered_segments(before, current, human_segmentation=True) == {1, 2}
     io.save_causal_review(VID, folder, [_window_record(1, "untouched"),
                                         _window_record(2, "untouched"),
                                         _window_record(3, "retrieved")],
@@ -424,10 +419,9 @@ def test_the_same_answer_given_again_after_the_recut_counts(run, monkeypatch):
     assert {r.get("outcome_source") for r in seg2["reaches"]} == {"human_review"}
 
 
-def test_a_voided_answer_carried_by_a_save_stays_void(run, monkeypatch):
-    """A save that leaves the voided pellet unanswered carries the old answer
-    along as a record with its own (pre-cut) time: still void, never applied,
-    and not asked (dropped)."""
+def test_an_earlier_answer_carried_by_a_save_keeps_its_time_and_follows_its_frames(run, monkeypatch):
+    """A save that leaves pellet 2 unanswered carries the old answer along
+    with its own (pre-cut) time; it still follows its frames onto pellet 2."""
     folder, _ = run
     monkeypatch.setattr(io, "durable_review_path", lambda stem: None)
     _review(folder, dict(_window_record(2, "untouched", cuts=OLD_CUTS), reviewer="reviewer_a",
@@ -442,8 +436,8 @@ def test_a_voided_answer_carried_by_a_save_stays_void(run, monkeypatch):
     kept = [r for r in saved["segments"] + saved.get("unmatched_answers", [])
             if (r.get("human") or {}).get("outcome") == "untouched"
             and r.get("reviewed_at") == BEFORE]
-    assert kept, "the voided answer is kept as a record"
-    assert 2 not in io.answered_segments(saved, current, human_segmentation=True)
+    assert kept, "the earlier answer is kept with its own time"
+    assert 2 in io.answered_segments(saved, current, human_segmentation=True)
     assert rg.recut_voided_open(VID, folder) == set()
 
 

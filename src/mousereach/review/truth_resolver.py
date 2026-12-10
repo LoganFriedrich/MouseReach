@@ -999,8 +999,8 @@ def resolve_truth_layers(
         _cut_mismatch = [p["segment_num"] for p in _cur_segs
                          if _starts.get(p["segment_num"]) != p["start_frame"]]
     if _recut_cuts_unreadable:
-        # A person cut this video, but their cuts cannot be read: which of
-        # their answers a re-cut voided cannot be told, so nothing is applied
+        # A person cut this video, but their cuts cannot be read: where the
+        # answers fall on them cannot be told, so nothing is applied
         # as if it could (the extractor refuses while problems is not empty).
         problems.append("the segments file a person saved holds no usable cuts, so "
                         "which of their answers still stand cannot be told")
@@ -1016,8 +1016,8 @@ def resolve_truth_layers(
     # When a re-cut (a person's or the segmenter's) set the current cuts and
     # which cuts it replaced
     # (carried on each pellet, causal_review_io.recut_keys): an answer given
-    # before then counts only on a pellet whose frames did not move
-    # (causal_review_io.answer_survives_recut, the one rule).
+    # before then counts on the new pellet that is the same presentation as
+    # its frames (causal_review_io.answer_survives_recut, the one rule).
     _plain = [{k: s.get(k) for k in ("segment_num", "start_frame", "end_frame", "cuts_set_at",
                                      "cuts_replaced")
                if s.get(k) is not None} for s in _cur_segs]
@@ -1055,16 +1055,15 @@ def resolve_truth_layers(
             gt, [{k: v for k, v in s.items() if k != "cuts_set_at"} for s in _cur_segs],
             human_segmentation)
         layers.append(gt_out)                                     # GT tier (top)
-    # ---- answers that stand after a re-cut but cannot be applied ----------
-    # The pellets whose person's answer stands (frames unchanged by the
-    # re-cut) but was kept aside, so no reader applies it, and that nobody has
-    # answered on the new cuts (recut_voided_segments -- the review gate's own
-    # check), less those ground truth decides. NOT left to the algorithm's
-    # call: the caller is told (applied['recut_voided']) and the extractor
-    # refuses to write features until they are asked again in triage.
-    # An answer a re-cut VOIDED (its pellet's frames moved, or no record of
-    # its cuts) is not listed: it is dropped, and its pellet takes the call of
-    # the algorithms re-run on the new cuts.
+    # ---- earlier answers a re-cut could not place -------------------------
+    # The pellets holding a person's earlier answer that is not the same
+    # presentation on the new cuts (or one of two earlier answers in one
+    # pellet), so no reader applies it, and that nobody has answered on the
+    # new cuts (recut_voided_segments -- the review gate's own check), less
+    # those ground truth decides. NOT left to the algorithm's call: the caller
+    # is told (applied['recut_voided']) and the extractor refuses to write
+    # features until they are asked again in triage. The same rule on every
+    # video, after every re-cut.
     if _cur_segs and review_doc and applied is not None:
         open_ = recut_voided_segments(review_doc, _plain, human_segmentation=human_segmentation)
         open_ -= set((gt_out if gt else {}).keys())

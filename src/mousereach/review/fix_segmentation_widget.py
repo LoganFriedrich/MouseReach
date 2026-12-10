@@ -362,10 +362,10 @@ the cuts here even when the video has ground truth.
 
 FINISHING: saving releases a video that was sent here for its cuts. Reach
 detection, outcomes and reach assignment then run again on the new cuts. An
-answer a person gave on the old cuts stands on a pellet whose frames did not
-move; on a pellet whose frames moved it is dropped, and that pellet takes the
-re-run algorithms' call -- it goes to triage only if they flag it, like any
-pellet of a new video. A video
+answer a person gave on the old cuts follows its frames: it stands on the new
+pellet that is the same presentation (a cut moved a little keeps it); one that
+cannot be placed (a merge, a split) is kept and its pellet is asked again in
+triage with the earlier answer shown. A video
 sent for another reason (a flagged session, a quality hold) is released once
 its cuts are saved: by the "Release finished videos" button on the Review
 Queues tab if every pellet is already answered, otherwise by answering its
@@ -1749,7 +1749,8 @@ after a save that releases).
         seg.pop("guided_walk", None)
 
         # Archive the original, then archive and remove every output computed
-        # from the old cuts (a boundary change voids them), then replace the
+        # from the old cuts (a boundary change makes them stale; a person's
+        # answers are not among them: they follow their frames), then replace the
         # segments file in one step. Nothing is written when either of the
         # first two cannot be done.
         try:

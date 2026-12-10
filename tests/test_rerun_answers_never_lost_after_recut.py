@@ -1,15 +1,17 @@
-"""After a person-started re-run from the segmentation step, no answer, recheck or note a person gave is lost on any later step.
+"""After any re-cut -- a person-started re-run from the segmentation step, the segmenter's, a person's in the fixer, on any video -- no answer, recheck or note a
+person gave is lost on any later step.
 
 Each one ends either applied to a pellet, or kept on record with its pellet asked again and the earlier answer shown in words (also when no pellet lies over
 its frames any more). Four sequences that lost one before:
 
   D1  the trial segmenter hands the video back to the re-segmentation queue; a person sets its cuts in the segment fixer -- the person's cuts must follow the
-      answers by their frames too (the video's re-run history, causal_review_io.ORDERED_RERUN_KEY);
+      answers by their frames too (every re-cut does: causal_review_io.recut_of);
   D2  the new cuts end before an answered pellet -- its answer is asked on the nearest pellet and shown there;
   D3  an open "are you sure?" recheck -- the re-run command refuses the video until a person answers it; a recheck that is split anyway is carried and asked;
   D4  a note on a pellet that moved -- the next triage save keeps it (on the pellet it belongs to, or aside and asked), never drops it.
 
-A video never re-run this way keeps the ordinary rule (a person's re-cut voids answers on moved pellets): unchanged here.
+A video never re-run this way follows the same rule: its answers are placed by their frames or their pellets asked (the guard below runs every sequence
+with and without a re-run in the video's history).
 
 Built under tmp_path with invented ids. The steps are the real functions: the segmenter's re-cut record (segmenter_recut_record), the fixer's save
 (hand_cuts.mark_as_hand_cuts), the review window's save (save_causal_review with restore_review_for_segments' records) and the gate's reading (merge_review_copies,
@@ -156,14 +158,19 @@ def test_d1_a_person_whose_cuts_split_an_answered_pellet_is_asked_with_the_earli
     assert [_fate(a, view) for a in answers] == ["applied", "asked"]
 
 
-def test_d1_an_ordinary_person_recut_of_a_video_never_rerun_keeps_the_ordinary_rule(durable, tmp_path):
-    answers = [_rec(1, ORIG), _rec(3, ORIG)]
+def test_d1_a_person_recut_of_a_video_never_rerun_places_or_asks_every_answer(durable, tmp_path):
+    answers = [_rec(1, ORIG), _rec(2, ORIG, "retrieved", (150, 160)), _rec(3, ORIG, "displaced_sa", (250, 255))]
     bundle = tmp_path / "bundle"
     _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": answers})
-    person = _fixer({"boundaries": ORIG}, [0, 100, 210, 300, 400])
-    assert io.CUTS_BY_FRAMES_KEY not in io.recut_keys(person) and not io.ordered_rerun_history(person)
+    # pellet 3 moved ten frames (200 -> 210); old pellet 2 (100-199) split at 150
+    person = _fixer({"boundaries": ORIG}, [0, 100, 150, 210, 300, 400])
+    assert not io.ordered_rerun_history(person)
+    assert io.recut_keys(person).get(io.CUTS_BY_FRAMES_KEY) is True                   # every re-cut follows the answers by their frames
     view = _gate_view(io.review_copies(STEM, [bundle]), person)
-    assert sorted(view["mapping"]) == [1] and view["asked"] == set()                  # moved pellet: voided and not asked, as always
+    assert view["mapping"][4]["segment_span"] == answers[2]["segment_span"]           # old 200-299 placed on new 210-299
+    assert view["asked"] == {2, 3}                                                     # the split pellet's answer is asked on both halves
+    assert any("frames 100-199" in w and "retrieved" in w for w in view["shown"][2])
+    assert [_fate(a, view) for a in answers] == ["applied", "asked", "applied"]
 
 
 def test_d1_the_history_survives_a_later_segmenter_recut():
@@ -242,7 +249,10 @@ def test_history_case2_no_segments_file_and_the_fixer_writes_the_first_one(durab
     copies = io.review_copies(STEM, [bundle])
     assert io.review_rerun_history(copies)                                       # ... the review does
     view = _gate_view(copies, person)
-    assert sorted(view["mapping"]) == [1, 2, 3, 4] and view["asked"] == set()
+    # The cuts the answers were given on are on no record (no earlier segments
+    # file): the unmoved pellets keep theirs, the moved ones are never placed
+    # on a guess and are asked.
+    assert sorted(view["mapping"]) == [1, 4] and view["asked"] == {2, 3}
     # a later save keeps the record
     _triage_save(bundle, person, view)
     assert io.review_rerun_history(_read(bundle)) and io.review_rerun_history(_read(durable))
@@ -420,16 +430,23 @@ SEQUENCES = {
     "rerun_shifted_then_segmenter_again": [("trial", [0, 104, 203, 300, 400]), ("save",), ("segmenter", [0, 100, 180, 300, 400]), ("save",)],
     "rerun_merge_then_person_then_trial_again": [("trial", [0, 100, 300, 400]), ("save",), ("fixer", [0, 100, 200, 300, 400]), ("save",),
                                                  ("fixer", [0, 50, 100, 300, 400]), ("save",)],
+    "person_moves_then_splits": [("fixer", [0, 100, 210, 300, 400]), ("save",), ("fixer", [0, 100, 150, 200, 300, 400]), ("save",), ("save",)],
+    "person_merges_then_cuts_end_early": [("fixer", [0, 100, 300, 400]), ("save",), ("fixer", [0, 100, 200, 300]), ("save",)],
 }
 
 
+@pytest.mark.parametrize("history", ["ordered_rerun", "never_rerun"])
 @pytest.mark.parametrize("name", sorted(SEQUENCES))
-def test_no_answer_or_note_is_ever_only_aside_with_nothing_asking(durable, tmp_path, name):
+def test_no_answer_or_note_is_ever_only_aside_with_nothing_asking(durable, tmp_path, name, history):
+    """Every sequence twice: as written (a "trial" step is a person-started re-run, which records the re-run in the video's history), and on a video never
+    re-run that way (the same cuts made by the ordinary segmenter, so no history is written). The rule is one: nothing may be lost in either."""
     items = _items()
     bundle = tmp_path / "bundle"
     _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": items})
     seg = {"boundaries": list(ORIG)}
     for step in SEQUENCES[name]:
+        if step[0] == "trial" and history == "never_rerun":
+            step = ("segmenter", step[1])
         if step[0] == "trial":
             seg = _trial(step[1], seg["boundaries"])
         elif step[0] == "fixer":
@@ -443,4 +460,6 @@ def test_no_answer_or_note_is_ever_only_aside_with_nothing_asking(durable, tmp_p
         copies = io.review_copies(STEM, [bundle])
         view = _gate_view(copies, seg)
         fates = [_fate(it, view, copies) for it in items]
-        assert "LOST" not in fates, (name, step, fates, view["asked"], view["shown"])
+        assert "LOST" not in fates, (name, history, step, fates, view["asked"], view["shown"])
+        if history == "never_rerun":
+            assert not io.ordered_rerun_history(seg) and not io.review_rerun_history(copies)

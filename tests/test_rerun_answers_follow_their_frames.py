@@ -1,8 +1,8 @@
-"""Answers a person already gave follow their FRAMES when the segmenter cuts a video again on a person's request.
+"""Answers a person already gave follow their FRAMES when a video is cut again.
 
-The re-cut rule (causal_review_io.recut_verdict): after an ordinary re-cut an answer stands only on a pellet whose frames did not move. After a person-started re-run
-from the segmentation step (the re-cut record carries ``segmenter_recut_by_frames``) each answer stays with the pellet whose stretch its frames fall in, whatever the
-pellet number on it says; an answer whose frames no longer fall in one stretch stays on record in the review file and its pellet is asked again.
+The re-cut rule (causal_review_io.recut_verdict), for every re-cut on every video (with or without ``segmenter_recut_by_frames``, which is a record only): each
+answer stays with the pellet whose stretch is the same presentation as its frames, whatever the pellet number on it says; an answer whose frames no longer fall
+in one such stretch stays on record in the review file and its pellet is asked again.
 
 Built under tmp_path with invented ids; the re-cut record is the one the segmenter writes (segmenter_recut_record).
 """
@@ -34,10 +34,12 @@ MOVED = [0, 100, 200, 300]             # the new segmenter put one cut ten frame
 FAR = [0, 100, 230, 300]               # ... or forty frames later: that cut now runs through another presentation
 
 
-def test_an_ordinary_recut_voids_the_answers_on_pellets_whose_cuts_moved():
+def test_an_ordinary_recut_also_keeps_each_answer_on_the_same_presentation():
     doc, review = _recut(OLD, MOVED, by_frames=False)
-    mapping, _ = io.index_review_by_segment(review, io.segments_from_segmentation(doc))
-    assert sorted(mapping) == [1]                          # the rule that has always held: any moved frame voids
+    assert "segmenter_recut_by_frames" not in doc
+    current = io.segments_from_segmentation(doc)
+    mapping, _ = io.index_review_by_segment(review, current)
+    assert sorted(mapping) == [1, 2, 3] and io.recut_voided_segments(review, current) == set()
 
 
 def test_a_rerun_from_segmentation_keeps_each_answer_with_the_pellet_that_is_the_same_presentation():
@@ -75,16 +77,16 @@ def test_an_answer_whose_frames_no_longer_fall_in_one_stretch_is_kept_on_record_
     current = io.segments_from_segmentation(doc)
     mapping, notes = io.index_review_by_segment(review, current)
     assert sorted(mapping) == [1]                          # pellet 1 unchanged, answer kept
-    assert any("re-cut voids it" in n or "splits across" in n for n in notes)
+    assert any("the pellet is asked again" in n or "splits across" in n for n in notes)
     assert io.recut_voided_segments(review, current) == {2, 3}                       # both halves are asked
     assert any(r["segment_num"] == 2 for r in review["segments"])                    # and the answer is still on record in the file
 
 
-def test_without_the_flag_such_an_answer_is_simply_dropped():
+def test_without_the_flag_such_an_answer_is_asked_again_too():
     old, new = [0, 100, 300], [0, 100, 200, 300]
     doc, review = _recut(old, new, by_frames=False)
     review["segments"] = [_answer(2, old)]
-    assert io.recut_voided_segments(review, io.segments_from_segmentation(doc)) == set()    # the rule for every other re-cut: dropped, not asked
+    assert io.recut_voided_segments(review, io.segments_from_segmentation(doc)) == {2, 3}   # one rule for every re-cut: kept and asked, never dropped
 
 
 # ---------------------------------------------------------------- the re-segmentation queue's case: the old cuts were wrong, the numbers shift
@@ -133,7 +135,7 @@ def test_an_answer_whose_reach_now_lies_in_another_stretch_is_kept_and_its_pelle
     current = io.segments_from_segmentation(doc)
     mapping, _ = io.index_review_by_segment(review, current)
     assert mapping == {}
-    assert io.recut_voided_segments(review, current) == {2}
+    assert io.recut_voided_segments(review, current) == {2, 3}   # its pellet, and the one now holding the reach
     assert len(io.recut_answer_fates(review, current)["kept"]) == 1
 
 
@@ -151,7 +153,8 @@ def test_the_person_asked_again_sees_the_earlier_answer_in_words():
     assert any("frames 100-199" in w and "untouched" in w for w in words)
     assert io.earlier_answers_on((0, 99), unmatched, doc) == []                       # only on the pellet its frames touch
     doc_plain, _ = _recut(old, new, by_frames=False)
-    assert io.earlier_answers_on((100, 299), unmatched, doc_plain) == []              # after any other re-cut the window says nothing (as before)
+    assert len(io.earlier_answers_on((100, 299), unmatched, doc_plain)) == 2          # after any re-cut the window shows them
+    assert io.earlier_answers_on((100, 299), unmatched, {"boundaries": new}) == []    # no re-cut on file: nothing to show
 
 
 def test_the_triage_banner_shows_the_earlier_answer_on_the_open_pellet(tmp_path):
