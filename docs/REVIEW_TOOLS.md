@@ -725,7 +725,7 @@ A video in the re-segmentation queue whose boundaries no person set or confirmed
 
 When chosen triage videos are re-run from the segmentation step (`mousereach-rerun-from-segmentation`, or the Run Pipeline tab's button), the segments file the new cut writes carries `segmenter_recut_by_frames` and the answers given before it are not voided by a moved cut: each stays with the pellet whose stretch is essentially the same presentation: the stretch it was given on and the new stretch hold more than half of each other, no other old stretch and no other new stretch takes more than a small edge (a tenth) of them, and every frame it names (causal reach, interaction frame, ignore window) lies inside the new stretch, so a cut that moved a few frames keeps its answers (`causal_review_io.answer_is_same_presentation`). An answer kept aside by an earlier re-cut is considered again by the same rule on the next one. Any other answer (a merge, a split, a cut that moved across its frames, a named reach now in another stretch) is kept in the file as a previous answer, applied nowhere, and its pellet is asked again in triage (`recut_voided_segments`, flagged `answered_before_recut`; `recut_answer_fates` lists every answer as attached or kept), with that earlier answer shown in words on the pellet its frames touch (see "Earlier answer" under the banner above). An answer whose frames lie past every new pellet is asked on the nearest one.
 
-The video keeps this re-run in its history: the segments file carries `answers_follow_frames_since`, and every later segments file of the video keeps it (the segmenter's next cuts, and a person's cuts saved in the segmentation fixer or from ground truth). Every later re-cut of such a video follows the answers by their frames in the same way -- in particular the cuts a person sets when the trial segmenter hands the video back to the re-segmentation queue. Notes follow their frames too: a save puts a note left on a pellet (with no answer) back on the record of the pellet it belongs to, under `earlier_notes`, or keeps it under `unmatched_answers` with its pellet asked and the note shown; no save drops a note. A pellet sent back with "are you sure?" that nobody has answered keeps the video out of the re-run; one split by later cuts is kept aside and asked again the same way. A video never re-run this way keeps the rule below.
+The video keeps this re-run in its history: the command writes `answers_follow_frames_since` at take-back into the video's segments file (when there is one) and into every copy of its review file, and every writer keeps it (the segmenter's next cuts, a person's cuts saved in the segmentation fixer or from ground truth, every save of the review). The history therefore survives a re-run whose segmenter places no cut and a video whose first segments file the fixer writes. Every later re-cut of such a video follows the answers by their frames in the same way -- in particular the cuts a person sets when the trial segmenter hands the video back to the re-segmentation queue. Notes follow their frames too: a save puts a note left on a pellet (with no answer) back on the record of the pellet it belongs to, under `earlier_notes` (a note past every new pellet goes on the nearest one, its answer left as it is), or keeps it under `unmatched_answers` with its pellet asked and the note shown; no save drops a note, and a note a person cleared on its pellet stays cleared. A pellet sent back with "are you sure?" keeps the video out of the re-run until answers given since cover its frames (on whatever cuts); the refusal names the frames to answer. One split by later cuts is kept aside and asked again the same way. A video never re-run this way keeps the rule below.
 
 ### A re-cut voids the answers given before it -- unless the pellet did not move
 
@@ -836,12 +836,14 @@ What happens after you save new cuts depends on why the video was in deep review
 - **Sent for its cuts**: saving the cuts releases it at once. The video re-runs reaches, outcomes
   and reach assignment on the new cuts, and their answers replace the earlier algorithm answers.
   Answers people gave on pellets whose frames did not move are applied; answers on pellets whose
-  frames moved are dropped. The review gate then treats the video exactly like a new one: it goes
-  to **triage** only for the pellets the re-run algorithms flag, otherwise on to kinematics and
-  filing. (The fixer's status line mentions only the rare unmoved answer kept aside, above, that
-  will be asked again.)
+  frames moved are dropped -- except on a video with an ordered re-run in its history
+  (`answers_follow_frames_since`, above), where they follow their frames and a pellet whose
+  answer cannot be placed is asked again in triage with the earlier answer shown. The review
+  gate then treats the video exactly like a new one: it goes to **triage** only for the pellets
+  the re-run algorithms flag (and those asked again), otherwise on to kinematics and filing. (The
+  fixer's status line counts the pellets that will be asked again in triage.)
 
-Why dropped, not asked again: the person who re-cut has decided that
+Why dropped, not asked again (on a video with no ordered re-run in its history): the person who re-cut has decided that
 pellet is different footage, so the old answer is about a question that no longer exists. Asking
 every moved pellet again sent whole videos back to triage that the algorithms had no doubt about.
 

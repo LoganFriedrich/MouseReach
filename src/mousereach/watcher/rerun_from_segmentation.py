@@ -163,7 +163,11 @@ def _review_records_of_a_person(bundle: Path, video_id: str):
 
     An OPEN RECHECK still refuses too: a pellet sent back with "are you sure?" that nobody has answered since (_open_rechecks). WHY: it is no answer, so the new
     cuts cannot place it as one, and while the question is open a person is already being asked about that pellet; refusing is the choice that cannot lose it
-    (the person answers it in triage first, then the video can be re-run)."""
+    (the person answers it in the review window of the queue the video is in, then the video can be re-run).
+
+    WHY an unreadable copy refuses in both queues: the answers in it cannot be read, so they cannot be put back after the new cuts, and the next save of the
+    review rewrites the durable copy from the copies it CAN read (causal_review_io.save_causal_review) -- an unreadable durable copy would be overwritten
+    without its answers. The alternative loses answers, so the video waits until the copy is repaired."""
     from mousereach.review.causal_review_io import review_copies, review_dirs, is_answered
     try:
         copies = review_copies(video_id, review_dirs(video_id, bundle), strict=True)
@@ -175,32 +179,56 @@ def _review_records_of_a_person(bundle: Path, video_id: str):
         answered += sum(1 for rec in records if isinstance(rec, dict) and is_answered(rec))
     rechecks = _open_rechecks(copies)
     if rechecks:
-        return answered, ("%d pellet(s) of its review were sent back with \"are you sure?\" and are not answered yet; a person answers them in triage "
-                          "before it is re-run" % rechecks)
+        return answered, ("its review still asks \"are you sure?\" about frames %s and nobody has answered that since; open the video in the review window "
+                          "of the queue it is in, answer the pellet(s) on those frames and save, then re-run it" % ", ".join(rechecks))
     return answered, None
 
 
-def _open_rechecks(copies) -> int:
-    """How many pellets (by their frames) carry a recheck in some copy of the review that no answer in any copy, given after it was asked, has settled."""
+def _open_rechecks(copies) -> List[str]:
+    """The frames ("100-199") of every recheck in some copy of the review that no answer has settled since; empty when there is none.
+
+    SETTLED BY FRAMES: a recheck is settled by answers given after it was asked whose frames, together, cover its frames -- on whatever cuts they were given.
+    WHY not "an answer with the same frames": after a later re-cut the person answers the new pellets, whose frames differ, and the recheck stayed open for
+    ever although its footage was answered."""
     from mousereach.review.causal_review_io import open_recheck, is_answered, segment_reviewer, _when, _span_of
     answers = []
     for doc in copies or []:
-        for rec in (doc.get("segments") or []) if isinstance(doc, dict) else []:
+        if not isinstance(doc, dict):
+            continue
+        for rec in list(doc.get("segments") or []) + list(doc.get("unmatched_answers") or []):
             if isinstance(rec, dict) and is_answered(rec):
                 answers.append((_span_of(rec), rec.get("segment_num"), _when(segment_reviewer(rec, doc)[1])))
-    open_ = set()
+    open_ = []
     for doc in copies or []:
-        pools = list((doc.get("segments") or []) if isinstance(doc, dict) else []) + list((doc.get("unmatched_answers") or []) if isinstance(doc, dict) else [])
-        for rec in pools:
+        if not isinstance(doc, dict):
+            continue
+        for rec in list(doc.get("segments") or []) + list(doc.get("unmatched_answers") or []):
             if not open_recheck(rec):
                 continue
             asked = _when(((rec.get("answers") or {}).get("recheck") or {}).get("asked_at"))
             span, num = _span_of(rec), rec.get("segment_num")
-            settled = any((sp == span if span is not None and sp is not None else n == num) and when is not None and (asked is None or when > asked)
-                          for sp, n, when in answers)
+            later = [(sp, n) for sp, n, when in answers if when is not None and (asked is None or when > asked)]
+            if span is None:
+                settled = any(n == num for _sp, n in later)
+            else:
+                settled = _covered(span, [sp for sp, _n in later if sp is not None])
             if not settled:
-                open_.add(span if span is not None else ("num", num))
-    return len(open_)
+                words = ("%d-%d" % span) if span is not None else "pellet %s" % num
+                if words not in open_:
+                    open_.append(words)
+    return open_
+
+
+def _covered(span, spans) -> bool:
+    """Do ``spans`` (first, last) together cover every frame of ``span``?"""
+    at = span[0]
+    for a, b in sorted(spans):
+        if a > at:
+            break
+        at = max(at, b + 1)
+        if at > span[1]:
+            return True
+    return at > span[1]
 
 
 def _file_server_now(bundle: Path) -> Optional[float]:
@@ -447,12 +475,59 @@ def _write_marker(bundle: Path, video_id: str, earlier: Optional[dict] = None) -
     path = Path(bundle) / ("%s%s" % (video_id, MARKER_SUFFIX))
     doc = {"what": "re-run from the segmentation step, started by a person",
            "answers": "kept with the pellets their frames fall in",
+           "answers_follow_frames_since": datetime.now().isoformat(timespec="seconds"),
+           "history_recorded_in": "the segments file and every copy of the review (causal_review_io.ORDERED_RERUN_KEY)",
            "requested_by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
            "requested_at": datetime.now().isoformat(timespec="seconds")}
     if earlier is not None:
         doc.update(taken_from="re-segmentation queue", earlier_reason=earlier.get("routed_reason", ""), earlier_routed_at=earlier.get("routed_at", ""))
     write_json_atomic(path, doc, indent=2)
     return path
+
+
+def _record_rerun_history(bundle: Path, video_id: str) -> List[tuple]:
+    """Record, at take-back, that this video is taken by an ordered re-run (causal_review_io.ORDERED_RERUN_KEY = now): in the bundle's segments file and in EVERY
+    copy of its review (the bundle's, the durable one, any other: review_copy_paths). Returns ``[(path, the bytes it held)]`` so a take-back that fails can put
+    every file back (_undo_history). A file that already records it is left alone.
+
+    WHY here and not only in the segmenter: the segmenter writes the history only into a new segments file, and a re-run whose segmenter places no cut writes
+    none (the old file stays), and a video with no segments file gets its first one from the fixer -- either way the history was lost and a person's later
+    cuts voided the answers the re-run had promised to keep. The review copies are where the answers are; every writer of a review keeps the field
+    (causal_review_io.review_rerun_history) and the re-cut rule reads it (causal_review_io._recut_for). A video with no review copy has no answer to keep."""
+    from mousereach.pipeline.fsutil import write_json_atomic
+    from mousereach.review.causal_review_io import ORDERED_RERUN_KEY, review_copy_paths, review_dirs
+    now = datetime.now().isoformat(timespec="seconds")
+    targets = [Path(bundle) / ("%s_segments.json" % video_id)]
+    for p in review_copy_paths(video_id, review_dirs(video_id, bundle)):
+        if Path(p) not in targets:
+            targets.append(Path(p))
+    done: List[tuple] = []
+    try:
+        for p in targets:
+            if not p.is_file():
+                continue
+            raw = p.read_bytes()
+            doc = json.loads(raw.decode("utf-8-sig"))
+            if not isinstance(doc, dict) or doc.get(ORDERED_RERUN_KEY):
+                continue
+            doc[ORDERED_RERUN_KEY] = now
+            done.append((p, raw))
+            write_json_atomic(p, doc, indent=2)
+    except Exception:
+        _undo_history(done)
+        raise
+    return done
+
+
+def _undo_history(marked) -> None:
+    """Put back the files _record_rerun_history changed, as they were (a take-back that failed moved nothing)."""
+    for p, raw in reversed(list(marked or [])):
+        try:
+            tmp = Path(str(p) + ".undo.tmp")
+            tmp.write_bytes(raw)
+            os.replace(tmp, p)
+        except OSError as e:
+            logger.error("re-run from segmentation: %s could not be put back as it was (%s)", p, e)
 
 
 def _queue_bundle(video_id: str) -> Path:
@@ -505,16 +580,19 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
     if why:
         return why
     written: List[Path] = []
+    marked: List[tuple] = []
     try:
         if from_deep:
             written.append(_keep_reason(bundle, video_id, routing))    # inside the bundle: it moves with the files, all or nothing
         written.append(_write_marker(bundle, video_id, earlier=routing))
+        marked = _record_rerun_history(bundle, video_id)
     except Exception as e:
         for p in written:
             try:
                 p.unlink()
             except OSError:
                 pass
+        _undo_history(marked)
         return "%s: the files the take-back writes into its bundle could not be written (%s); nothing was moved" % (video_id, e)
     ok = False
     try:
@@ -528,6 +606,7 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
                 p.unlink()
             except OSError:
                 pass
+        _undo_history(marked)
         return why or ("%s could not be taken back (another process holds its bundle, or a file of it is in use, or a different file of the same name is already in "
                        "the processing folder); nothing was moved. The watcher log says which." % video_id)
     return None

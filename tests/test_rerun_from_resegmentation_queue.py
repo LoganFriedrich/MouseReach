@@ -245,6 +245,17 @@ def test_an_answer_only_in_the_durable_copy_does_not_keep_it_and_the_durable_cop
     assert any(r.get("segment_span") == rec["segment_span"] and r["human"] == rec["human"] for r in held)   # merged into, never lost
 
 
+def test_the_take_back_records_the_rerun_in_the_review_and_the_segments_file(queues, monkeypatch):
+    from mousereach.review.causal_review_io import ORDERED_RERUN_KEY
+    env = queues
+    b = reseg_bundle(env, review=ANSWERED)
+    _taken_back_with_its_review(env, monkeypatch, b)
+    proc = env["roots"]["PROCESSING"]
+    for name in ("%s_causal_review.json" % V, "%s_segments.json" % V):
+        doc = json.loads((proc / name).read_text(encoding="utf-8"))
+        assert doc.get(ORDERED_RERUN_KEY), name
+
+
 def test_the_preview_says_the_answers_are_kept(queues):
     env = queues
     b = reseg_bundle(env, review=ANSWERED)

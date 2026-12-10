@@ -192,11 +192,101 @@ def test_d2_an_answer_past_the_end_of_the_new_cuts_is_asked_on_the_nearest_pelle
 def test_d3_an_open_recheck_is_counted_and_an_answer_after_it_settles_it():
     from mousereach.watcher.rerun_from_segmentation import _open_rechecks
     rc = _recheck(2, ORIG)
-    assert _open_rechecks([{"segments": [rc]}]) == 1
+    assert _open_rechecks([{"segments": [rc]}]) == ["100-199"]
     later = dict(_rec(2, ORIG, "retrieved", (150, 160)), reviewed_at="2020-03-06T09:00:00")
-    assert _open_rechecks([{"segments": [rc]}, {"segments": [later]}]) == 0
+    assert _open_rechecks([{"segments": [rc]}, {"segments": [later]}]) == []
     older = dict(later, reviewed_at="2020-03-04T09:00:00")
-    assert _open_rechecks([{"segments": [rc]}, {"segments": [older]}]) == 1
+    assert _open_rechecks([{"segments": [rc]}, {"segments": [older]}]) == ["100-199"]
+
+
+def test_d3_a_recheck_is_settled_by_answers_on_the_new_pellets_that_cover_its_frames():
+    from mousereach.watcher.rerun_from_segmentation import _open_rechecks
+    rc = _recheck(2, ORIG)                                   # asked about 100-199, then the video was re-cut: 100-149 and 150-199 are two pellets now
+    new = [0, 100, 150, 200, 300, 400]
+    a = dict(_rec(2, new), reviewed_at="2020-03-06T09:00:00")
+    b = dict(_rec(3, new), reviewed_at="2020-03-06T09:01:00")
+    assert _open_rechecks([{"segments": [rc]}, {"segments": [a, b]}]) == []
+    assert _open_rechecks([{"segments": [rc]}, {"segments": [a]}]) == ["100-199"]     # half of its frames answered: still open
+
+
+# ---------------------------------------------------------------- the re-run's history is recorded by the command itself
+
+def _bundle_with_answers(tmp_path, seg_doc):
+    bundle = tmp_path / "bundle"
+    answers = [_rec(1, ORIG), _rec(2, ORIG, "retrieved", (150, 160)), _rec(3, ORIG, "displaced_sa", (250, 255)), _rec(4, ORIG)]
+    _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": answers})
+    if seg_doc is not None:
+        (bundle / ("%s_segments.json" % STEM)).write_text(json.dumps(seg_doc), encoding="utf-8")
+    return bundle, answers
+
+
+def test_history_case1_the_trial_places_no_cut_and_a_person_then_moves_one(durable, tmp_path):
+    from mousereach.watcher.rerun_from_segmentation import _record_rerun_history
+    bundle, answers = _bundle_with_answers(tmp_path, {"boundaries": ORIG, "segmenter_version": "2.2.4"})
+    _write(durable, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": answers})
+    marked = _record_rerun_history(bundle, STEM)           # the take-back
+    assert len(marked) == 3                                 # the segments file, the bundle's review, the durable review
+    # the trial segmenter places no cut: no new segments file, the old one stays as it is
+    old = json.loads((bundle / ("%s_segments.json" % STEM)).read_text(encoding="utf-8"))
+    person = _fixer(old, [0, 100, 210, 300, 400])           # a person then moves one cut by ten frames
+    view = _gate_view(io.review_copies(STEM, [bundle]), person)
+    assert sorted(view["mapping"]) == [1, 2, 3, 4] and view["asked"] == set()
+
+
+def test_history_case2_no_segments_file_and_the_fixer_writes_the_first_one(durable, tmp_path):
+    from mousereach.watcher.rerun_from_segmentation import _record_rerun_history
+    bundle, answers = _bundle_with_answers(tmp_path, None)
+    _record_rerun_history(bundle, STEM)
+    person = mark_as_hand_cuts({}, [0, 100, 210, 300, 400], [], "person_b")     # the fixer's first segments file of an uncut video
+    assert not io.ordered_rerun_history(person)                                  # the segments file knows nothing of the re-run ...
+    copies = io.review_copies(STEM, [bundle])
+    assert io.review_rerun_history(copies)                                       # ... the review does
+    view = _gate_view(copies, person)
+    assert sorted(view["mapping"]) == [1, 2, 3, 4] and view["asked"] == set()
+    # a later save keeps the record
+    _triage_save(bundle, person, view)
+    assert io.review_rerun_history(_read(bundle)) and io.review_rerun_history(_read(durable))
+
+
+def test_history_a_failed_take_back_puts_every_file_back(durable, tmp_path):
+    from mousereach.watcher.rerun_from_segmentation import _record_rerun_history, _undo_history
+    bundle, _ = _bundle_with_answers(tmp_path, {"boundaries": ORIG})
+    before = {p.name: p.read_bytes() for p in bundle.iterdir()}
+    _undo_history(_record_rerun_history(bundle, STEM))
+    assert {p.name: p.read_bytes() for p in bundle.iterdir()} == before
+
+
+# ---------------------------------------------------------------- notes: never un-apply an answer, and a cleared note stays cleared
+
+def test_an_orphan_note_is_kept_on_the_nearest_pellet_without_unapplying_its_answer(durable, tmp_path):
+    bundle = tmp_path / "bundle"
+    note = _rec(4, ORIG, reviewed=False, note="tray empty at the end")
+    _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": [_rec(3, ORIG), note]})
+    trial = _trial([0, 100, 200, 300])                      # no pellet over 300-399
+    view = _gate_view(io.review_copies(STEM, [bundle]), trial)
+    assert 3 in view["mapping"] and 3 not in view["asked"]
+    _triage_save(bundle, trial, view)
+    rec3 = next(r for r in _read(durable)["segments"] if r["segment_num"] == 3)
+    assert [e["notes"] for e in rec3.get("earlier_notes") or []] == ["tray empty at the end"]
+
+
+def test_a_note_the_person_cleared_stays_cleared(durable, tmp_path):
+    bundle = tmp_path / "bundle"
+    note = dict(_rec(2, ORIG, reviewed=False, note="look again"), answers={}, reviewer="reviewer_a", reviewed_at=BEFORE)   # left open, with a note
+    _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": [_rec(1, ORIG), note]})
+    cleared = dict(note, notes="")
+    cleared.pop("reviewed_at")
+    io.save_causal_review(STEM, bundle, [_rec(1, ORIG), cleared], {}, reviewer="reviewer_a")
+    for doc in (_read(bundle), _read(durable)):
+        rec2 = next(r for r in doc["segments"] if r["segment_num"] == 2)
+        assert not rec2.get("notes") and not rec2.get("earlier_notes"), rec2
+        assert not any(io.note_only(r) for r in doc.get("unmatched_answers") or [])
+    # a placeholder (a pellet nobody touched in this save) still gets the note back
+    _write(bundle, {"video_stem": STEM, "reviewed_at": BEFORE, "segments": [_rec(1, ORIG), note]})
+    placeholder = {"segment_num": 2, "segment_span": note["segment_span"], "human": {"outcome": None}, "answers": {"reviewed": False}, "notes": ""}
+    io.save_causal_review(STEM, bundle, [_rec(1, ORIG), placeholder], {}, reviewer="reviewer_a")
+    rec2 = next(r for r in _read(bundle)["segments"] if r["segment_num"] == 2)
+    assert [e["notes"] for e in rec2.get("earlier_notes") or []] == ["look again"]
 
 
 def test_d3_a_recheck_split_by_the_new_cuts_is_carried_by_the_next_save_and_asked(durable, tmp_path):

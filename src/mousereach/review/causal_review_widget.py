@@ -1185,7 +1185,8 @@ The notes box travels with the video.
                     continue
             for words in earlier_answers_on(span, getattr(self, "_unmatched_answers", None),
                                             getattr(self, "_segments_data", None),
-                                            current_spans=every):
+                                            current_spans=every,
+                                            review_doc=getattr(self, "_review_history_doc", None)):
                 lines.append(_html.escape(words))
         # The lab suspended the hand-score comparison for this session
         # (hand_scores.suspension): say so on every segment, so a reviewer
@@ -1687,6 +1688,8 @@ The notes box travels with the video.
                    for s in self._segment_list]
         human = self._segmentation_is_human()
         doc, merge_notes = merge_review_copies(copies, current, human_segmentation=human)
+        # The review's record of an ordered re-run (causal_review_io.review_rerun_history), for the banner's earlier answers.
+        self._review_history_doc = {k: v for k, v in (doc or {}).items() if k != "segments"}
         # Each saved answer goes back on the CURRENT segment whose frames it
         # covers, as the release check and the results step match it -- never
         # by segment number, which a re-cut reassigns (restore_review_for_segments
