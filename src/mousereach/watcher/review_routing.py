@@ -74,7 +74,8 @@ INCOMING_DIR_NAME = ".incoming"
 # current copy elsewhere (in the deep-review bundle, or the review in the
 # durable review store) is deleted, and what a person wrote and has no such
 # copy stays where it is, listed for a person. No answer file is carried into
-# the deep-review bundle (re-segmentation voids every answer after it). Every
+# the deep-review bundle (its cuts are being redone; the answers are read from
+# the durable copy and follow their frames onto the new cuts). Every
 # reader ignores a triage folder of a video in deep review (census, dashboard,
 # reconcile, the return scan, the review tools' triage list). WHY: a router
 # that did not check sent videos already in deep review into triage as well; a
@@ -813,8 +814,7 @@ def read_routing_manifest(bundle_dir: Path, video_id: str) -> Optional[Dict]:
 #       - a review the durable review store already holds byte for byte
 #         (nothing is ever written into the store from here: a leftover's
 #         review was made on cuts that are being, or have been, redone; an
-#         answer given before a re-cut counts only on a pellet whose frames
-#         did not change, every other answer is void and is never applied,
+#         answer given before a re-cut follows its frames or is asked again,
 #         and a copy put in the store now could bring back answers a later
 #         save had replaced -- see review_held_by_store);
 #       - a machine output (archive.supersede's list), when the caller names
@@ -872,8 +872,8 @@ def left_for_a_person(folder) -> bool:
 def review_held_by_store(review, video_id: str) -> bool:
     """True when the durable review store already holds ``review`` byte for
     byte. Nothing is written into the store. WHY: a leftover's review was
-    made on cuts that are being, or have been, redone (a re-cut voids the
-    answers given before it on every pellet whose frames moved,
+    made on cuts that are being, or have been, redone (a re-cut places the
+    answers given before it by their frames or asks their pellets again,
     causal_review_io.answer_survives_recut), and the store's copy is merged
     into what every reader sees -- a copy put there now could bring back
     answers a later save had replaced; and replacing a different stored

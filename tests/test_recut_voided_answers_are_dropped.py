@@ -1,20 +1,14 @@
-"""A person's answer a re-cut voided is DROPPED, never re-asked; the pellet
-goes to triage only if the re-run algorithms flag it.
+"""After a person's re-cut, an earlier answer is never dropped: it is placed
+by its frames, or its pellet is asked again.
 
-Rule: a
-person's re-segmentation voids every earlier answer whose pellet's frames it
-changed (or whose cuts the files do not show)
-(test_recut_voids_earlier_answers.py covers the voiding). The voided answer is
-simply dropped: kept in the file as a record, applied nowhere, asked nowhere.
-Reaches, outcomes and reach assignment re-run on the new cuts, and the pellet
-takes their call; it goes to triage only by the same gate rule as any new
-video (the algorithm flagged it). Answers on pellets whose frames did not
-move still carry over.
-
-Still asked: an answer that stands (pellet unmoved) but that a save kept aside
-(unmatched_answers), where no reader applies it -- unasked, the algorithm's
-call would replace an answer that stands. The gate names those pellets and
-flags them in the outcomes file, so the triage window walks them.
+Rule (every re-cut, every video): an answer given before the re-cut stands on
+the new pellet that is the same presentation as its frames (a cut that moved
+a little keeps it), wherever a save kept it -- in the pellet list or among the
+unmatched answers. One that cannot be placed (no frames, a merge or split) is
+kept in the file, applied nowhere, and its pellet is asked again: the gate
+names it and flags it in the outcomes file, so the triage window walks it.
+(The file keeps its old name; until the rule was made one, such answers were
+dropped on a video never re-run by order.)
 
 Built under tmp_path with invented ids; no real folder or configuration.
 """
@@ -61,12 +55,15 @@ def _voided(doc, human=True, replaced=REPLACED):
 
 
 # ---------------------------------------------------------------------------
-# Which pellets are asked again (only unmoved answers kept aside)
+# Which pellets are asked again (only answers that cannot be placed)
 # ---------------------------------------------------------------------------
 
-def test_an_answer_on_moved_cuts_is_dropped_not_asked():
-    # given on frames 950-1990; pellet 1 is now 1000-1999
-    assert _voided({"segments": [_rec((950, 1990), BEFORE)]}) == set()
+def test_an_answer_on_moved_cuts_is_placed_not_asked():
+    # given on frames 950-1990; pellet 1 is now 1000-1999: the same presentation
+    doc = {"segments": [_rec((950, 1990), BEFORE)]}
+    assert _voided(doc) == set()
+    current = io.segments_from_segmentation(_current())
+    assert io.answered_segments(doc, current, human_segmentation=True) == {1}
 
 
 def test_a_pellet_answered_again_on_the_new_cuts_is_not_asked():
@@ -79,26 +76,26 @@ def test_an_unchanged_pellet_is_not_asked_again():
     assert _voided({"segments": [_rec((3000, 3999), BEFORE, num=3)]}) == set()
 
 
-def test_without_the_replaced_cuts_on_file_the_answer_is_dropped():
-    # no record of the cuts it was given on: treated as moved, dropped
+def test_without_the_replaced_cuts_on_file_the_answer_still_follows_its_frames():
+    # the answer's own frames are a current pellet: it stands there
     assert _voided({"segments": [_rec((3000, 3999), BEFORE, num=3)]}, replaced=None) == set()
 
 
-def test_an_unchanged_answer_kept_only_among_the_unmatched_answers_is_asked():
-    # no reader applies an aside answer, so one the re-cut would keep is
-    # asked rather than left to the algorithm's call
+def test_an_unchanged_answer_kept_only_among_the_unmatched_answers_is_placed():
+    # the re-cut rule considers an aside answer again by its frames
     doc = {"segments": [], "unmatched_answers": [_rec((3000, 3999), BEFORE, num=3)]}
-    assert _voided(doc) == {3}
-
-
-def test_an_answer_with_no_frames_is_dropped():
-    assert _voided({"segments": [_rec(None, BEFORE, num=3)]}) == set()
-
-
-def test_an_unchanged_answer_kept_aside_with_no_frames_names_nothing():
-    # no frames: no record of its cuts, so it is not shown unchanged
-    doc = {"segments": [], "unmatched_answers": [_rec(None, BEFORE, num=3)]}
     assert _voided(doc) == set()
+    current = io.segments_from_segmentation(_current())
+    assert io.answered_segments(doc, current, human_segmentation=True) == {3}
+
+
+def test_an_answer_with_no_frames_is_asked_on_its_pellet():
+    assert _voided({"segments": [_rec(None, BEFORE, num=3)]}) == {3}
+
+
+def test_an_answer_kept_aside_with_no_frames_is_asked_on_its_pellet():
+    doc = {"segments": [], "unmatched_answers": [_rec(None, BEFORE, num=3)]}
+    assert _voided(doc) == {3}
 
 
 def test_a_voided_placeholder_asks_nothing():
@@ -110,14 +107,14 @@ def test_on_the_segmenters_own_cuts_nothing_is_voided_or_asked():
 
 
 # ---------------------------------------------------------------------------
-# The gate: a voided answer holds nothing; an unmoved answer kept aside is asked
+# The gate: a placed answer holds nothing; one that cannot be placed is asked
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
 def run_folder(tmp_path, monkeypatch):
     """A processing folder after a re-run on cuts a person saved: the
     algorithm called every pellet without a flag, and the review holds an
-    answer given on the old cuts for pellet 1 (frames moved)."""
+    answer given on the old cuts for pellet 1 (frames moved a little)."""
     monkeypatch.setattr(io, "durable_review_dir", lambda: None)
     d = tmp_path / "work"
     d.mkdir()
@@ -132,37 +129,35 @@ def run_folder(tmp_path, monkeypatch):
     return d
 
 
-def _aside_unchanged(folder, where=None):
-    """Replace the review with one whose only answer is on pellet 3
-    (3000-3999, unmoved by the re-cut) and kept aside by a save."""
+def _aside_unplaceable(folder, where=None):
+    """Replace the review with one whose only answer is on pellet 3, kept
+    aside by a save and carrying no frames, so it cannot be placed."""
     (where or folder).joinpath(f"{VID}_causal_review.json").write_text(json.dumps({
         "video_name": VID, "reviewed_at": BEFORE, "segments": [],
-        "unmatched_answers": [_rec((3000, 3999), BEFORE, num=3)]}), encoding="utf-8")
+        "unmatched_answers": [_rec(None, BEFORE, num=3)]}), encoding="utf-8")
 
 
-def test_the_gate_passes_a_video_whose_only_question_was_a_voided_answer(run_folder):
-    """Pellet 1's answer was voided (frames moved) and the re-run algorithm
-    flagged nothing: the answer is dropped, nobody is asked, the video is
-    clean. It does not go to triage."""
+def test_the_gate_passes_a_video_whose_earlier_answer_was_placed(run_folder):
+    """Pellet 1's answer follows its frames onto the new pellet 1 and the
+    re-run algorithm flagged nothing: nobody is asked, the video is clean."""
     decision, reason, _ = rg.evaluate_gate(VID, run_folder)
     assert decision == rg.DECISION_CLEAN, reason
     assert rg.flag_recut_voided(VID, run_folder) == []
 
 
-def test_the_gate_asks_a_voided_pellet_only_when_the_algorithm_flags_it(run_folder):
-    """Same gate rule as any new video: flagged by the re-run algorithm ->
-    triage, for the algorithm's reason, not for the re-cut."""
+def test_a_placed_answer_settles_a_pellet_the_algorithm_flags(run_folder):
+    """The re-run algorithm flags pellet 1, but the person's earlier answer
+    stands there: the person's answer settles it, as on any video."""
     p = run_folder / f"{VID}_pellet_outcomes.json"
     doc = json.loads(p.read_text())
     doc["segments"][0].update(flagged_for_review=True, flag_reason="low_confidence")
     p.write_text(json.dumps(doc))
     decision, reason, _ = rg.evaluate_gate(VID, run_folder)
-    assert decision == rg.DECISION_TRIAGE, reason
-    assert rg.RECUT_FLAG_REASON not in reason
+    assert decision == rg.DECISION_CLEAN, reason
 
 
-def test_the_gate_sends_an_unmoved_answer_kept_aside_to_triage(run_folder):
-    _aside_unchanged(run_folder)
+def test_the_gate_sends_an_answer_it_cannot_place_to_triage(run_folder):
+    _aside_unplaceable(run_folder)
     decision, reason, _ = rg.evaluate_gate(VID, run_folder)
     assert decision == rg.DECISION_TRIAGE, reason
     assert rg.RECUT_FLAG_REASON in reason
@@ -177,12 +172,12 @@ def test_the_gate_is_clean_once_the_pellet_is_answered_on_the_new_cuts(run_folde
     assert decision == rg.DECISION_CLEAN, reason
 
 
-def test_a_run_flags_the_unmoved_aside_pellet_before_it_is_routed(
+def test_a_run_flags_the_pellet_to_ask_before_it_is_routed(
         run_folder, tmp_path, monkeypatch):
     """The pellet must be flagged in the outcomes file the bundle carries,
     or the triage window would not walk it and the video would come straight
     back."""
-    _aside_unchanged(run_folder)
+    _aside_unplaceable(run_folder)
     seen = {}
 
     def fake_route(video_id, folder, queue, reason, **kw):
@@ -204,10 +199,10 @@ def test_a_run_flags_the_unmoved_aside_pellet_before_it_is_routed(
     assert plain_flag_reason(flagged[0]["flag_reason"]) == ""
 
 
-def test_a_save_after_the_recut_keeps_the_voided_answer_as_a_record_only(
+def test_a_save_after_the_recut_keeps_the_earlier_answer(
         run_folder, monkeypatch):
-    """A save after the re-cut keeps the voided answer as a record. It is
-    never applied and never asked: the gate passes the video."""
+    """A save after the re-cut that leaves pellet 1 unanswered keeps the
+    earlier answer, which still follows its frames: the gate passes the video."""
     monkeypatch.setattr(io, "durable_review_path", lambda stem: None)
     placeholder = io.build_segment_record(
         segment_num=1, pellet_num=1, algo_outcome="retrieved", algo_causal_reach=None,
@@ -219,16 +214,18 @@ def test_a_save_after_the_recut_keeps_the_voided_answer_as_a_record_only(
     saved = json.loads(out.read_text())
     kept = [r for r in saved["segments"] + saved.get("unmatched_answers", [])
             if (r.get("human") or {}).get("outcome") == "untouched"]
-    assert kept, "precondition: the voided answer is kept as a record"
+    assert kept, "precondition: the earlier answer is kept"
     decision, reason, _ = rg.evaluate_gate(VID, run_folder)
     assert decision == rg.DECISION_CLEAN, reason
 
 
-def test_a_voided_answer_kept_among_the_unmatched_answers_is_dropped():
-    """Wherever a save keeps the voided answer -- in the pellet list or among
-    the unmatched answers -- it is dropped."""
+def test_an_earlier_answer_kept_among_the_unmatched_answers_is_placed():
+    """Wherever a save keeps the earlier answer -- in the pellet list or among
+    the unmatched answers -- it follows its frames."""
     doc = {"segments": [], "unmatched_answers": [_rec((950, 1990), BEFORE)]}
     assert _voided(doc) == set()
+    current = io.segments_from_segmentation(_current())
+    assert io.answered_segments(doc, current, human_segmentation=True) == {1}
 
 
 # ---------------------------------------------------------------------------
@@ -294,13 +291,13 @@ def durable(tmp_path, monkeypatch):
 
 
 def test_an_answer_only_the_durable_copy_holds_is_still_asked_again(run_folder, durable):
-    """The unmoved answer kept aside is in the durable copy only (the
+    """The answer that cannot be placed is in the durable copy only (the
     folder's copy is a placeholder). Read from one copy, the pellet took the
     algorithm's call."""
     (run_folder / f"{VID}_causal_review.json").write_text(json.dumps({
         "video_name": VID, "reviewed_at": BEFORE,
         "segments": [_rec((1000, 1999), None, answered=False)]}), encoding="utf-8")
-    _aside_unchanged(run_folder, where=durable)
+    _aside_unplaceable(run_folder, where=durable)
     # The folder's copy is the newer FILE, so a reader picking one copy by
     # file time sees only the placeholder.
     t = (run_folder / f"{VID}_segments.json").stat().st_mtime

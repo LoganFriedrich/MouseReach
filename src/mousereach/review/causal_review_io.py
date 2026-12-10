@@ -826,7 +826,7 @@ def save_causal_review(
     if unmatched_answers:
         doc[UNMATCHED_ANSWERS_KEY] = list(unmatched_answers)
     # The video's ordered re-run history (review_rerun_history), from any
-    # earlier copy: a save never drops it.
+    # earlier copy: a save never drops it (a record only; it decides nothing).
     history = review_rerun_history(earlier)
     if history:
         doc[ORDERED_RERUN_KEY] = history
@@ -1420,12 +1420,10 @@ SEGMENTER_RECUT_AT_KEY = "segmenter_recut_at"
 SEGMENTER_REPLACED_KEY = "segmenter_recut_replaced"
 
 # Written beside them when the re-cut is a person-started re-run from the
-# segmentation step (watcher/rerun_from_segmentation.py): the answers a person
-# gave before it are kept with the pellet their FRAMES fall in, even though the
-# new segmenter moved a cut by a few frames; an answer whose frames no longer
-# fall in one stretch of the new cuts is kept on record and its pellet is asked
-# again (recut_verdict, recut_voided_segments). Carried on every current segment
-# as CUTS_BY_FRAMES_KEY (recut_keys).
+# segmentation step (watcher/rerun_from_segmentation.py). A record only: every
+# re-cut follows the answers by their FRAMES (recut_of), so this flag decides
+# nothing. CUTS_BY_FRAMES_KEY is carried on every current segment of every
+# re-cut (recut_keys), for readers of the review file.
 SEGMENTER_RECUT_BY_FRAMES_KEY = "segmenter_recut_by_frames"
 CUTS_BY_FRAMES_KEY = "cuts_by_frames"
 
@@ -1434,14 +1432,10 @@ CUTS_BY_FRAMES_KEY = "cuts_by_frames"
 # segmenter_recut_record and carried into every later segments file of the
 # video -- the segmenter's next cuts (segmenter_recut_record) and a person's
 # cuts in the segment fixer or from ground truth (hand_cuts.mark_as_hand_cuts
-# keeps the fields of the file it replaces). WHY: after such a re-run the
-# video goes back to a person for its cuts more often than not (the trial
-# segmenter hands it back to the re-segmentation queue); the person's cuts are
-# then a second re-cut, and under the ordinary rule every answer whose old
-# pellet is not exactly a new one was voided and never asked -- the answers
-# the re-run promised to keep were lost one step later. On a video with this
-# history every re-cut follows the answers by their frames (recut_keys). A
-# video never re-run this way keeps the ordinary rule.
+# keeps the fields of the file it replaces). A RECORD ONLY: every re-cut of
+# every video follows the answers by their frames (recut_of), so this key
+# decides nothing. It is still written and carried (when the video was first
+# re-run this way); nothing reads it to choose a rule.
 ORDERED_RERUN_KEY = "answers_follow_frames_since"
 
 
@@ -1454,15 +1448,10 @@ def ordered_rerun_history(seg_doc) -> bool:
 
 # The same history is ALSO written into every copy of the video's review, by
 # the re-run command itself when it takes the video back
-# (watcher/rerun_from_segmentation._record_rerun_history), under the same key.
-# WHY: the segments file alone cannot carry it -- a re-run whose segmenter
-# places no cut writes no new segments file, and a video with no segments file
-# gets its first one from the fixer, so the history was lost and a person's
-# later cuts voided the answers. The review file is where the answers are: it
-# exists whenever there is an answer to keep, every copy is merged and never
-# replaced by fewer, and every writer of it keeps this field
-# (save_causal_review, merge_review_into, merge_review_copies). The re-cut rule
-# reads both (_recut_for).
+# (watcher/rerun_from_segmentation._record_rerun_history), under the same key,
+# and every writer of the review keeps it (save_causal_review,
+# merge_review_into, merge_review_copies). A record only, like the segments
+# file's: no reader chooses a rule by it.
 def review_rerun_history(docs) -> Optional[str]:
     """The earliest ORDERED_RERUN_KEY any of ``docs`` (copies of one video's
     review, or one copy) holds, or None."""
@@ -1474,13 +1463,9 @@ def review_rerun_history(docs) -> Optional[str]:
 
 
 def _recut_for(review_doc, current_segments) -> Optional["Recut"]:
-    """recut_of(current_segments), following the answers by their frames also
-    when the REVIEW records the video's ordered re-run (review_rerun_history)
-    although the segments file does not."""
-    recut = recut_of(current_segments)
-    if recut is not None and not recut.by_frames and review_rerun_history(review_doc):
-        recut = recut._replace(by_frames=True)
-    return recut
+    """recut_of(current_segments). The review's ORDERED_RERUN_KEY decides
+    nothing any more: every re-cut follows the answers by their frames."""
+    return recut_of(current_segments)
 
 
 def _frames_of(raw) -> Optional[List[int]]:
@@ -1512,11 +1497,12 @@ def cuts_set_at(seg_doc) -> Optional[str]:
     segmenter's re-cut -- new cuts it wrote over different ones
     (``segmenter_recut_at``, segmenter_recut_record).
 
-    WHY the segmenter's counts: a re-cut voids the answers
-    given before it, whoever made it. A triage return whose algorithm cuts are
-    out of date resumes at segmentation and the segmenter cuts again; before
-    this its new cuts recorded no time, and earlier answers were fitted onto
-    them by frame overlap -- an answer about other footage applied to a pellet
+    WHY the segmenter's counts: a re-cut moves the answers given before it
+    onto the new cuts by their frames, whoever made it (recut_verdict). A
+    triage return whose algorithm cuts are out of date resumes at segmentation
+    and the segmenter cuts again; without a re-cut time its earlier answers
+    would be matched as if given on these cuts, without the same-presentation
+    check -- an answer about other footage could be applied to a pellet
     nobody judged on these cuts."""
     if segmentation_is_human(seg_doc):
         return person_cuts_set_at(seg_doc)
@@ -1547,19 +1533,19 @@ def segmenter_recut_record(new_cuts, previous_doc, now: str,
     """The re-cut keys the segmenter writes into its new segments file
     (SEGMENTER_RECUT_AT_KEY, SEGMENTER_REPLACED_KEY), given the segments file
     it is about to replace (``previous_doc``, already read; None when there
-    was none) -- so that a segmenter re-cut voids the answers given before it
-    exactly as a person's does (cuts_set_at, replaced_cuts, then the one rule,
-    answer_survives_recut: an answer on a pellet whose frames did not move
-    stands, any other is dropped).
+    was none) -- so that a segmenter re-cut treats the answers given before
+    it exactly as a person's does (cuts_set_at, then the one rule,
+    recut_verdict: each earlier answer is placed by its frames on the
+    same-presentation pellet, or kept and its pellet asked again).
 
     - The same cuts as before: not a re-cut. The previous file's own record
       (if it had one) is carried over unchanged, so running the segmenter
-      again never voids anything.
+      again changes nothing.
     - Different cuts: ``now`` and the previous cut frames.
     - A previous file that could not be read (``previous_unreadable``), or
       one whose cuts cannot be read: a re-cut with no record of the cuts it
-      replaced -- every earlier answer is void and dropped, as for a
-      person's re-cut with no record (RECUT_NO_RECORD).
+      replaced. The earlier answers still follow their own frames; the
+      replaced cuts are only a record.
     - No previous file at all: nothing is recorded (an empty dict). A video
       segmented for the first time has no earlier answers; a re-run that
       does not bring its earlier cuts along is not detected as a re-cut
@@ -1567,13 +1553,10 @@ def segmenter_recut_record(new_cuts, previous_doc, now: str,
       segments file down, bring-current passes the filed one).
     - ``answers_by_frames``: the re-cut is a person-started re-run from the
       segmentation step; SEGMENTER_RECUT_BY_FRAMES_KEY is written beside the
-      re-cut record, so the earlier answers follow their frames (recut_verdict)
-      instead of being voided by any moved cut. Identical cuts still record no
-      re-cut.
+      re-cut record, as a record only. Identical cuts still record no re-cut.
     - ORDERED_RERUN_KEY (the video's history of such a re-run) is written by
-      such a re-cut and carried from ``previous_doc`` in every case, so a
-      later re-cut of the video -- the segmenter's or a person's -- still
-      follows the answers by their frames (recut_keys)."""
+      such a re-cut and carried from ``previous_doc`` in every case, as a
+      record only: no reader chooses a rule by it."""
     history = (previous_doc or {}).get(ORDERED_RERUN_KEY) if isinstance(previous_doc, dict) else None
     if not history and isinstance(previous_doc, dict) and previous_doc.get(SEGMENTER_RECUT_BY_FRAMES_KEY):
         history = previous_doc.get(SEGMENTER_RECUT_AT_KEY) or now
@@ -1612,19 +1595,14 @@ def recut_keys(seg_doc) -> Dict[str, Any]:
     (replaced_cuts). Empty for cuts no re-cut set.
 
     ``cuts_by_frames`` (CUTS_BY_FRAMES_KEY): the answers follow their frames
-    across this re-cut -- set for every re-cut of a video that has had a
-    person-started re-run from the segmentation step (ordered_rerun_history),
-    the segmenter's or a person's in the segment fixer. A video never re-run
-    that way keeps the ordinary rule."""
+    across this re-cut -- set for every re-cut (recut_of says why)."""
     when = cuts_set_at(seg_doc)
     if not when:
         return {}
-    out: Dict[str, Any] = {CUTS_SET_AT_KEY: when}
+    out: Dict[str, Any] = {CUTS_SET_AT_KEY: when, CUTS_BY_FRAMES_KEY: True}
     old = replaced_cuts(seg_doc)
     if old is not None:
         out[REPLACED_CUTS_KEY] = old
-    if ordered_rerun_history(seg_doc):
-        out[CUTS_BY_FRAMES_KEY] = True
     return out
 
 
@@ -1652,8 +1630,14 @@ def recut_of(current_segments) -> Optional["Recut"]:
             break
     current = frozenset(sp for sp in (_seg_span(s or {}) for s in current_segments or [])
                         if sp is not None)
-    by_frames = any((s or {}).get(CUTS_BY_FRAMES_KEY) for s in current_segments or [])
-    return Recut(at, replaced, current, by_frames)
+    # EVERY re-cut follows the answers by their frames -- a person's in the
+    # fixer, the segmenter's, an ordered re-run's alike, on every video. WHY:
+    # a re-cut changes the segment and what the pellet is called; the frames
+    # at which a person noted that a reach did something to a pellet stay the
+    # same. (Before, only a video with an ordered re-run in its history did;
+    # on any other an answer on a pellet whose frames moved was voided and
+    # never asked.)
+    return Recut(at, replaced, current, True)
 
 
 def given_before_recut(when, recut_at: Optional[datetime]) -> bool:
@@ -1778,7 +1762,7 @@ def _same_presentation_stretch(rec, review_doc, recut: "Recut"):
 
 
 def answer_is_same_presentation(rec, review_doc, recut: "Recut") -> bool:
-    """After a person-started re-cut: is the new stretch holding this answer's frames essentially the SAME presentation the person answered? A cut that moved a few
+    """After a re-cut: is the new stretch holding this answer's frames essentially the SAME presentation the person answered? A cut that moved a few
     frames is still the same presentation; a merge, a split, a cut that moved across the answer's frames, or a reach that is now in another stretch is not. The rule
     is _same_presentation_stretch's. When it is not the same presentation the answer is not applied, stays on record, and its pellet is asked again
     (recut_voided_segments)."""
@@ -1795,12 +1779,14 @@ def recut_verdict(rec, review_doc, recut: Optional[Recut]) -> str:
         return RECUT_AFTER
     span = _span_of(rec or {})
     if recut.by_frames:
-        # A person-started re-run from the segmentation step: the answer
-        # follows its frames, whatever cuts it was given on -- but only onto a
-        # stretch that is the same presentation (answer_is_same_presentation).
+        # Every re-cut (recut_of): the answer follows its frames, whatever
+        # cuts it was given on -- but only onto a stretch that is the same
+        # presentation (answer_is_same_presentation).
         if span is not None and span in recut.current:
             return RECUT_UNCHANGED
         return RECUT_FRAMES if answer_is_same_presentation(rec, review_doc, recut) else RECUT_MOVED
+    # Only stamp_segment_reviewers' identity check (_kept_across_recut) gets
+    # here: is this the very answer on the very same frames.
     if span is None or recut.replaced is None or span not in recut.replaced:
         return RECUT_NO_RECORD
     return RECUT_UNCHANGED if span in recut.current else RECUT_MOVED
@@ -1817,36 +1803,24 @@ def answer_survives_recut(rec, review_doc, recut: Optional[Recut]) -> bool:
     ones (cuts_set_at, segmenter_recut_record): the rule is the same for
     both.
 
-    The rule ("If
-    resegmenting doesn't alter, then it's fine to keep"):
+    The rule, for EVERY re-cut (recut_of: a person's in the fixer, the
+    segmenter's, an ordered re-run's, on every video):
 
-    - an answer given at or after the person's re-cut stands;
-    - an answer given before it stands only when its pellet's frames
-      (pellet_span: cut i to the frame before cut i+1) are EXACTLY the same on
-      the cuts it was given on and on the current cuts -- the person judged
-      exactly the footage that pellet is now;
-    - if the frames moved at all, even by one frame, it is void: never
-      re-homed by overlap or by number, kept in the file as a record, and
-      DROPPED: its pellet takes the call of the algorithms re-run on the new
-      cuts and is asked again only if they flag it (recut_voided_segments says why);
-    - if the record does not show which cuts it was given on, it is treated
-      as moved: void and dropped (RECUT_NO_RECORD).
+    - an answer given at or after the re-cut stands;
+    - an answer given before it stands on the current pellet whose frames are
+      its own (RECUT_UNCHANGED), or on the new pellet that is essentially the
+      same presentation (RECUT_FRAMES, _same_presentation_stretch: each holds
+      more than half of the other, no merge or split beyond a tenth, every
+      frame the answer names inside it). An answer is never applied to a
+      pellet whose frames do not hold it;
+    - any other (RECUT_MOVED) is not applied: it stays in the file as a
+      record and its pellet is asked again in triage with the answer shown in
+      words (recut_voided_segments, earlier_answers_on).
 
-    "The cuts it was given on" is checked two ways, and both must agree: the
-    frames the window stamped on the answer (``segment_span``) must be a
-    pellet of the cuts the re-cut replaced (replaced_cuts, the fixer's
-    ``algo_boundaries``) -- otherwise the record does not show those cuts:
-    no span, no replaced cuts on file, a span in another framing, or an
-    answer given on still-older cuts -- and that same span must be a current
-    pellet. WHY both: a save could re-stamp an old answer
-    with the current pellet's frames while keeping its old time, so the span
-    alone could make a moved pellet look unchanged; a span that is a pellet
-    of the replaced cuts was stamped on them. WHY exact frames in one
-    framing: the gate, the window and the results step all frame a pellet
-    with pellet_span, so they keep and void the same answers (in 0bd388d
-    they did not, and the results step dropped answers the gate had counted).
-
-    An answer whose time cannot be read counts as given before."""
+    The verdict RECUT_NO_RECORD (no record of the cuts it was given on) is
+    only reached through a Recut built without by_frames
+    (stamp_segment_reviewers' own check). An answer whose time cannot be read
+    counts as given before."""
     return recut_verdict(rec, review_doc, recut) in RECUT_KEPT
 
 
@@ -1893,17 +1867,14 @@ def index_review_by_segment(review_doc, current_segments=None,
     segmentation could not be recovered -- fall back to matching by number,
     which is all that has ever been available for them.
 
-    A RE-CUT VOIDS THE ANSWERS GIVEN BEFORE IT WHOSE PELLET MOVED
-    (answer_survives_recut, the one place the rule is decided). When a person
-    set the current cuts (a current segment carries ``cuts_set_at`` and
-    ``cuts_replaced``, recut_keys), an answer given before that time is
-    applied only when its pellet's frames are exactly the same on the cuts it
-    was given on and on the current cuts; otherwise -- moved by even one
-    frame, or no record of the cuts it was given on -- it is not applied, the
-    pellet takes the re-run algorithms' call (asked only if they flag it,
-    recut_voided_segments) and the answer stays in the
-    file as a record (restore_review_for_segments keeps it under
-    ``unmatched_answers``). Answers that stand are matched as below.
+    AFTER A RE-CUT THE ANSWERS FOLLOW THEIR FRAMES (answer_survives_recut,
+    the one place the rule is decided). When a re-cut set the current cuts (a
+    current segment carries ``cuts_set_at``, recut_keys), an answer given
+    before it is applied on the pellet that is the same presentation; any
+    other is not applied, stays in the file as a record
+    (restore_review_for_segments keeps it under ``unmatched_answers``), and
+    its pellet is asked again (recut_voided_segments). Answers that stand are
+    matched as below.
 
     A segment shorter than MIN_REAL_SEGMENT_FRAMES is treated as a segmenter
     artifact -- unless ``human_segmentation`` is set: a person who cut the video
@@ -1957,7 +1928,7 @@ def index_review_by_segment(review_doc, current_segments=None,
     recut = _recut_for(review_doc, current_segments)
     aside_ids = set()
     if recut is not None and recut.by_frames:
-        # After a person-started re-run an answer a save set aside earlier (UNMATCHED_ANSWERS_KEY) is considered again, by the same rule, against the cuts as they
+        # After any re-cut an answer a save set aside earlier (UNMATCHED_ANSWERS_KEY) is considered again, by the same rule, against the cuts as they
         # are now: an answer set aside after one re-cut attaches again when a later one brings its stretch back (A -> B -> A). One a pellet's own newer answer
         # competes with is settled below as for any two answers for the same frames.
         aside_records = [r for r in (review_doc or {}).get(UNMATCHED_ANSWERS_KEY) or []
@@ -1970,7 +1941,7 @@ def index_review_by_segment(review_doc, current_segments=None,
     conflicted = {}
 
     def _set_aside(r):
-        # After a person-started re-run an answer that is not applied is never
+        # After a re-cut an answer that is not applied is never
         # lost without a trace: it is counted with the voided ones, which stay
         # on record and whose pellet is asked again (recut_voided_segments).
         if voided is not None and recut is not None and recut.by_frames:
@@ -1984,14 +1955,14 @@ def index_review_by_segment(review_doc, current_segments=None,
                 "segment %s review covers frames %d-%d, shorter than any real "
                 "footage (a zero-length-segment artifact); dropped"
                 % (old_num, rspan[0], rspan[1]))
-            _set_aside(rec)          # after an ordered re-run: kept and asked, never lost
+            _set_aside(rec)          # after a re-cut: kept and asked, never lost
             continue
         verdict = recut_verdict(rec, review_doc, recut)
         if verdict not in RECUT_KEPT:
             notes.append(
                 "segment %s answer (frames %s) was given before a re-cut set the "
-                "current cuts (%s), %s; a re-cut voids it -- not applied, the "
-                "pellet is unanswered again"
+                "current cuts (%s), %s; its frames are no current pellet -- "
+                "kept, not applied, the pellet is asked again"
                 % (old_num, "%d-%d" % rspan if rspan else "not recorded",
                    recut.at.isoformat(timespec="seconds"), verdict))
             if voided is not None:
@@ -2249,42 +2220,23 @@ def pellets_for(rec, spans) -> set:
 
 def recut_voided_segments(review_doc, current_segments=None,
                           human_segmentation: bool = False) -> set:
-    """CURRENT segment numbers holding a person's earlier answer that no
-    reader applies although its pellet's frames did NOT change, and that
-    nobody has answered since: the only pellets a re-cut sends back to be
-    ASKED AGAIN. (The name is kept for its callers; see below for what it
-    no longer covers.)
-
-    A VOIDED ANSWER IS DROPPED, NEVER RE-ASKED.
-    index_review_by_segment voids an answer given before a re-cut (a
-    person's or the segmenter's) set the current cuts when its pellet's
-    frames moved, or when the record does not show which cuts it was given
-    on (answer_survives_recut). Such an answer is simply dropped: it stays in
-    the file as a record, is applied nowhere, and its pellet takes the call
-    of the algorithms re-run on the new cuts. That pellet goes to triage only
-    when those re-run algorithms flag it, by the same gate rule as any new
-    video. WHY: the person who re-cut judged the new footage of that pellet a
-    different question from the one answered; asking every moved pellet
-    again sent whole videos back to triage that the algorithms had no doubt
-    about. (Asking every voided pellet again is not done.)
-
-    What is still asked: an answer a save kept aside (``unmatched_answers``)
-    whose pellet's frames the re-cut did NOT move (RECUT_UNCHANGED). The rule
-    says such an answer carries over, but no reader applies an aside answer,
-    so it is asked rather than silently replaced by the algorithm's call --
-    unchanged from before. Which current pellet it is about: the one its
-    frames overlap most (ties: each of them); an answer that recorded no
-    frames, the current pellet with its number. Only an ANSWER counts
-    (is_answered). Empty when the current cuts are the segmenter's own first
-    cuts, or there is no such answer."""
+    """CURRENT segment numbers a re-cut sends back to be ASKED AGAIN: each
+    pellet holding (by its frames, pellets_for) a person's answer, open
+    recheck or note given before the re-cut that no reader applies -- it is
+    not the same presentation on the new cuts (answer_survives_recut), was
+    kept aside by a save (``unmatched_answers``), or landed in a pellet that
+    holds another earlier answer (_earlier_other) -- and that nobody has
+    answered on the new cuts. The rule holds for every re-cut (recut_of).
+    WHY: an answer is tied to frames, not to the cuts; one that cannot be
+    placed is put in front of a person with its words shown, never left
+    unused. Empty when no re-cut set the current cuts, or there is none."""
     if not current_segments:
         return set()
     voided: list = []
     recut_now = _recut_for(review_doc, current_segments)
-    # After a person-started re-run from the segmentation step, an answer that
-    # no longer falls in one stretch is kept on record (it stays in the file)
-    # and its pellet is ASKED AGAIN -- the one case where a voided answer is
-    # not simply dropped.
+    # After a re-cut an answer that is not the same presentation on the new
+    # cuts is kept on record (it stays in the file) and its pellet is ASKED
+    # AGAIN. (recut_of always sets by_frames; kept as the switch it reads.)
     by_frames = bool(recut_now is not None and recut_now.by_frames)
     mapping, _ = index_review_by_segment(review_doc, current_segments,
                                          human_segmentation=human_segmentation,
@@ -2292,18 +2244,17 @@ def recut_voided_segments(review_doc, current_segments=None,
     aside = [r for r in (review_doc or {}).get("unmatched_answers") or []
              if isinstance(r, dict)]
     if aside:
-        # Only the aside answers given before the re-cut whose pellet did not
-        # move: the re-cut rule keeps them, no reader applies them, so their
-        # pellet is asked. Aside answers the re-cut voided (moved, or no
-        # record) are dropped like any voided answer; one given after the
-        # re-cut was never applied and is not asked about here.
+        # The aside answers given before the re-cut that no pellet took (the
+        # index considers them again by their frames): their pellet is asked.
+        # One given after the re-cut was never applied and is not asked
+        # about here.
         aside_doc = {"segments": aside, "reviewed_at": (review_doc or {}).get("reviewed_at")}
         recut = _recut_for(review_doc, current_segments)
         if recut is not None:
             asked = ({RECUT_UNCHANGED, RECUT_FRAMES, RECUT_MOVED} if recut.by_frames
                      else {RECUT_UNCHANGED})
             taken = {id(r) for r in mapping.values()}
-            # After a person-started re-run an open recheck or a note kept aside
+            # After a re-cut an open recheck or a note kept aside
             # is put to a person too, whenever it was saved: it was set aside
             # because no current pellet holds its frames.
             voided.extend(r for r in aside
@@ -2333,7 +2284,7 @@ def recut_voided_segments(review_doc, current_segments=None,
 
 
 def _earlier_other(held, rec, review_doc, recut) -> bool:
-    """recut_voided_segments, after an ordered re-run: the pellet's applied
+    """recut_voided_segments, after a re-cut: the pellet's applied
     answer ``held`` was itself given before the re-cut and is not a copy of
     the set-aside answer ``rec``. Then the pellet is asked although it is
     answered: an earlier answer landed on it that is not the one applied
@@ -2368,15 +2319,13 @@ def recut_answer_fates(review_doc, current_segments=None, human_segmentation: bo
 
 
 # ---------------------------------------------------------------------------
-# An earlier answer a person-started re-run could not place, in words
+# An earlier answer a re-cut could not place, in words
 # ---------------------------------------------------------------------------
-# After a person-started re-run from the segmentation step an answer whose
-# frames no longer fall in one stretch of the new cuts is not applied: it stays
-# on record and its pellet is asked again (recut_voided_segments). The person
-# asked again sees that earlier answer in words on the pellet its frames touch,
-# so nothing the earlier reviewer saw is lost to them. Only after such a re-run
-# (the current cuts carry SEGMENTER_RECUT_BY_FRAMES_KEY): after any other re-cut
-# the window says nothing about earlier answers (docs/REVIEW_TOOLS.md).
+# After any re-cut an answer whose frames no longer fall in one stretch of the
+# new cuts is not applied: it stays on record and its pellet is asked again
+# (recut_voided_segments). The person asked again sees that earlier answer in
+# words on the pellet its frames touch, so nothing the earlier reviewer saw is
+# lost to them (docs/REVIEW_TOOLS.md).
 
 _OUTCOME_WORDS = {
     "retrieved": "retrieved",
@@ -2434,15 +2383,12 @@ def earlier_answers_on(span, unmatched, seg_doc, current_spans=None, review_doc=
     a frame it names (causal reach, interaction frame, ignore window) lies in
     it -- or, given ``current_spans`` (every current pellet's (first, last)),
     one whose frames touch no current pellet at all, on the pellet nearest
-    them (pellets_for: the one it is asked on). Empty unless the current cuts
-    follow the answers by their frames (recut_keys: CUTS_BY_FRAMES_KEY: a
-    video that has had a person-started re-run from the segmentation step; the
-    review's own record of it, ``review_doc``, counts too: _recut_for).
+    them (pellets_for: the one it is asked on). Empty unless a re-cut set the
+    current cuts (recut_keys: CUTS_SET_AT_KEY); after every re-cut the answers
+    follow their frames. ``review_doc`` decides nothing (kept for callers).
     Never raises."""
     try:
-        keys = recut_keys(seg_doc)
-        by_frames = keys.get(CUTS_BY_FRAMES_KEY) or (keys.get(CUTS_SET_AT_KEY) and review_rerun_history(review_doc))
-        if not span or not by_frames:
+        if not span or not recut_keys(seg_doc).get(CUTS_SET_AT_KEY):
             return []
         span = (int(span[0]), int(span[1]))
         spans = {}

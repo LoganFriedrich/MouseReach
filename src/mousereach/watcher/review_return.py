@@ -3146,8 +3146,8 @@ def _scan_review_queues(db, processing_dir: Path, limit: int, *, only,
             # frame windows and archive the video as finished with the
             # segmentation error intact. Divert to DEEP_REVIEW for manual
             # re-segmentation instead; the review file travels with the bundle
-            # as a record: once a person saves new cuts its answers on pellets
-            # whose frames moved are void and asked again
+            # once a person saves new cuts its answers follow their frames, or
+            # their pellets are asked again with the answer shown
             # (causal_review_io.answer_survives_recut).
             if not _claim_return(stem):
                 _again(bundle)

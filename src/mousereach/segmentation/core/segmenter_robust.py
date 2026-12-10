@@ -864,9 +864,10 @@ def save_segmentation(boundaries: List[int], diagnostics: SegmentationDiagnostic
     previous_from when the caller's earlier cuts are elsewhere (bring-
     current segments into an empty work folder; the video's filed copy is
     passed) -- the new file records when, and which cuts it replaced
-    (causal_review_io.segmenter_recut_record). The review readers then void
-    the answers given before it on pellets whose frames moved, exactly as for
-    a person's re-cut; identical cuts record no re-cut.
+    (causal_review_io.segmenter_recut_record). The review readers then put
+    the answers given before it on the same-presentation pellets by their
+    frames, or ask those pellets again, exactly as for a person's re-cut;
+    identical cuts record no re-cut.
 
     The version stamped here has to be the version of the segmenter that
     actually produced ``boundaries``. This function must not stamp its own module
@@ -888,9 +889,9 @@ def save_segmentation(boundaries: List[int], diagnostics: SegmentationDiagnostic
     merged into the ones the anomalies made.
 
     ``answers_by_frames``: these cuts are a person-started re-run from the
-    segmentation step (watcher/rerun_from_segmentation.py): the answers a person
-    already gave stay with the pellets their frames fall in, instead of being
-    voided because a cut moved (causal_review_io.segmenter_recut_record).
+    segmentation step (watcher/rerun_from_segmentation.py); written into the
+    re-cut record as a record only (causal_review_io.segmenter_recut_record):
+    after every re-cut the answers follow their frames.
     """
     if segmenter_version is None or segmenter_algorithm is None:
         try:
@@ -948,8 +949,7 @@ def save_segmentation(boundaries: List[int], diagnostics: SegmentationDiagnostic
 
     # What these cuts replace (see the docstring): read BEFORE the file is
     # overwritten. Unreadable counts as a re-cut with no record of the old
-    # cuts, so every earlier answer is dropped rather than guessed onto
-    # the new cuts.
+    # cuts; the earlier answers still follow their own frames.
     from mousereach.review.causal_review_io import segmenter_recut_record
     prev_path = Path(previous_from) if previous_from else Path(output_path)
     prev_doc, prev_unreadable = None, False

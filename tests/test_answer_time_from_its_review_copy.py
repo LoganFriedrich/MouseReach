@@ -3,8 +3,10 @@
 Records saved before records carried their own "reviewed_at" have only the
 file's. newest_statements matched each copy's answers as a bare
 {"segments": [...]}, so those answers had no time at all, counted as given
-before the latest re-cut, and were voided -- although the file says they were
-given AFTER it. The rule: a re-cut voids only answers given before it.
+before the latest re-cut -- although the file says they were given AFTER it.
+The rule: answers given after a re-cut stand as they are; answers given before
+it follow their frames (placed on the same-presentation pellet, or that pellet
+is asked again with the answer shown).
 """
 import mousereach.review.causal_review_io as cio
 
@@ -42,8 +44,33 @@ def test_merged_review_keeps_them_too():
     assert [r["segment_num"] for r in doc["segments"]] == [1, 2]
 
 
-def test_answers_given_before_the_recut_are_still_voided():
+def test_an_answer_given_before_the_recut_is_placed_on_its_pellet_by_its_frames_or_asked():
+    # Every re-cut carries answers by frame: an answer given before it lands on
+    # the same-presentation pellet whose frames contain it; otherwise that
+    # pellet is asked again with the answer shown. It is never dropped, and
+    # never put on a pellet whose frames do not contain it.
+    # Here each answer's frames are the same presentation on the new cuts
+    # (pellets moved by 50 frames), so each is placed and none is asked.
     current = cio.segments_from_segmentation(SEG_DOC)
-    chosen, _, notes = cio.newest_statements([_copy("2098-12-01T09:00:00")], current, True)
-    assert chosen == {}
-    assert any("before a re-cut" in n for n in notes)
+    copy = _copy("2098-12-01T09:00:00")
+    chosen, _, notes = cio.newest_statements([copy], current, True)
+    assert sorted(chosen) == [1, 2], notes
+    spans = {s["segment_num"]: s for s in current}
+    for sn, reach in ((1, 400), (2, 1500)):
+        assert spans[sn]["start_frame"] <= reach <= spans[sn]["end_frame"]
+        assert chosen[sn]["human"]["outcome"] == "retrieved"
+    assert cio.recut_voided_segments(copy, current, True) == set()
+
+
+def test_an_answer_given_before_the_recut_whose_frames_are_no_pellet_is_asked():
+    # The same answer, but its frames straddle two new pellets: it is not
+    # placed, and the pellet holding it is asked again with it shown.
+    current = cio.segments_from_segmentation(SEG_DOC)
+    copy = {"type": "causal_review", "reviewer": "someone",
+            "reviewed_at": "2098-12-01T09:00:00",
+            "segments": [_answer(1, 600, 1700, 700)]}
+    chosen, _, notes = cio.newest_statements([copy], current, True)
+    assert chosen == {}, chosen
+    assert any("asked again" in n for n in notes), notes
+    # Frames 600-1700 lie mostly in new pellet 2 (1150-2149): that pellet is asked.
+    assert cio.recut_voided_segments(copy, current, True) == {2}

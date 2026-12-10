@@ -1656,8 +1656,9 @@ The notes box travels with the video.
         A segment counts as done when a person's answer covers its frames
         (segment_answered), whatever the algorithm has said since: a person's
         answer is what happened in those frames. An answer given before a
-        person re-cut the video counts only on a pellet whose frames the
-        re-cut did not change (causal_review_io.answer_survives_recut).
+        re-cut counts on the new pellet that is the same presentation as its
+        frames (causal_review_io.answer_survives_recut); one that cannot be
+        placed is kept and its pellet asked, with the answer shown.
         """
         self._review_records = {}
         # Check next to the video (canonical) first, then the bundle dir, so a
@@ -1678,9 +1679,9 @@ The notes box travels with the video.
         # save would overwrite the durable copy's earlier answers with "not
         # reviewed" placeholders.
         copies = review_copies(self._video_stem, candidates)
-        # recut_keys: when a person set these cuts and which cuts they
-        # replaced -- an answer given before then stands only on a pellet
-        # whose frames did not move (causal_review_io.answer_survives_recut).
+        # recut_keys: when a re-cut set these cuts and which cuts it
+        # replaced -- an answer given before then follows its frames
+        # (causal_review_io.answer_survives_recut).
         _cut = recut_keys(getattr(self, "_segments_data", None))
         current = [dict({"segment_num": s["segment_num"],
                          "start_frame": s.get("start_frame"),
@@ -1688,7 +1689,7 @@ The notes box travels with the video.
                    for s in self._segment_list]
         human = self._segmentation_is_human()
         doc, merge_notes = merge_review_copies(copies, current, human_segmentation=human)
-        # The review's record of an ordered re-run (causal_review_io.review_rerun_history), for the banner's earlier answers.
+        # The review's document without its segments (its ordered re-run record among them, a record only), passed to the banner's earlier answers.
         self._review_history_doc = {k: v for k, v in (doc or {}).items() if k != "segments"}
         # Each saved answer goes back on the CURRENT segment whose frames it
         # covers, as the release check and the results step match it -- never
@@ -3459,9 +3460,9 @@ The notes box travels with the video.
         the deep-review queue for manual re-segmentation, right now.
 
         Saves the review first so any per-element answers already given travel
-        with the bundle as a record. Once a person saves new cuts those on
-        pellets whose frames moved are void and dropped; such a pellet is
-        asked in triage only if the re-run algorithms flag it
+        with the bundle. Once a person saves new cuts each follows its frames
+        onto the same-presentation pellet, or is kept and its pellet asked
+        again in triage with the answer shown
         (causal_review_io.answer_survives_recut). The notes text becomes the routing reason so the person doing
         the re-seg knows what was seen."""
         bundle = getattr(self, "_bundle_dir", None)

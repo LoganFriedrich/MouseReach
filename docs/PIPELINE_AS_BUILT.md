@@ -4281,8 +4281,9 @@ below).
   (which acts only while the row says the video is held in the bundle's queue) can move the
   left-behind file in. Escalate and the return scan's mislabel divert are not this path: they route the
   triage bundle itself, and its review and ground truth travel with it into deep review; once a
-  person saves new cuts there, no answer in that review given before the save counts, on any
-  pellet (REVIEW_TOOLS.md, "A re-cut voids the answers given before it").
+  person saves new cuts there, each answer in that review given before the save follows its
+  frames, or its pellet is asked again (REVIEW_TOOLS.md, "After a re-cut the answers follow their
+  frames").
 
 `mousereach-route-to-queue --queue triage` checks the rule before it flags any segment and
 reports such a video as `deep` (`"in_deep_review": true` with `--json`); it is not counted as a
@@ -4775,29 +4776,29 @@ work and extra ways to fail a cleared video.
    the segment whose frames it covers, on the reaches, outcomes or assignment the run remade
    (an out-of-date output, point 4).
 
-   **A re-cut by a person voids the answers given before it, unless the pellet did not move.**
-   When a person saves new cuts (the segmentation fixer writes `corrected_at` and the cuts it
-   replaced, `algo_boundaries`, into the segments file), an answer given before then
-   (`reviewed_at`) still counts only when its pellet's frames are exactly the same on the replaced
-   cuts and the current ones (`causal_review_io.answer_survives_recut`).
-   Every other earlier answer -- frames moved by even one frame, or no record of the cuts it was
-   given on -- is void: not used by the review window, the release check, the review gate or
-   kinematics -- and is kept in the review file as a record
-   (`causal_review_io.index_review_by_segment`). Only a PERSON's cuts void answers. A voided
-   pellet counts as unanswered: a video sent to deep review for another reason has it open in
+   **After a re-cut the answers given before it follow their frames.** When a person saves new
+   cuts (the segmentation fixer writes `corrected_at` and the cuts it replaced,
+   `algo_boundaries`, into the segments file), an answer given before then (`reviewed_at`) counts
+   on the new pellet that is the same presentation as its frames
+   (`causal_review_io.answer_survives_recut`, `answer_is_same_presentation`). Every other earlier
+   answer -- a merge, a split, no frames recorded, or one of two earlier answers in one pellet --
+   is not used by the review window, the release check, the review gate or kinematics, is kept in
+   the review file, and its pellet is asked again with the answer shown
+   (`causal_review_io.index_review_by_segment`, `recut_voided_segments`). The same rule holds on
+   every video and after every re-cut. Such a pellet counts as unanswered: a video sent to deep review for another reason has it open in
    Re-segmentation Review before release; a video sent for its cuts is released on Save, re-runs
    from reaches, and the review gate sends it to triage with every voided pellet that nobody has
    answered on the new cuts flagged (`answered_before_recut`, `review_gate.recut_voided_open` and
    `flag_recut_voided`). The same gate check holds a filed video run again whose review holds
    such answers, and `pipeline/reprocess_to_current` flags them the same way before it stages a
    review bundle; the routing reason in the watcher log ends "(answered_before_recut: <pellets>)".
-   A voided answer is found in the pellet list or among the answers a later save kept aside
-   (`unmatched_answers`). A voided pellet never takes the algorithm's call unasked.
+   Such an answer is found in the pellet list or among the answers a later save kept aside
+   (`unmatched_answers`). Such a pellet never takes the algorithm's call unasked.
    A triage return whose algorithm cuts are out of date or unreadable (point 4 moves its start
    back to segmentation and the segmenter cuts again) is covered by the same rule: the segmenter
    records when it cut and which cuts it replaced (`segmenter_recut_at`,
-   `segmenter_recut_replaced`), and earlier answers on pellets that moved are void and asked
-   again. STILL OPEN: a segmenter run that finds no earlier segments file anywhere records
+   `segmenter_recut_replaced`), and earlier answers follow their frames or are asked again.
+   STILL OPEN: a segmenter run that finds no earlier segments file anywhere records
    nothing (it cannot tell a first cut from a re-cut), so answers found elsewhere for that video
    are still matched to its cuts by frame overlap.
 3. **Every later step runs.** The quality triage, the hand-score comparison and the review gate
@@ -5269,17 +5270,16 @@ queue never deletes or overwrites a person's file".
   removes the triage folder whole, and `discard_run_outputs` keeps a person's file where it is
   (listed) unless the deep-review bundle holds it byte for byte (see "deep review supersedes
   triage" above). No answer is carried into the deep-review bundle by `_empty_triage_copy`. WHY:
-  re-segmentation voids every answer after it; a review or ground truth moved into the deep-review
-  bundle travelled back into Processing with it. The review's copy in the durable store is still
-  read by the review readers, but once the video is re-cut -- by a person saving new cuts, or by
-  the segmenter cutting again (a triage return whose algorithm cuts are out of date) -- an answer
-  in it given before then counts only on a pellet whose frames did not change; every other is
-  void, kept in the file as a record, and the pellet counts as unanswered again
-  (`index_review_by_segment`, keyed on `causal_review_io.cuts_set_at`: the segments file's
-  `corrected_at`, or `segmenter_recut_at` on the segmenter's cuts; see REVIEW_TOOLS.md, "A re-cut
-  voids the answers given before it"). Escalate and the mislabel divert still carry the triage
-  bundle's review and ground truth into deep review, where the same rule voids the answers once
-  the cuts are saved. NOT COVERED: a segmenter run that finds no earlier segments file anywhere
+  its cuts are being redone; a review or ground truth moved into the deep-review bundle travelled
+  back into Processing with it. The review's copy in the durable store is still read by the review
+  readers, and once the video is re-cut -- by a person saving new cuts, or by the segmenter
+  cutting again (a triage return whose algorithm cuts are out of date) -- an answer in it given
+  before then follows its frames onto the same-presentation pellet; any other is kept in the file
+  and its pellet is asked again (`index_review_by_segment`, keyed on
+  `causal_review_io.cuts_set_at`: the segments file's `corrected_at`, or `segmenter_recut_at` on
+  the segmenter's cuts; see REVIEW_TOOLS.md, "After a re-cut the answers follow their frames").
+  Escalate and the mislabel divert still carry the triage bundle's review and ground truth into
+  deep review, where the same rule applies once the cuts are saved. NOT COVERED: a segmenter run that finds no earlier segments file anywhere
   records nothing (it cannot tell a first cut from a re-cut), so answers found elsewhere for that
   video are still matched to its cuts by frame overlap. Tests: `tests/test_deep_review_keeps_triage_person_files.py`.
 - **Queue folder check reads the dict entries.** `orchestrator.queue_folder_holds_this_run`
@@ -6992,6 +6992,9 @@ gate returned `clean` for such a video).
 
 ## a re-cut by the segmenter voids earlier answers like a person's
 
+The segmenter's re-cut record below still holds; what it does to earlier answers is SUPERSEDED by
+"after every re-cut the answers follow their frames" below.
+
 WHY: a re-cut voids every answer given before it, except one on a
 pellet whose frames did not change. A person's re-cut in the segment fixer follows it, because
 the fixer stamps its save (`corrected_at`, `algo_boundaries`). A triage return whose algorithm
@@ -8019,6 +8022,9 @@ looked for beside the filed video), `watcher/orchestrator.py`
 `tests/test_version_scan_start_stage.py`.
 ## an answer a re-cut voided is dropped, not asked again
 
+SUPERSEDED by "after every re-cut the answers follow their frames" below: no earlier answer is
+dropped any more. Kept as the record of the earlier rule.
+
 RULE. After a person saves a re-segmentation, reach detection, outcomes
 and reach assignment run again on the person's cuts and their answers replace the earlier
 algorithm answers (unchanged). A person's earlier answer on a pellet whose frames did not move
@@ -8339,3 +8345,44 @@ told to open the Setup tab and choose what the machine does. A graphics-card PC 
 name its role gets the role refusal as before.
 
 Tests: `tests/test_release_message_says_how_to_run_again.py`.
+
+## after every re-cut the answers follow their frames
+
+RULE. One rule for every re-cut on every video -- a person's cuts in the segmentation fixer or
+from ground truth, the segmenter's new cuts, a re-run from segmentation a person ordered. Each
+earlier answer stands on the new pellet that is the same presentation as its frames (the old and
+new stretch hold more than half of each other, no other presentation takes more than a tenth of
+either, every frame the answer names lies inside: `causal_review_io.answer_is_same_presentation`).
+Any other earlier answer (a merge, a split, no frames recorded) is kept in the review file,
+applied nowhere, and its pellet is asked again in triage with the earlier answer shown in words.
+Two earlier answers in one new pellet are asked with both shown; when they differ, neither is
+applied. Notes and rechecks follow the same way; no save drops one. An answer is never applied to
+a pellet whose frames do not hold it. Before, this held only on a video with an ordered re-run in
+its history; on any other video an answer on a pellet whose frames moved at all was voided and
+not asked.
+
+HOW. `causal_review_io.recut_of` builds every re-cut with `by_frames` set, and `recut_keys`
+writes `cuts_by_frames` on every re-cut, so `recut_verdict`, `index_review_by_segment`,
+`recut_voided_segments` and `earlier_answers_on` take the by-frames path for every video. The
+ordered re-run's history (`answers_follow_frames_since`, `segmenter_recut_by_frames`) is still
+written and carried by every writer, as a record only: no reader chooses a rule by it. The
+callers are unchanged in code and follow: the review gate (`recut_voided_open`,
+`flag_recut_voided`, `evaluate_gate`) places more answers and asks the ones it cannot place; the
+results step (`truth_resolver.resolve_truth_layers` -> `applied['recut_voided']` ->
+`feature_extractor.RecutVoidedAnswers`, answered in the watcher by
+`review_gate.route_recut_voided_to_triage`) applies the placed answers and refuses until the rest
+are asked; `triage_status`, `route_cli`, `release_cli` and the review window count and restore the
+placed answers; the fixer's status line (`hand_cuts.asked_again_note`) counts the pellets that
+will be asked; exports read the features file and so carry the placed answers. Segmentation
+itself is not changed.
+
+SCOPE. Nothing filed is reopened or changed: a kinematics-only re-run of a filed video asks
+nothing (`keep_filed`), and nothing automatic reopens a filed video. A video waiting in a queue
+is not re-read while it waits; when it next passes the review gate or reaches the kinematics
+step, its earlier answers are placed by their frames or their pellets are asked in triage.
+
+Tests: `tests/test_recut_one_span_rule.py`, `tests/test_recut_voided_answers_are_dropped.py`,
+`tests/test_recut_voids_earlier_answers.py`, `tests/test_segmenter_recut_voids_earlier_answers.py`,
+`tests/test_rerun_answers_follow_their_frames.py` (their names are kept; their cases now place or
+ask), and `tests/test_rerun_answers_never_lost_after_recut.py`, whose guard runs every sequence on
+a video with and without a re-run in its history.

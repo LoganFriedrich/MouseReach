@@ -333,8 +333,8 @@ NO_KINEMATICS_REASON = "not filed: no kinematics"
 
 class RoutedToReview(str):
     """What _make_features returns when the kinematics step sent the video to
-    a review queue instead of writing features (a person's earlier answer on
-    a pellet a re-cut did not move that no reader applies must be asked:
+    a review queue instead of writing features (a person's earlier answer a
+    re-cut could not place by its frames must be asked:
     feature_extractor.RecutVoidedAnswers).
     A reason like any other, so a caller that only checks "no features" still
     never files the video; the two pipeline callers check for it and hold the

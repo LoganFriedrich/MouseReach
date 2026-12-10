@@ -104,13 +104,13 @@ def evaluate_gate(
     -> DEEP_REVIEW; so does a person's statement that a segment is really
     another pellet while the current cuts still number it otherwise
     (mislabel_on_current_cuts). Otherwise, any triaged element the human has not addressed
-    (and that GT did not already determine) -> TRIAGE; so is a pellet whose
-    person's answer stands after a re-cut (frames unchanged) but was kept
-    aside so no reader applies it, and that nobody has answered on the new
-    cuts (recut_voided_open; run_gate flags it so triage walks it). A
-    person's answer a re-cut VOIDED (frames moved) is dropped and asks
-    nothing: that pellet goes to triage only if the re-run algorithms flag it,
-    like any pellet of a new video.
+    (and that GT did not already determine) -> TRIAGE; so is a pellet holding
+    a person's earlier answer that a re-cut could not place by its frames
+    (not the same presentation on the new cuts, or one of two earlier answers
+    in one pellet), so no reader applies it, and that nobody has answered on
+    the new cuts (recut_voided_open; run_gate flags it so triage walks it).
+    An earlier answer the re-cut placed by its frames is applied and asks
+    nothing. The same rule on every video, after every re-cut.
     Otherwise -> CLEAN.
     """
     st = triage_status(processing_dir, video_id)
@@ -257,14 +257,14 @@ def evaluate_gate(
     # re-triaging. (The gate does not add its own pick of ONE copy by file time,
     # which could disagree with the window about what is answered.)
     unresolved = set(st.unresolved) - gt_segs
-    # A pellet a person answered on cuts since redone (by a person or the
-    # segmenter, causal_review_io.cuts_set_at) whose frames the re-cut did NOT
-    # move, where the answer stands but was kept aside so no reader applies it,
-    # and nobody has answered it on the new cuts. It is asked again in triage.
-    # WHY here: unflagged, it would take the algorithm's call over an answer
-    # that still stands (run_gate flags it in the outcomes file so the triage
-    # window walks it). A pellet whose frames moved is not here: the re-cut
-    # voided its answer, which is dropped (recut_voided_segments).
+    # A pellet holding an answer a person gave on cuts since redone (by a
+    # person or the segmenter, causal_review_io.cuts_set_at) that the re-cut
+    # could not place by its frames, so no reader applies it, and nobody has
+    # answered it on the new cuts. It is asked again in triage. WHY here:
+    # unflagged, it would take the algorithm's call over a person's answer
+    # about that footage (run_gate flags it in the outcomes file so the triage
+    # window walks it). An answer placed by its frames is applied, not here
+    # (recut_voided_segments).
     voided = recut_voided_open(video_id, processing_dir) - gt_segs
     unresolved |= voided
     # A triaged segment too short to be a pellet presentation cannot be answered
@@ -328,21 +328,18 @@ def mislabel_on_current_cuts(video_id: str, processing_dir: Path) -> Optional[st
             % ", ".join(str(k) for k in sorted(wrong)))
 
 
-# The flag a pellet gets in the outcomes file when a person's answer on it
-# stands after a re-cut but cannot be applied (recut_voided_open). A code word, so the triage window shows only what is open on
-# the pellet (plain_flag_reason gives no label for it): a reviewer is never
-# told a video was re-cut or answered before (docs/REVIEW_TOOLS.md, "Nothing
-# else") -- except after a re-run from segmentation a person ordered, where
-# the window shows the earlier answer it could not place in words on that
-# pellet (causal_review_io.earlier_answers_on).
+# The flag a pellet gets in the outcomes file when a person's earlier answer
+# on it could not be placed after a re-cut (recut_voided_open). A code word, so the triage window shows only what is open on
+# the pellet (plain_flag_reason gives no label for it); the window shows the
+# earlier answer it could not place in words on that pellet
+# (causal_review_io.earlier_answers_on).
 RECUT_FLAG_REASON = "answered_before_recut"
 
 
 def recut_voided_open(video_id: str, processing_dir: Path) -> set:
-    """Pellets whose person's answer stands after a re-cut (frames unchanged)
-    but cannot be applied, and that nobody has answered on the new cuts
-    (causal_review_io.recut_voided_segments; an answer a re-cut voided is
-    dropped and is never named here), read
+    """Pellets holding a person's earlier answer a re-cut could not place by
+    its frames, and that nobody has answered on the new cuts
+    (causal_review_io.recut_voided_segments), read
     from EVERY copy of the review merged (effective_review over review_dirs:
     this folder, the queue bundles, the filed folder and the durable copy) --
     the reading triage_status and the window use. WHY every copy: such an
@@ -1276,15 +1273,15 @@ def _empty_triage_copy(video_id: str, deep_bundle: Path) -> None:
         ignores a triage folder of a video in deep review (deep review
         supersedes triage) and the return scan skips a folder holding the
         note.
-    No answer is carried into the deep-review bundle here. WHY: re-segmentation
-    voids every answer after it, so no answer file is re-homed into the bundle
-    whose cuts are being redone. (Escalate and the return scan's mislabel
+    No answer is carried into the deep-review bundle here. WHY: its cuts are
+    being redone, so no answer file is re-homed into the bundle; the answers
+    are read from the durable copy and follow their frames onto the new cuts. (Escalate and the return scan's mislabel
     divert are different: they route the triage bundle ITSELF into deep
     review, and its review and ground truth travel with it -- see
     docs/REVIEW_TOOLS.md.) The durable store's copy of the review is still
-    read, but once a person has set the new cuts an answer in it given
-    before then counts only on a pellet whose frames did not change
-    (causal_review_io.answer_survives_recut).
+    read, and once a person has set the new cuts an answer in it given
+    before then follows its frames onto the same-presentation pellet, or its
+    pellet is asked again (causal_review_io.answer_survives_recut).
     WHY at all: deleting the whole folder (shutil.rmtree) would take a
     person's ground truth and clear markers with it; only reviews have a
     durable copy."""
@@ -1347,8 +1344,8 @@ def _empty_triage_copy(video_id: str, deep_bundle: Path) -> None:
                     f"clear marker) are kept only as a record and are not moved into "
                     f"it. (The review's copy in the durable review store is still "
                     f"read: once the new cuts are saved, an answer given before them "
-                    f"counts only on a pellet whose frames did not change, and every "
-                    f"other pellet is asked again.) Every reader ignores this "
+                    f"follows its frames onto the same pellet, or that pellet is "
+                    f"asked again.) Every reader ignores this "
                     f"folder while the video is in deep review."))
 
 
