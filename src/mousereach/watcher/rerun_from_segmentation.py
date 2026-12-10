@@ -27,8 +27,11 @@ the stretch its frames fall in (causal_review_io.index_review_by_segment: the pe
 stretch of the new cuts (a split, a merge, a named reach now in another stretch) stays in the review file as a record and its pellet is asked again
 (causal_review_io.recut_voided_segments; the gate flags it and sends the video to triage, where the window shows the earlier answer in words on that pellet:
 causal_review_io.earlier_answers_on). No copy of the review is deleted or replaced by the run: the bundle's travels with the video and the durable copy is only
-merged into (review_return._ensure_durable_review, a backup first). Answers and notes therefore never refuse a video. Only an answer follows its frames on the new
-cuts: a PERSON'S WORK in the other files is never replaced. A bundle whose segments file is a
+merged into (review_return._ensure_durable_review, a backup first). Answers and notes therefore never refuse a video; an open "are you sure?" recheck does, and
+so does a copy of the review that cannot be read (_review_records_of_a_person). The video keeps the re-run in its history (causal_review_io.ORDERED_RERUN_KEY):
+every later re-cut of it -- a person's in the segment fixer after the trial hands it back, or the segmenter's -- follows the answers and notes by their frames too,
+and one that cannot be placed (also one past the end of the new cuts) is asked on the nearest pellet with the earlier answer or note shown. Only an answer follows
+its frames on the new cuts: a PERSON'S WORK in the other files is never replaced. A bundle whose segments file is a
 person's cuts (``boundary_source: human``) or carries ``cuts_confirmed``, or whose reach, outcome or assignment file carries a person's mark (the tool's own
 ``review_routing.is_person_file``), or one of those files cannot be read, is refused before anything moves, with the reason named per video. For a bundle that is
 taken back, a copy of every output file the run replaces is kept first in the folder the segmentation fixer keeps what a person's cuts replace (``_archived`` beside
@@ -156,7 +159,11 @@ def _review_records_of_a_person(bundle: Path, video_id: str):
     WHY answers and notes do not refuse a video: an answer or a note is tied to the frames it was given on and says nothing about where the boundaries are. The
     re-run keeps every copy of the review (the bundle's travels with the video, the durable copy is only ever merged into, never replaced by fewer answers) and the
     new cuts put each answer back by its frames (causal_review_io.recut_verdict, SEGMENTER_RECUT_BY_FRAMES_KEY); one that cannot be placed stays on record and its
-    pellet goes to a person with the earlier answer shown. A copy that cannot be READ still refuses: what it holds could not be put back."""
+    pellet goes to a person with the earlier answer shown. A copy that cannot be READ still refuses: what it holds could not be put back.
+
+    An OPEN RECHECK still refuses too: a pellet sent back with "are you sure?" that nobody has answered since (_open_rechecks). WHY: it is no answer, so the new
+    cuts cannot place it as one, and while the question is open a person is already being asked about that pellet; refusing is the choice that cannot lose it
+    (the person answers it in triage first, then the video can be re-run)."""
     from mousereach.review.causal_review_io import review_copies, review_dirs, is_answered
     try:
         copies = review_copies(video_id, review_dirs(video_id, bundle), strict=True)
@@ -166,7 +173,34 @@ def _review_records_of_a_person(bundle: Path, video_id: str):
     for doc in copies:
         records = (doc.get("segments") or []) if isinstance(doc, dict) else []
         answered += sum(1 for rec in records if isinstance(rec, dict) and is_answered(rec))
+    rechecks = _open_rechecks(copies)
+    if rechecks:
+        return answered, ("%d pellet(s) of its review were sent back with \"are you sure?\" and are not answered yet; a person answers them in triage "
+                          "before it is re-run" % rechecks)
     return answered, None
+
+
+def _open_rechecks(copies) -> int:
+    """How many pellets (by their frames) carry a recheck in some copy of the review that no answer in any copy, given after it was asked, has settled."""
+    from mousereach.review.causal_review_io import open_recheck, is_answered, segment_reviewer, _when, _span_of
+    answers = []
+    for doc in copies or []:
+        for rec in (doc.get("segments") or []) if isinstance(doc, dict) else []:
+            if isinstance(rec, dict) and is_answered(rec):
+                answers.append((_span_of(rec), rec.get("segment_num"), _when(segment_reviewer(rec, doc)[1])))
+    open_ = set()
+    for doc in copies or []:
+        pools = list((doc.get("segments") or []) if isinstance(doc, dict) else []) + list((doc.get("unmatched_answers") or []) if isinstance(doc, dict) else [])
+        for rec in pools:
+            if not open_recheck(rec):
+                continue
+            asked = _when(((rec.get("answers") or {}).get("recheck") or {}).get("asked_at"))
+            span, num = _span_of(rec), rec.get("segment_num")
+            settled = any((sp == span if span is not None and sp is not None else n == num) and when is not None and (asked is None or when > asked)
+                          for sp, n, when in answers)
+            if not settled:
+                open_.add(span if span is not None else ("num", num))
+    return len(open_)
 
 
 def _file_server_now(bundle: Path) -> Optional[float]:
@@ -196,10 +230,10 @@ def resegmentation_refusal(video_id: str, now: Optional[float] = None, own_claim
     reach, outcome or assignment file, a clear, an earlier clear set aside, ground truth, any file the tool does not know -- review_routing.is_person_file; the review
     file and this tool's own kept reasons are read separately); a copy of its review that cannot be read; a claim by a review window or by a mover; a file changed in
     the last RECENT_ACTIVITY_S; a video the trial segmenter already cut (its segments file says so, a run marker is there, or its routing reason is the trial's
-    hand-off); a routing reason a new cut does not settle (_reason_this_rerun_answers).
+    hand-off); a routing reason a new cut does not settle (_reason_this_rerun_answers); a pellet sent back with "are you sure?" that nobody has answered yet.
 
-    NOT refused: a person's answers, "uncertain" calls, notes, segment-number statements, ignore windows or recheck requests in any copy of its review. They are tied
-    to frames and say nothing about where the boundaries are; they are kept and put back by frame after the new cuts (_review_records_of_a_person)."""
+    NOT refused: a person's answers, "uncertain" calls, notes, segment-number statements or ignore windows in any copy of its review. They are tied to frames and
+    say nothing about where the boundaries are; they are kept and put back by frame after the new cuts (_review_records_of_a_person)."""
     import time
     from mousereach.config import Paths
     from mousereach.watcher.review_routing import (is_queue_bundle, is_person_file, is_queue_record, is_input_file, LEFT_NOTE, KEPT_REASON_INFIX)
@@ -345,6 +379,10 @@ def refusal(video_id: str, db, from_resegmentation: bool = False) -> Optional[st
     if work:
         return ("%s holds a person's work, which a re-run from segmentation would replace, so nothing was done (%s). Finish it from the Review Queues tab instead: the review "
                 "tools keep a person's cuts and marks." % (video_id, "; ".join(work)))
+    # A copy of the review that cannot be read, or an open recheck, refuses in either queue (_review_records_of_a_person says why); answers and notes do not.
+    _answered, why = _review_records_of_a_person(bundle, video_id)
+    if why:
+        return "%s was not taken back: %s." % (video_id, why)
     from mousereach.watcher import run_one
     why = run_one.preflight_refusal(video_id, watcher_runs_here=_watcher_is_running())
     if why:
@@ -613,8 +651,8 @@ def main(argv=None) -> int:
                      "record and its pellet is asked again. With a watcher running on this machine the videos are queued for it; without one they are run now, by hand. "
                      "Refused (and said, per video, before anything is moved): a video not in the triage queue (see --from-resegmentation), a crystallized one, one the watcher is working on, one open "
                      "in a review window, one whose cuts a person set or confirmed or whose reach, outcome or assignment file holds a person's mark, and any video on a "
-                     "machine that would refuse the run (its role, a stop request, the one-watcher lock). A person's answers and notes never refuse a video: they "
-                     "are kept and put back by frame."))
+                     "machine that would refuse the run (its role, a stop request, the one-watcher lock), and one whose review holds an open \"are you sure?\" "
+                     "recheck or a copy that cannot be read. A person's answers and notes never refuse a video: they are kept and put back by frame."))
     ap.add_argument("videos", nargs="*", help="video names")
     ap.add_argument("--list", dest="list_file", help="a text file with one video name per line")
     ap.add_argument("--project", "--group", dest="group", help="every triage video of this project (or cohort)")

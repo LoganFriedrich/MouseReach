@@ -1424,6 +1424,28 @@ SEGMENTER_REPLACED_KEY = "segmenter_recut_replaced"
 SEGMENTER_RECUT_BY_FRAMES_KEY = "segmenter_recut_by_frames"
 CUTS_BY_FRAMES_KEY = "cuts_by_frames"
 
+# A video that has had a person-started re-run from the segmentation step keeps
+# that in its history: when the first such re-run cut it (ISO time). Written by
+# segmenter_recut_record and carried into every later segments file of the
+# video -- the segmenter's next cuts (segmenter_recut_record) and a person's
+# cuts in the segment fixer or from ground truth (hand_cuts.mark_as_hand_cuts
+# keeps the fields of the file it replaces). WHY: after such a re-run the
+# video goes back to a person for its cuts more often than not (the trial
+# segmenter hands it back to the re-segmentation queue); the person's cuts are
+# then a second re-cut, and under the ordinary rule every answer whose old
+# pellet is not exactly a new one was voided and never asked -- the answers
+# the re-run promised to keep were lost one step later. On a video with this
+# history every re-cut follows the answers by their frames (recut_keys). A
+# video never re-run this way keeps the ordinary rule.
+ORDERED_RERUN_KEY = "answers_follow_frames_since"
+
+
+def ordered_rerun_history(seg_doc) -> bool:
+    """Has this video had a person-started re-run from the segmentation step
+    (ORDERED_RERUN_KEY, or the re-run's own re-cut flag still in the file)?"""
+    doc = seg_doc or {}
+    return bool(doc.get(ORDERED_RERUN_KEY) or doc.get(SEGMENTER_RECUT_BY_FRAMES_KEY))
+
 
 def _frames_of(raw) -> Optional[List[int]]:
     """Sorted cut frames from a list of frames or of ``{frame}`` / ``{index}``
@@ -1511,9 +1533,19 @@ def segmenter_recut_record(new_cuts, previous_doc, now: str,
       segmentation step; SEGMENTER_RECUT_BY_FRAMES_KEY is written beside the
       re-cut record, so the earlier answers follow their frames (recut_verdict)
       instead of being voided by any moved cut. Identical cuts still record no
-      re-cut."""
+      re-cut.
+    - ORDERED_RERUN_KEY (the video's history of such a re-run) is written by
+      such a re-cut and carried from ``previous_doc`` in every case, so a
+      later re-cut of the video -- the segmenter's or a person's -- still
+      follows the answers by their frames (recut_keys)."""
+    history = (previous_doc or {}).get(ORDERED_RERUN_KEY) if isinstance(previous_doc, dict) else None
+    if not history and isinstance(previous_doc, dict) and previous_doc.get(SEGMENTER_RECUT_BY_FRAMES_KEY):
+        history = previous_doc.get(SEGMENTER_RECUT_AT_KEY) or now
+    if not history and answers_by_frames:
+        history = now
+    kept = {ORDERED_RERUN_KEY: history} if history else {}
     if previous_doc is None and not previous_unreadable:
-        return {}
+        return kept
     old = None if previous_unreadable else _cut_frames(previous_doc)
     try:
         new = sorted(int(b) for b in new_cuts)
@@ -1521,15 +1553,18 @@ def segmenter_recut_record(new_cuts, previous_doc, now: str,
         new = None
     if old is not None and new is not None and sorted(old) == new:
         if segmentation_is_human(previous_doc):
-            return {}
-        return {k: previous_doc[k] for k in (SEGMENTER_RECUT_AT_KEY, SEGMENTER_REPLACED_KEY,
-                                              SEGMENTER_RECUT_BY_FRAMES_KEY)
-                if k in previous_doc}
+            return kept
+        out = {k: previous_doc[k] for k in (SEGMENTER_RECUT_AT_KEY, SEGMENTER_REPLACED_KEY,
+                                             SEGMENTER_RECUT_BY_FRAMES_KEY)
+               if k in previous_doc}
+        out.update(kept)
+        return out
     out: Dict[str, Any] = {SEGMENTER_RECUT_AT_KEY: now}
     if answers_by_frames:
         out[SEGMENTER_RECUT_BY_FRAMES_KEY] = True
     if old is not None and len(old) >= 2:
         out[SEGMENTER_REPLACED_KEY] = sorted(old)
+    out.update(kept)
     return out
 
 
@@ -1538,7 +1573,13 @@ def recut_keys(seg_doc) -> Dict[str, Any]:
     into each one by a caller that builds its own list of current segments
     (the review window does): ``cuts_set_at`` (when a re-cut -- a person's or
     the segmenter's -- set the current cuts) and ``cuts_replaced``
-    (replaced_cuts). Empty for cuts no re-cut set."""
+    (replaced_cuts). Empty for cuts no re-cut set.
+
+    ``cuts_by_frames`` (CUTS_BY_FRAMES_KEY): the answers follow their frames
+    across this re-cut -- set for every re-cut of a video that has had a
+    person-started re-run from the segmentation step (ordered_rerun_history),
+    the segmenter's or a person's in the segment fixer. A video never re-run
+    that way keeps the ordinary rule."""
     when = cuts_set_at(seg_doc)
     if not when:
         return {}
@@ -1546,7 +1587,7 @@ def recut_keys(seg_doc) -> Dict[str, Any]:
     old = replaced_cuts(seg_doc)
     if old is not None:
         out[REPLACED_CUTS_KEY] = old
-    if not segmentation_is_human(seg_doc) and (seg_doc or {}).get(SEGMENTER_RECUT_BY_FRAMES_KEY):
+    if ordered_rerun_history(seg_doc):
         out[CUTS_BY_FRAMES_KEY] = True
     return out
 
@@ -2023,7 +2064,108 @@ def index_review_by_segment(review_doc, current_segments=None,
             "segment %d: two answers for frames %d-%d disagree (saved as segments "
             "%s and %s); neither is applied -- a person must answer it again"
             % (sn, rspan[0], rspan[1], b, a))
+    if recut is not None and recut.by_frames:
+        # An earlier answer, recheck or note whose frames lie wholly outside
+        # every current pellet (the new cuts end before it, or skip it) belongs
+        # to no pellet; it is put to a person on the nearest one (pellets_for).
+        # When that pellet holds an answer given before the re-cut, the two are
+        # treated as two answers landing on one pellet: neither is applied and
+        # the pellet is asked, both shown. WHY: otherwise the nearest pellet
+        # stayed answered, nobody was asked, and the earlier answer was seen by
+        # no one. An answer given on the new cuts stands (the person has seen
+        # both by then).
+        pool = segment_records + [r for r in (review_doc or {}).get(UNMATCHED_ANSWERS_KEY) or [] if isinstance(r, dict)]
+        for orphan in pool:
+            if not kept_for_a_person(orphan):
+                continue
+            ospan = _span_of(orphan)
+            if ospan is None:
+                continue
+            named = _named_frames(orphan) if is_answered(orphan) else []
+            if any(_overlap(ospan, sp) or any(_overlap(fr, sp) for fr in named) for sp in spans.values()):
+                continue
+            for sn in pellets_for(orphan, spans):
+                held = mapping.get(sn)
+                if held is None or held is orphan or recut_verdict(held, review_doc, recut) == RECUT_AFTER:
+                    continue
+                _set_aside(held)
+                mapping.pop(sn, None)
+                notes.append(
+                    "segment %d: an earlier record about frames %d-%d, past every current pellet, "
+                    "is put to a person on this nearest pellet; its own earlier answer is not "
+                    "applied until a person answers it again" % (sn, ospan[0], ospan[1]))
     return mapping, notes
+
+
+def open_recheck(rec) -> bool:
+    """A pellet sent back with "are you sure?" (route_cli: ``answers.reviewed``
+    False with ``answers.recheck``) that nobody has answered since."""
+    answers = (rec or {}).get("answers") or {}
+    return (isinstance(rec, dict) and not is_answered(rec)
+            and isinstance(answers.get("recheck"), dict))
+
+
+def note_only(rec) -> bool:
+    """A record that is no answer and no recheck but holds a person's note."""
+    return (isinstance(rec, dict) and not is_answered(rec) and not open_recheck(rec)
+            and bool(str(rec.get("notes") or "").strip()))
+
+
+def kept_for_a_person(rec) -> bool:
+    """What a person said about a pellet that must never be lost: an answer, an
+    open recheck (the answer it questions), or a note."""
+    return is_answered(rec) or open_recheck(rec) or note_only(rec)
+
+
+def _aside_key(rec) -> tuple:
+    """Identity of a record kept aside (UNMATCHED_ANSWERS_KEY), for keeping
+    each once: its frames and the call it makes; for a recheck also when it
+    was asked, for a note its text (two notes on the same frames are two)."""
+    rec = rec or {}
+    kind: Any = "answer"
+    if open_recheck(rec):
+        kind = ["recheck", str(((rec.get("answers") or {}).get("recheck") or {}).get("asked_at"))]
+    elif note_only(rec):
+        kind = ["note", str(rec.get("notes") or "").strip()]
+    return (json.dumps(rec.get("segment_span"), sort_keys=True, default=str),
+            json.dumps(_applied_call(rec), sort_keys=True, default=str),
+            json.dumps(kind, default=str))
+
+
+def pellets_for(rec, spans) -> set:
+    """The current pellets an earlier record is put to a person on, given
+    ``spans`` ``{segment_num: (first, last)}``: the ones its recorded frames
+    overlap most; else the ones a frame it names lies in; else -- its frames
+    lie wholly outside every current pellet, e.g. past the end of the new
+    cuts -- the nearest. A record with no frames: the pellet with its number,
+    else the nearest number. Empty only when there are no pellets. WHY the
+    nearest: an earlier answer with no pellet over its frames was kept but
+    asked nowhere and shown nowhere -- a person never saw it again."""
+    if not spans:
+        return set()
+    rspan = _span_of(rec or {})
+    if rspan is None:
+        try:
+            num = int((rec or {}).get("segment_num"))
+        except (TypeError, ValueError):
+            return {min(spans)}
+        if num in spans:
+            return {num}
+        return {min(spans, key=lambda sn: (abs(sn - num), sn))}
+    scored = [(_overlap(rspan, sp), sn) for sn, sp in spans.items()]
+    best = max((ov for ov, _ in scored), default=0)
+    if best:
+        return {sn for ov, sn in scored if ov == best}
+    named = _named_frames(rec) if is_answered(rec) else []
+    hit = {sn for sn, sp in spans.items() if any(_overlap(fr, sp) for fr in named)}
+    if hit:
+        return hit
+
+    def gap(sp):
+        return max(sp[0] - rspan[1], rspan[0] - sp[1], 0)
+
+    near = min(gap(sp) for sp in spans.values())
+    return {sn for sn, sp in spans.items() if gap(sp) == near}
 
 
 def recut_voided_segments(review_doc, current_segments=None,
@@ -2082,8 +2224,13 @@ def recut_voided_segments(review_doc, current_segments=None,
             asked = ({RECUT_UNCHANGED, RECUT_FRAMES, RECUT_MOVED} if recut.by_frames
                      else {RECUT_UNCHANGED})
             taken = {id(r) for r in mapping.values()}
+            # After a person-started re-run an open recheck or a note kept aside
+            # is put to a person too, whenever it was saved: it was set aside
+            # because no current pellet holds its frames.
             voided.extend(r for r in aside
-                          if id(r) not in taken and recut_verdict(r, aside_doc, recut) in asked)
+                          if id(r) not in taken
+                          and (recut_verdict(r, aside_doc, recut) in asked
+                               or (recut.by_frames and (open_recheck(r) or note_only(r)))))
     if not voided:
         return set()
     answered = {int(sn) for sn, rec in mapping.items() if is_answered(rec)}
@@ -2094,21 +2241,11 @@ def recut_voided_segments(review_doc, current_segments=None,
             spans[int(sn)] = sp
     out = set()
     for rec in voided:
-        if not is_answered(rec):
+        if not (is_answered(rec) or (by_frames and (open_recheck(rec) or note_only(rec)))):
             continue
-        rspan = _span_of(rec)
-        if rspan is None:
-            num = rec.get("segment_num")
-            try:
-                if num is not None and int(num) in spans:
-                    out.add(int(num))
-            except (TypeError, ValueError):
-                pass
-            continue
-        scored = [(_overlap(rspan, sp), sn) for sn, sp in spans.items()]
-        best = max((ov for ov, _ in scored), default=0)
-        if best:
-            out |= {sn for ov, sn in scored if ov == best}
+        # The pellet its frames overlap most; with none over its frames (the
+        # new cuts end before them), the nearest (pellets_for).
+        out |= pellets_for(rec, spans)
     return out - answered
 
 
@@ -2155,8 +2292,20 @@ _OUTCOME_WORDS = {
 def earlier_answer_words(rec) -> str:
     """One earlier answer in words for the person asked again: the frames it was
     given on, the outcome, the causal reach's frames, the ignore windows, and
-    the reviewer's note, as saved. Never raises."""
+    the reviewer's note, as saved. An open recheck is described by the answer
+    it questions; a note-only record by its note. Never raises."""
     rec = rec or {}
+    if note_only(rec):
+        span = _span_of(rec)
+        who = rec.get("reviewer") or ""
+        return 'Earlier note (%s%s): "%s"' % (("frames %d-%d" % span) if span else "frames not recorded",
+                                             ", " + str(who) if who else "", str(rec.get("notes")).strip())
+    if open_recheck(rec):
+        prev = ((rec.get("answers") or {}).get("recheck") or {}).get("previous") or {}
+        base = dict(rec, human=prev.get("human") or rec.get("human") or {},
+                    answers={k: v for k, v in (prev.get("answers") or {}).items() if k != "reviewed"},
+                    reviewer=prev.get("reviewer") or rec.get("reviewer"))
+        return earlier_answer_words(base).replace("Earlier answer (", "Earlier answer, sent back to be checked again (", 1)
     human = rec.get("human") or {}
     answers = rec.get("answers") or {}
     span = _span_of(rec)
@@ -2179,25 +2328,39 @@ def earlier_answer_words(rec) -> str:
     return "Earlier answer (%s%s): %s" % (head, ", " + str(who) if who else "", body)
 
 
-def earlier_answers_on(span, unmatched, seg_doc) -> List[str]:
-    """The words (earlier_answer_words) of every earlier answer that is on
-    record but not applied (``unmatched``: restore_review_for_segments' second
-    value) and whose frames touch the current pellet ``span`` (first, last):
-    its recorded frames overlap it, or a frame it names (causal reach,
-    interaction frame, ignore window) lies in it. Empty unless the current
-    cuts were set by a person-started re-run from the segmentation step
-    (recut_keys: CUTS_BY_FRAMES_KEY). Never raises."""
+def earlier_answers_on(span, unmatched, seg_doc, current_spans=None) -> List[str]:
+    """The words (earlier_answer_words) of every earlier answer, open recheck
+    or note that is on record but not applied (``unmatched``:
+    restore_review_for_segments' second value) and whose frames touch the
+    current pellet ``span`` (first, last): its recorded frames overlap it, or
+    a frame it names (causal reach, interaction frame, ignore window) lies in
+    it -- or, given ``current_spans`` (every current pellet's (first, last)),
+    one whose frames touch no current pellet at all, on the pellet nearest
+    them (pellets_for: the one it is asked on). Empty unless the current cuts
+    follow the answers by their frames (recut_keys: CUTS_BY_FRAMES_KEY: a
+    video that has had a person-started re-run from the segmentation step).
+    Never raises."""
     try:
         if not span or not recut_keys(seg_doc).get(CUTS_BY_FRAMES_KEY):
             return []
         span = (int(span[0]), int(span[1]))
+        spans = {}
+        for i, sp in enumerate(current_spans or []):
+            try:
+                spans[i] = (int(sp[0]), int(sp[1]))
+            except (TypeError, ValueError, IndexError):
+                continue
         out = []
         for rec in unmatched or []:
-            if not isinstance(rec, dict) or not is_answered(rec):
+            if not isinstance(rec, dict) or not kept_for_a_person(rec):
                 continue
             own = _span_of(rec)
             named = _named_frames(rec)
-            if (own is not None and _overlap(own, span)) or any(_overlap(fr, span) for fr in named):
+            touches = (own is not None and _overlap(own, span)) or any(_overlap(fr, span) for fr in named)
+            if not touches and spans and own is not None and not any(
+                    _overlap(own, sp) or any(_overlap(fr, sp) for fr in named) for sp in spans.values()):
+                touches = any(spans[i] == span for i in pellets_for(rec, spans))
+            if touches:
                 words = earlier_answer_words(rec)
                 if words not in out:
                     out.append(words)
@@ -2591,8 +2754,7 @@ def newest_statements(docs, current_segments=None, human_segmentation: bool = Fa
     seen_unmatched = set()
 
     def keep_unmatched(rec):
-        key = (json.dumps(rec.get("segment_span"), sort_keys=True, default=str),
-               json.dumps(_applied_call(rec), sort_keys=True, default=str))
+        key = _aside_key(rec)
         if key not in seen_unmatched:
             seen_unmatched.add(key)
             unmatched.append(rec)
@@ -2621,23 +2783,100 @@ def newest_statements(docs, current_segments=None, human_segmentation: bool = Fa
             if held is None or order > held[0]:
                 best[int(sn)] = (order, _with_own_reviewer(rec, doc))
         for rec in stated:
-            if id(rec) not in used and is_answered(rec):
+            # An open recheck that matches no current pellet is kept aside like
+            # an answer: it holds the answer it questions (recheck.previous).
+            if id(rec) not in used and (is_answered(rec) or open_recheck(rec)):
                 keep_unmatched(_with_own_reviewer(rec, doc))
+        # A note no current pellet holds is kept aside too (one that a
+        # pellet holds is put back on that pellet's record by the save,
+        # _attach_notes). WHY: a note is no statement, so it was never chosen
+        # and a save dropped it once its pellet moved.
+        for rec in _note_records(doc):
+            if _note_pellet(rec, stated_doc, current_segments, human_segmentation) is None:
+                keep_unmatched(rec)
         for rec in doc.get(UNMATCHED_ANSWERS_KEY) or []:
-            if isinstance(rec, dict):
+            if isinstance(rec, dict) and not note_only(rec):     # notes: _note_records, above
                 keep_unmatched(rec)
     chosen = {sn: rec for sn, (_, rec) in best.items()}
     # An answer that lost to a newer statement about the same frames in one
     # copy can be "unmatched" in another copy only by accident of numbering;
-    # drop any unmatched entry that IS a chosen record.
-    chosen_keys = {(json.dumps(r.get("segment_span"), sort_keys=True, default=str),
-                    json.dumps(_applied_call(r), sort_keys=True, default=str))
-                   for r in chosen.values()}
-    unmatched = [r for r in unmatched
-                 if (json.dumps(r.get("segment_span"), sort_keys=True, default=str),
-                     json.dumps(_applied_call(r), sort_keys=True, default=str))
-                 not in chosen_keys]
+    # drop any unmatched answer or recheck that IS a chosen record.
+    def _key2(r):
+        return (json.dumps(r.get("segment_span"), sort_keys=True, default=str),
+                json.dumps(_applied_call(r), sort_keys=True, default=str))
+    chosen_keys = {_key2(r) for r in chosen.values()}
+    unmatched = [r for r in unmatched if note_only(r) or _key2(r) not in chosen_keys]
     return chosen, unmatched, notes
+
+
+def _note_records(doc) -> List[Dict[str, Any]]:
+    """Every note a person left in one copy of a review that is not part of an
+    answer or recheck: each note-only record (note_only), and each note a save
+    put back on a pellet's record (``earlier_notes``), as a note-only record
+    with the frames it was given on; and each note a save kept aside
+    (UNMATCHED_ANSWERS_KEY), so that one a later re-cut gives a pellet again
+    goes back on that pellet."""
+    out = []
+    for rec in (doc or {}).get(UNMATCHED_ANSWERS_KEY) or []:
+        if note_only(rec):
+            out.append(rec)
+    for rec in (doc or {}).get("segments") or []:
+        if not isinstance(rec, dict):
+            continue
+        if note_only(rec):
+            out.append(_with_own_reviewer(rec, doc))
+        for e in rec.get(EARLIER_NOTES_KEY) or []:
+            if isinstance(e, dict) and str(e.get("notes") or "").strip():
+                out.append({"segment_num": rec.get("segment_num"),
+                            "segment_span": e.get("segment_span") or rec.get("segment_span"),
+                            "human": {"outcome": None}, "answers": {"reviewed": False},
+                            "notes": str(e["notes"]).strip(),
+                            "reviewer": e.get("reviewer"), "reviewed_at": e.get("reviewed_at")})
+    return out
+
+
+def _note_pellet(rec, doc, current_segments, human_segmentation) -> Optional[int]:
+    """The current pellet a note belongs on, by the same matching as an
+    answer (index_review_by_segment), or None when no pellet holds it."""
+    one = {k: v for k, v in (doc or {}).items() if k not in ("segments", UNMATCHED_ANSWERS_KEY)}
+    one["segments"] = [rec]
+    mapping, _ = index_review_by_segment(one, current_segments, human_segmentation=human_segmentation)
+    for sn, r in mapping.items():
+        if r is rec:
+            return int(sn)
+    return None
+
+
+# Notes a save put back on a pellet's record: a note left on the pellet
+# before its cuts moved, kept with the frames it was given on.
+EARLIER_NOTES_KEY = "earlier_notes"
+
+
+def _attach_notes(segs, docs, current_segments, human_segmentation=True) -> None:
+    """Put every note an earlier copy holds (_note_records) back, in place, on
+    the record in ``segs`` of the current pellet it belongs on (_note_pellet),
+    under EARLIER_NOTES_KEY, unless that record already carries it. A note no
+    current pellet holds is kept aside by newest_statements."""
+    by_num = {int(r["segment_num"]): i for i, r in enumerate(segs)
+              if isinstance(r, dict) and r.get("segment_num") is not None}
+    for doc in docs or []:
+        if not isinstance(doc, dict):
+            continue
+        for rec in _note_records(doc):
+            sn = _note_pellet(rec, doc, current_segments, human_segmentation)
+            if sn is None or sn not in by_num:
+                continue
+            i = by_num[sn]
+            target = dict(segs[i])
+            text = str(rec.get("notes") or "").strip()
+            have = [str(target.get("notes") or "").strip()] + [
+                str((e or {}).get("notes") or "").strip() for e in target.get(EARLIER_NOTES_KEY) or []]
+            if text in have:
+                continue
+            target[EARLIER_NOTES_KEY] = list(target.get(EARLIER_NOTES_KEY) or []) + [
+                {"notes": text, "segment_span": rec.get("segment_span"),
+                 "reviewer": rec.get("reviewer"), "reviewed_at": rec.get("reviewed_at")}]
+            segs[i] = target
 
 
 def merge_review_copies(docs, current_segments=None, human_segmentation: bool = False):
@@ -2712,6 +2951,7 @@ def merge_review_into(doc, others):
     for sn in sorted(set(chosen) - used):
         segs.append(chosen[sn])
     _carry_record_fields(segs, docs)
+    _attach_notes(segs, docs, current, human_segmentation=True)
     out["segments"] = segs
     if unmatched:
         out[UNMATCHED_ANSWERS_KEY] = unmatched
@@ -3002,13 +3242,13 @@ def carry_earlier_answers(segments, earlier_docs, unmatched_answers=None):
             out.append(prior)
             continue
         out.append(rec)
+    # A note an earlier copy holds goes back on its pellet's record (or is
+    # kept aside, above): a save never drops a note.
+    _attach_notes(out, earlier_docs, current, human_segmentation=True)
     carried = list(unmatched_answers or [])
-    have = {(json.dumps(r.get("segment_span"), sort_keys=True, default=str),
-             json.dumps(_applied_call(r), sort_keys=True, default=str))
-            for r in list(carried) + out if isinstance(r, dict)}
+    have = {_aside_key(r) for r in list(carried) + out if isinstance(r, dict)}
     for rec in unmatched:
-        key = (json.dumps(rec.get("segment_span"), sort_keys=True, default=str),
-               json.dumps(_applied_call(rec), sort_keys=True, default=str))
+        key = _aside_key(rec)
         if key not in have:
             have.add(key)
             carried.append(rec)

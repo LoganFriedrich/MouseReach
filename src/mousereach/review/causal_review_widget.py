@@ -1153,10 +1153,11 @@ The notes box travels with the video.
         (a reviewer needs only the note for the segment being looked at).
         Nothing about earlier answers or re-cut segments: a reviewer answers
         what is open, and those words only made it unclear what to do -- with
-        one exception: after a re-run from segmentation a person ordered, an
-        earlier answer the new cuts could not place is shown in words on the
-        open pellet its frames touch (causal_review_io.earlier_answers_on), so
-        the answer is not lost to the person asked again.
+        one exception: on a video that has had a re-run from segmentation a
+        person ordered, an earlier answer, recheck or note the new cuts could
+        not place is shown in words on the open pellet its frames touch, or
+        the nearest pellet when none does (causal_review_io.earlier_answers_on),
+        so it is not lost to the person asked again.
         """
         if not self._video_stem or not self._segment_list:
             banner.setVisible(False)
@@ -1176,8 +1177,15 @@ The notes box travels with the video.
                 span = (int(seg.get("start_frame")), int(seg.get("end_frame")))
             except (TypeError, ValueError):
                 span = None
+            every = []
+            for s in self._segment_list:
+                try:
+                    every.append((int(s.get("start_frame")), int(s.get("end_frame"))))
+                except (TypeError, ValueError):
+                    continue
             for words in earlier_answers_on(span, getattr(self, "_unmatched_answers", None),
-                                            getattr(self, "_segments_data", None)):
+                                            getattr(self, "_segments_data", None),
+                                            current_spans=every):
                 lines.append(_html.escape(words))
         # The lab suspended the hand-score comparison for this session
         # (hand_scores.suspension): say so on every segment, so a reviewer

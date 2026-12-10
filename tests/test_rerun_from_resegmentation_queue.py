@@ -264,6 +264,29 @@ def test_a_review_copy_that_cannot_be_read_keeps_it_in_the_queue(queues):
     _refused_and_untouched(env, b, "cannot be read")
 
 
+OPEN_RECHECK = {"segments": [{"segment_num": 3, "segment_span": {"start": 300, "end": 399}, "human": {"outcome": "retrieved", "causal_reach": None},
+                              "answers": {"reviewed": False, "recheck": {"asked_at": "2020-01-09T10:00:00", "question": "sure?",
+                                                                       "previous": {"human": {"outcome": "retrieved"}, "answers": {},
+                                                                                    "reviewer": "reviewer_a", "reviewed_at": "2020-01-09T09:00:00"}}}}]}
+
+
+def test_an_open_recheck_keeps_it_in_the_queue(queues):
+    env = queues
+    b = reseg_bundle(env, review=OPEN_RECHECK)
+    _refused_and_untouched(env, b, "are you sure?")
+
+
+def test_an_open_recheck_keeps_a_triage_video_in_triage(queues):
+    env = queues
+    b = triage_bundle(env, answered=False)
+    (b / ("%s_causal_review.json" % V)).write_text(json.dumps(OPEN_RECHECK), encoding="utf-8")
+    before = _files(b)
+    _row(env, V, "triage")
+    out = rr.rerun_from_segmentation([V])
+    assert out[0]["did"] == "refused" and "are you sure?" in out[0]["said"], out
+    assert _files(b) == before and env["dispatched"] == []
+
+
 def test_a_review_window_keeps_it_in_the_queue(queues, monkeypatch):
     from mousereach.review import review_claims
     env = queues
