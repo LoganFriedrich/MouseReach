@@ -615,8 +615,8 @@ Re-segmentation tool instead (Review Queues tab).
 
 * Answer each segment's outcome and causal reach, or confirm the algo's.
 * Navigation: play/speed buttons, frame steps (keyboard: Space play/pause,
-  b reverse, arrows 1 frame, Shift-arrows 10, Ctrl-arrows 100, 1-6 speed),
-  segment prev/next.
+  b reverse, arrows 1 frame, Shift-arrows 10, Ctrl-arrows 100, 1-6 speed,
+  \\ Save Segment + Next), segment prev/next.
   The keys work while the video has the keyboard -- click the video
   first. Anything typed while you are working in this panel stays in
   the panel and never runs a key.
@@ -664,7 +664,8 @@ and settle it).
   carried into the session's results so it can be found later.
 
 Navigation: play/speed buttons and frame steps (keyboard: Space play/pause,
-b reverse, arrows 1 frame, Shift-arrows 10, Ctrl-arrows 100, 1-6 speed).
+b reverse, arrows 1 frame, Shift-arrows 10, Ctrl-arrows 100, 1-6 speed,
+\\ Save Segment + Next).
 The keys work while the video has the keyboard -- click the video first.
 Anything typed while you are working in this panel stays in the panel and
 never runs a key.
@@ -848,7 +849,8 @@ The notes box travels with the video.
 
         self._save_advance_btn = QPushButton("Save Segment + Next")
         self._save_advance_btn.setToolTip(
-            "Record this segment's answers and advance to the next"
+            "Record this segment's answers and advance to the next "
+            "(key: \\ backslash)"
         )
         self._save_advance_btn.clicked.connect(self._save_segment_and_advance)
         self._save_advance_btn.setEnabled(False)
@@ -4119,6 +4121,15 @@ The notes box travels with the video.
         # Speed keys 1..6 -> 0.25, 0.5, 1, 2, 4, 8
         for key, spd in zip('123456', [0.25, 0.5, 1, 2, 4, 8]):
             keys[key] = (lambda s: (lambda _: self._set_speed(s)))(spd)
+
+        # Backslash presses "Save Segment + Next": exactly a click on the
+        # button, and nothing while the button is disabled. napari names the
+        # key "\\" (the names "Backslash"/"backslash" give an empty binding).
+        def _save_and_next(_):
+            if self._save_advance_btn.isEnabled():
+                self._save_advance_btn.click()
+
+        keys['\\'] = _save_and_next
 
         self._review_keys = keys
         for key, func in keys.items():
