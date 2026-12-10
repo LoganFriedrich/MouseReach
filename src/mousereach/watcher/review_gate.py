@@ -64,6 +64,10 @@ QC_TRIAGE_FAILED = "triage_failed"
 # given to the gate: the watcher sends such a video for a new pose instead
 # (orchestrator._pose_is_unusable), because no review queue can fix a pose.
 QC_POSE_UNUSABLE = "pose_unusable"
+# The routing reason the triage window's "Escalate: bad segmentation" button
+# gives (review/causal_review_widget.py), followed by " -- <the notes box>"
+# when the reviewer wrote a note.
+ESCALATED_FOR_SEGMENTATION = "reviewer escalated from triage: bad segmentation"
 TRIAGE_FAILED_REASON = ("triage_failed: the automatic quality check could not run "
                         "on this video -- a person checks it")
 
