@@ -1,10 +1,10 @@
-"""An answer given on the phone triage page is the same answer as one given
+"""An answer given on the phone triage window is the same answer as one given
 in the desktop review window: the same files, byte for byte.
 
-WHY: the phone page exists so a reviewer can answer triage pellets away
+WHY: the phone window exists so a reviewer can answer triage pellets away
 from the desk. Its answers must be indistinguishable from the window's, or
 every later step (the return scan, the results step, the corpus index)
-would have to know where an answer came from. So the page never builds or
+would have to know where an answer came from. So the window never builds or
 writes a review itself: both call review/triage_answers.py (the record,
 the checks, the save).
 
@@ -73,15 +73,34 @@ def _desktop_answer(viewer, bundle, outcome, reach_index, notes, bounds=None):
     viewer.window.remove_dock_widget(dock)
 
 
-def _phone_answer(queue, outcome, reach_index, notes, bounds=None):
+def _phone_answer(queue, monkeypatch, outcome, reach_index, notes, bounds=None):
+    """The same answer given in the phone triage window, by its buttons."""
+    from qtpy.QtCore import Qt
     from mousereach.review.phone_triage.session import TriageSession
+    from mousereach.review.phone_triage.window import TriagePanel
+    # "No outcome picked: save as open?" is answered "Save as open".
+    monkeypatch.setattr(TriagePanel, "_ask", lambda self, text, buttons: buttons[-1][1])
     s = TriageSession(queue)
-    st = s.state()
-    assert st["segment_num"] == 1
-    reach = None if reach_index is None else {"index": reach_index}
-    b = None if bounds is None else {"start": bounds[0], "end": bounds[1]}
-    r = s.answer(1, outcome, reach, b, notes)
-    assert r["saved"]
+    p = TriagePanel(s)
+    p.resize(400, 840)
+    p.load()
+    assert p.S["segment_num"] == 1
+    if outcome is not None:
+        p.out_buttons[outcome].click()
+    if reach_index is not None:
+        row = next(p.reach_list.item(i) for i in range(p.reach_list.count())
+                   if p.reach_list.item(i).data(Qt.UserRole) == reach_index)
+        p._reach_tapped(row)                    # a tap on the reach row
+        p.did_btn.click()
+    if bounds is not None:                      # "start here" / "end here"
+        p.show_frame(bounds[0])
+        p.start_btn.click()
+        p.show_frame(bounds[1])
+        p.end_btn.click()
+    p.notes.setPlainText(notes)
+    saved_before = s.saved_here
+    p.save_btn.click()
+    assert s.saved_here == saved_before + 1
     s.release()
 
 
@@ -105,7 +124,7 @@ def test_phone_and_desktop_write_identical_files(tmp_path, monkeypatch, viewer,
 
     shutil.rmtree(tmp_path / "work")
     shutil.copytree(before, tmp_path / "work")
-    _phone_answer(queue, outcome, reach_index, notes, bounds)
+    _phone_answer(queue, monkeypatch, outcome, reach_index, notes, bounds)
     phone = _written(tmp_path / "work")
 
     review = f"Processing/Review/triage/{STEM}/{STEM}_causal_review.json"

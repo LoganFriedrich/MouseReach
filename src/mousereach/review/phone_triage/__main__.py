@@ -1,3 +1,3 @@
-from .server import main
+from .window import main
 
 raise SystemExit(main())

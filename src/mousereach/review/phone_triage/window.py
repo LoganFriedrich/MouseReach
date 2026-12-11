@@ -1,0 +1,656 @@
+"""Phone triage window: a phone-shaped desktop window for answering triage
+pellets, opened as whoever runs it (``mousereach-phone-triage``).
+
+It is meant to be used through Remote Desktop from a phone: it opens full
+screen, so it takes the session's size (the phone's), and lays itself out
+for portrait or landscape whenever the window's shape changes.
+
+What is asked and what an answer is come from the desktop Triage Review
+window's own code (review/triage_answers.py) through the reviewer's walk
+(session.TriageSession): the same queue and order, the same claim on the
+video in both directions, the same record and save, the refusal to save
+over a review saved elsewhere, and the claim kept in use while looking.
+Frames are the window's reader's frames, by number (frames.FrameSource).
+
+Layout, portrait: the video on top (pinch, the wheel or the + / - buttons to
+zoom; drag with one finger or the mouse while zoomed; double-tap or "1x" to
+reset), then the frame number, pellet n of N and the suggestion; -10, -1,
+Play, +1, +10; the reach list (tap: jump to it and select it), "This one did
+it", "Start here" / "End here", "+" (add a reach the detector missed); the
+outcome buttons; notes; "Needs desktop" and "Save + Next" always at the
+bottom. Landscape: the video on the left, the controls in a strip on the
+right. A second tab, Progress, shows the pipeline dashboard's tab 1.
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+from pathlib import Path
+from typing import Optional
+
+from qtpy.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
+from qtpy.QtGui import QPainter, QPixmap
+from qtpy.QtWidgets import (QApplication, QBoxLayout, QGridLayout, QHBoxLayout, QLabel,
+                            QListWidget, QListWidgetItem, QMessageBox, QPinchGesture,
+                            QPlainTextEdit, QPushButton, QScrollArea, QTabWidget,
+                            QVBoxLayout, QWidget)
+
+from .session import IDLE_RELEASE_S, PhoneTriageError, TriageSession
+
+# The lab's tools close themselves after 30 minutes without use, warning first;
+# playing frames or a running count is use. Unsaved choices are not kept.
+IDLE_CLOSE_S = IDLE_RELEASE_S
+IDLE_WARN_S = IDLE_CLOSE_S - 5 * 60
+_INPUT = {QEvent.MouseButtonPress, QEvent.KeyPress, QEvent.Wheel, QEvent.TouchBegin,
+          QEvent.Gesture}
+
+logger = logging.getLogger(__name__)
+
+LABEL = {"untouched": "Untouched", "displaced_sa": "Displaced (in SA)",
+         "displaced_outside": "Displaced outside SA", "retrieved": "Retrieved",
+         "abnormal": "Abnormal", "triaged": "undecided"}
+ZMAX = 8.0
+STYLE = """
+QWidget { font-size: 17px; }
+QPushButton { min-height: 46px; padding: 4px 8px; }
+QPushButton:checked { background: #2f6fde; color: white; font-weight: bold; }
+QPushButton#save { background: #2e9d55; color: white; font-weight: bold; }
+QPushButton#needs { background: #6b5230; color: white; }
+QPushButton#zoom { min-height: 44px; min-width: 44px; font-size: 22px; font-weight: bold;
+                   background: rgba(30,30,34,200); color: white; border-radius: 22px;
+                   border: 2px solid rgba(255,255,255,160); }
+QListWidget::item { min-height: 44px; }
+QTabBar::tab { min-height: 40px; min-width: 120px; }
+"""
+
+
+class FrameView(QWidget):
+    """One frame, with zoom and pan on the video only."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.pix = QPixmap()
+        self.s, self.tx, self.ty = 1.0, 0.0, 0.0
+        self._drag = None
+        self.setMinimumSize(160, 120)
+        self.setAttribute(Qt.WA_AcceptTouchEvents)
+        self.grabGesture(Qt.PinchGesture)
+        self.setStyleSheet("background: black;")
+        self.zin = self._zoom_button("+", lambda: self.zoom_at(1.5))
+        self.zout = self._zoom_button("-", lambda: self.zoom_at(1 / 1.5))
+        self.zfit = self._zoom_button("1x", self.reset)
+
+    def _zoom_button(self, text, slot):
+        b = QPushButton(text, self)
+        b.setObjectName("zoom")
+        b.clicked.connect(slot)
+        return b
+
+    def set_frame(self, data: bytes) -> None:
+        self.pix.loadFromData(data, "JPG")
+        self.update()
+
+    # --- zoom -------------------------------------------------------------
+    def clamp(self) -> None:
+        w, h = self.width(), self.height()
+        self.s = max(1.0, min(ZMAX, self.s))
+        self.tx = min(0.0, max(w - w * self.s, self.tx))
+        self.ty = min(0.0, max(h - h * self.s, self.ty))
+
+    def zoom_at(self, factor: float, px: Optional[float] = None,
+                py: Optional[float] = None) -> None:
+        """Zoom by ``factor`` keeping the picture point under (px, py)
+        (default the centre) where it is."""
+        if px is None:
+            px, py = self.width() / 2, self.height() / 2
+        s = max(1.0, min(ZMAX, self.s * factor))
+        cx, cy = (px - self.tx) / self.s, (py - self.ty) / self.s
+        self.s, self.tx, self.ty = s, px - cx * s, py - cy * s
+        self._changed()
+
+    def reset(self) -> None:
+        self.s, self.tx, self.ty = 1.0, 0.0, 0.0
+        self._changed()
+
+    def _changed(self) -> None:
+        self.clamp()
+        self.zfit.setText("1x" if self.s < 1.001 else "%.1fx" % self.s)
+        self.update()
+
+    # --- events -----------------------------------------------------------
+    def resizeEvent(self, e):
+        m, size = 8, 46
+        x = self.width() - size - m
+        for i, b in enumerate((self.zin, self.zout, self.zfit)):
+            b.setGeometry(x, self.height() - (3 - i) * (size + m), size, size)
+        self._changed()
+        super().resizeEvent(e)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), Qt.black)
+        if self.pix.isNull():
+            return
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.translate(self.tx, self.ty)
+        p.scale(self.s, self.s)
+        w, h = self.width(), self.height()
+        k = min(w / self.pix.width(), h / self.pix.height())
+        pw, ph = self.pix.width() * k, self.pix.height() * k
+        p.drawPixmap(QRectF((w - pw) / 2, (h - ph) / 2, pw, ph), self.pix,
+                     QRectF(self.pix.rect()))
+
+    def event(self, e):
+        if e.type() == QEvent.Gesture:
+            pinch = e.gesture(Qt.PinchGesture)
+            if pinch is not None:
+                c = self.mapFromGlobal(pinch.centerPoint().toPoint())
+                self.zoom_at(pinch.scaleFactor(), c.x(), c.y())
+                return True
+        return super().event(e)
+
+    def wheelEvent(self, e):
+        pos = e.position() if hasattr(e, "position") else QPointF(e.pos())
+        self.zoom_at(1.25 if e.angleDelta().y() > 0 else 1 / 1.25, pos.x(), pos.y())
+
+    def mousePressEvent(self, e):
+        self._drag = (e.pos(), self.tx, self.ty)
+
+    def mouseMoveEvent(self, e):
+        if self._drag is not None and self.s > 1.0:
+            start, tx, ty = self._drag
+            d = e.pos() - start
+            self.tx, self.ty = tx + d.x(), ty + d.y()
+            self._changed()
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        self.reset()
+
+
+class TriagePanel(QWidget):
+    """The Triage tab: one pellet at a time from ``session``."""
+
+    def __init__(self, session: TriageSession, parent=None):
+        super().__init__(parent)
+        self.session = session
+        self.S = None            # the session's state for the pellet on screen
+        self.cur = 0
+        self.selected = None     # reach row selected: index, "typed" or "none"
+        self.causal = None       # {"index": i} | {"typed": [s, e]} | None
+        self.bounds = None       # {"start", "end"} for the causal reach
+        self.outcome = None
+        self.play_timer = QTimer(self)
+        self.play_timer.timeout.connect(self._play_step)
+        self._build()
+
+    # --- building ------------------------------------------------------------
+    def _button(self, text, slot, name=None):
+        b = QPushButton(text)
+        if name:
+            b.setObjectName(name)
+        b.clicked.connect(slot)
+        return b
+
+    def _build(self):
+        self.box = QBoxLayout(QBoxLayout.TopToBottom, self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(0)
+        self.view = FrameView()
+        self.box.addWidget(self.view)
+
+        self.side = QWidget()
+        side = QVBoxLayout(self.side)
+        side.setContentsMargins(6, 4, 6, 4)
+        inner = QWidget()
+        col = QVBoxLayout(inner)
+        col.setContentsMargins(4, 4, 4, 4)
+        self.video_label = QLabel("")
+        self.video_label.setStyleSheet("color: #999; font-size: 14px;")
+        col.addWidget(self.video_label)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        col.addWidget(self.info)
+        self.sugg = QLabel("")
+        self.sugg.setWordWrap(True)
+        self.sugg.setStyleSheet("color: #aaa; font-size: 15px;")
+        col.addWidget(self.sugg)
+        self.resume_btn = self._button("Continue triage", self.load)
+        self.resume_btn.setVisible(False)
+        col.addWidget(self.resume_btn)
+        steps = QHBoxLayout()
+        for text, d in (("-10", -10), ("-1", -1)):
+            steps.addWidget(self._button(text, lambda _=False, d=d: self.step(d)))
+        self.play_btn = self._button("Play", self.toggle_play)
+        steps.addWidget(self.play_btn)
+        for text, d in (("+1", 1), ("+10", 10)):
+            steps.addWidget(self._button(text, lambda _=False, d=d: self.step(d)))
+        col.addLayout(steps)
+        col.addWidget(QLabel("<b>Reaches</b>"))
+        self.reach_list = QListWidget()
+        self.reach_list.setMinimumHeight(150)
+        self.reach_list.itemClicked.connect(self._reach_tapped)
+        col.addWidget(self.reach_list)
+        self.did_btn = self._button("This one did it", self.mark_did)
+        col.addWidget(self.did_btn)
+        edges = QHBoxLayout()
+        self.start_btn = self._button("Start here", lambda: self.set_edge("start"))
+        self.end_btn = self._button("End here", lambda: self.set_edge("end"))
+        self.add_btn = self._button("+", self.add_reach)
+        for b in (self.start_btn, self.end_btn, self.add_btn):
+            edges.addWidget(b)
+        col.addLayout(edges)
+        self.bounds_label = QLabel("")
+        self.bounds_label.setStyleSheet("color: #aaa; font-size: 15px;")
+        col.addWidget(self.bounds_label)
+        col.addWidget(QLabel("<b>Outcome</b>"))
+        self.outs = QGridLayout()
+        col.addLayout(self.outs)
+        self.out_buttons = {}
+        col.addWidget(QLabel("<b>Notes</b>"))
+        self.notes = QPlainTextEdit()
+        self.notes.setPlaceholderText("Optional notes for this pellet")
+        self.notes.setFixedHeight(80)
+        col.addWidget(self.notes)
+        col.addStretch(1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setWidget(inner)
+        side.addWidget(self.scroll, 1)
+        final = QHBoxLayout()
+        self.needs_btn = self._button("Needs desktop", self.needs_desktop, "needs")
+        self.save_btn = self._button("Save + Next", lambda: self.save(False), "save")
+        final.addWidget(self.needs_btn, 1)
+        final.addWidget(self.save_btn, 2)
+        side.addLayout(final)
+        self.box.addWidget(self.side)
+
+    def resizeEvent(self, e):
+        self.reflow()
+        super().resizeEvent(e)
+
+    def reflow(self):
+        """Portrait: video on top. Landscape: video left, controls right."""
+        w, h = self.width(), self.height()
+        if w > h:
+            self.box.setDirection(QBoxLayout.LeftToRight)
+            self.view.setMaximumHeight(16777215)
+            self.view.setMinimumHeight(0)
+            self.side.setFixedWidth(int(min(max(w * 0.44, 300), 460)))
+            self.box.setStretch(0, 1)
+            self.box.setStretch(1, 0)
+        else:
+            self.box.setDirection(QBoxLayout.TopToBottom)
+            self.side.setMinimumWidth(0)
+            self.side.setMaximumWidth(16777215)
+            self.view.setFixedHeight(int(min(h * 0.45, w * 1.12)))
+            self.box.setStretch(0, 0)
+            self.box.setStretch(1, 1)
+
+    # --- the pellet ----------------------------------------------------------
+    def _ask(self, text, buttons):
+        """A question with the given (label, value) buttons; the chosen value."""
+        box = QMessageBox(self)
+        box.setText(text)
+        chosen = {}
+        for label, value in buttons:
+            b = box.addButton(label, QMessageBox.AcceptRole)
+            chosen[b] = value
+        box.exec_()
+        return chosen.get(box.clickedButton())
+
+    def _tell(self, text):
+        self._ask(text, [("OK", True)])
+
+    def _enable(self, on: bool):
+        for w in self.side.findChildren(QPushButton):
+            if w is not self.resume_btn:
+                w.setEnabled(on)
+
+    def load(self):
+        self.stop()
+        self.resume_btn.setVisible(False)
+        try:
+            st = self.session.state()
+        except PhoneTriageError as e:
+            self._tell(str(e))
+            return
+        self.S = st
+        if st.get("done"):
+            self.video_label.setText("")
+            self.info.setText("")
+            self.sugg.setText(st.get("message", ""))
+            self.reach_list.clear()
+            self._enable(False)
+            return
+        self._enable(True)
+        self.video_label.setText(st["video"])
+        algo = LABEL.get(st["algo_outcome"], st["algo_outcome"] or "no call")
+        r = st.get("suggested_reach")
+        rs = "no reach suggested"
+        if r:
+            rs = "reach %s (%s-%s)" % (r.get("reach_id", "?"), r["start"], r["end"])
+            if not st["suggestion_is_algo_call"]:
+                rs += ", nearest the interaction"
+        text = "Algorithm: outcome %s; %s" % (algo, rs)
+        if st.get("flag_reason"):
+            text += " - %s" % st["flag_reason"]
+        if st.get("earlier"):
+            text += "\nEarlier: " + " ".join(st["earlier"])
+        self.sugg.setText(text)
+        self.outcome = st.get("outcome_preselected") or None
+        d = st.get("default_reach")
+        self.causal = None if d is None else {"index": d}
+        self.bounds = self._reach_frames(self.causal)
+        self.selected = (self.causal["index"] if self.causal
+                         else ("none" if self._no_reach() else None))
+        self.notes.setPlainText("")
+        self.view.reset()
+        self._build_outcomes()
+        self._render_reaches()
+        self.show_frame(st["opening_frame"])
+
+    def show_frame(self, n: int):
+        if not self.S or self.S.get("done"):
+            return
+        n = max(self.S["start_frame"], min(self.S["end_frame"], int(n)))
+        try:
+            self.view.set_frame(self.session.picture(n))
+        except PhoneTriageError:
+            # The video is no longer open: say so, nothing is lost.
+            self._let_go()
+            return
+        self.cur = n
+        self.info.setText("Frame <b>%d</b> &nbsp; Pellet <b>%d of %d</b> &nbsp; seg #%d (%d-%d)"
+                          % (n, self.S["pellet_index"], self.S["pellet_count"],
+                             self.S["segment_num"], self.S["start_frame"],
+                             self.S["end_frame"]))
+        self._render_bounds()
+
+    def step(self, d: int):
+        self.stop()
+        self.show_frame(self.cur + d)
+
+    def toggle_play(self):
+        if self.play_timer.isActive():
+            self.stop()
+            return
+        self.play_btn.setText("Pause")
+        self.play_timer.start(int(1000 / (self.S.get("fps") or 60.0)))
+
+    def stop(self):
+        self.play_timer.stop()
+        self.play_btn.setText("Play")
+
+    def _play_step(self):
+        if not self.S or self.cur >= self.S["end_frame"]:
+            self.stop()
+            return
+        self.show_frame(self.cur + 1)
+
+    # --- reaches -------------------------------------------------------------
+    def _reach_frames(self, c):
+        if not c:
+            return None
+        if c.get("typed"):
+            return {"start": c["typed"][0], "end": c["typed"][1]}
+        r = self.S["reaches"][c["index"]]
+        return {"start": r["start"], "end": r["end"]}
+
+    def _no_reach(self):
+        return bool(self.S) and self.outcome in self.S["no_reach_outcomes"]
+
+    def _render_reaches(self):
+        lst = self.reach_list
+        lst.clear()
+        off = self._no_reach()
+        rows = [("none", "No reach - nothing acted on this pellet", "")]
+        for r in self.S["reaches"]:
+            tag = ("nearest interaction" if r["likely"]
+                   else "" if r["candidate"] else "ruled out as miss")
+            rows.append((r["index"], "Reach %s: %d-%d" % (
+                r["reach_id"] if r["reach_id"] is not None else r["index"],
+                r["start"], r["end"]), tag))
+        if self.causal and self.causal.get("typed"):
+            rows.append(("typed", "Added reach: %d-%d" % tuple(self.causal["typed"]),
+                         "not detected"))
+        for key, label, tag in rows:
+            is_causal = ((key == "none" and self.selected == "none") or
+                         (self.causal is not None and (
+                             (self.causal.get("typed") and key == "typed") or
+                             (not self.causal.get("typed") and self.causal["index"] == key))))
+            text = label + ("   (%s)" % tag if tag else "")
+            if is_causal:
+                text += "   - %s" % ("chosen" if key == "none" else "DID IT")
+            item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, key)
+            if off and key != "none":
+                item.setFlags(Qt.NoItemFlags)
+            lst.addItem(item)
+            if self.selected == key:
+                item.setSelected(True)
+        self.did_btn.setEnabled(not off and self.selected not in (None, "none"))
+        for b in (self.start_btn, self.end_btn, self.add_btn):
+            b.setEnabled(not off)
+        self._render_bounds()
+
+    def _render_bounds(self):
+        if not self.causal:
+            self.bounds_label.setText("No reach named.")
+            return
+        f = self.bounds or self._reach_frames(self.causal)
+        self.bounds_label.setText("Causal reach frames: %d to %d%s" % (
+            f["start"], f["end"], " (added)" if self.causal.get("typed") else ""))
+
+    def _reach_tapped(self, item):
+        key = item.data(Qt.UserRole)
+        if self._no_reach() and key != "none":
+            return
+        self.stop()
+        self.selected = key
+        if key == "none":
+            self.causal, self.bounds = None, None
+        else:
+            f = (self._reach_frames(self.causal) if key == "typed"
+                 else self.S["reaches"][key])
+            self.show_frame(f["start"])
+        self._render_reaches()
+
+    def _make_causal(self, key):
+        if key == "typed":
+            return
+        self.causal = {"index": key}
+        r = self.S["reaches"][key]
+        self.bounds = {"start": r["start"], "end": r["end"]}
+
+    def mark_did(self):
+        if self.selected in (None, "none"):
+            return
+        self._make_causal(self.selected)
+        self._render_reaches()
+
+    def set_edge(self, which):
+        if (self.selected not in (None, "none", "typed")
+                and not (self.causal and self.causal.get("index") == self.selected)):
+            self._make_causal(self.selected)
+        if not self.causal:
+            self._tell("Pick a reach first, or + to add one.")
+            return
+        if self.causal.get("typed"):
+            self.causal["typed"][0 if which == "start" else 1] = self.cur
+            self.bounds = {"start": self.causal["typed"][0], "end": self.causal["typed"][1]}
+        else:
+            self.bounds = dict(self.bounds or self._reach_frames(self.causal))
+            self.bounds[which] = self.cur
+        self._render_reaches()
+
+    def add_reach(self):
+        e = min(self.S["end_frame"], self.cur + 10)
+        self.causal = {"typed": [self.cur, e]}
+        self.bounds = {"start": self.cur, "end": e}
+        self.selected = "typed"
+        self._render_reaches()
+
+    # --- outcome -------------------------------------------------------------
+    def _build_outcomes(self):
+        while self.outs.count():
+            w = self.outs.takeAt(0).widget()
+            if w is not None:
+                w.hide()                 # gone at once, deleted when Qt is idle
+                w.setParent(None)
+                w.deleteLater()
+        self.out_buttons = {}
+        for i, o in enumerate(self.S["outcome_choices"]):
+            b = QPushButton(LABEL.get(o, o))
+            b.setCheckable(True)
+            b.setChecked(o == self.outcome)
+            b.clicked.connect(lambda _=False, o=o: self.pick_outcome(o))
+            self.outs.addWidget(b, i // 2, i % 2)
+            self.out_buttons[o] = b
+
+    def pick_outcome(self, o):
+        self.outcome = None if (self.outcome == o and self.S["outcome_required"]) else o
+        if self._no_reach():
+            self.causal, self.bounds, self.selected = None, None, "none"
+        for k, b in self.out_buttons.items():
+            b.setChecked(k == self.outcome)
+        self._render_reaches()
+
+    # --- save ------------------------------------------------------------------
+    def save(self, keep: bool):
+        if not self.S or self.S.get("done"):
+            return
+        if self.S["outcome_required"] and not self.outcome:
+            if not self._ask("No outcome picked: the pellet is saved as still open and "
+                             "stays in the queue.",
+                             [("Pick one", False), ("Save as open", True)]):
+                return
+        no = self._no_reach() or not self.causal
+        reach = None if no else ({"typed": list(self.causal["typed"])}
+                                 if self.causal.get("typed")
+                                 else {"index": self.causal["index"]})
+        bounds = None if no else (self.bounds or self._reach_frames(self.causal))
+        try:
+            r = self.session.answer(self.S["segment_num"], self.outcome, reach, bounds,
+                                    self.notes.toPlainText(), keep)
+        except PhoneTriageError as e:
+            self._tell(str(e))
+            return
+        if r.get("ask"):
+            if self._ask(r["ask"], [("Take another look", False), ("Keep my answer", True)]):
+                self.save(True)
+            return
+        for w in r.get("warnings") or []:
+            self._tell(w)
+        self.load()
+
+    def needs_desktop(self):
+        if not self.S or self.S.get("done"):
+            return
+        try:
+            self.session.needs_desktop(self.S["segment_num"])
+        except PhoneTriageError as e:
+            self._tell(str(e))
+        self.load()
+
+    def _let_go(self):
+        self.stop()
+        self.S = None
+        self._enable(False)
+        self.sugg.setText("The video is no longer open here (let go, or it left the "
+                          "queue). Answers already saved are kept.")
+        self.resume_btn.setVisible(True)
+        self.resume_btn.setEnabled(True)
+
+
+class PhoneTriageWindow(QTabWidget):
+    """The window: Triage | Progress."""
+
+    def __init__(self, session: TriageSession, counts_path=None):
+        super().__init__()
+        from .progress import ProgressPanel
+        self.setWindowTitle("Phone Triage")
+        self.setStyleSheet(STYLE)
+        self.session = session
+        self.triage = TriagePanel(session)
+        self.addTab(self.triage, "Triage")
+        self.progress = ProgressPanel(counts_path)
+        self.addTab(self.progress, "Progress")
+        close = QPushButton("Close")
+        close.setStyleSheet("min-height: 32px;")
+        close.clicked.connect(self.close)
+        self.setCornerWidget(close, Qt.TopRightCorner)
+        self.last_input = time.time()
+        QApplication.instance().installEventFilter(self)
+        self.idle_timer = QTimer(self)
+        self.idle_timer.timeout.connect(self.idle_check)
+        self.idle_timer.start(30 * 1000)
+        QTimer.singleShot(0, self.triage.load)
+
+    def eventFilter(self, obj, e):
+        if e.type() in _INPUT:
+            self.last_input = time.time()
+        return False
+
+    def idle_check(self, now: Optional[float] = None):
+        """Warn five minutes before closing; close after IDLE_CLOSE_S unused."""
+        now = time.time() if now is None else now
+        busy = self.triage.play_timer.isActive() or self.progress.counting
+        idle = 0 if busy else now - max(self.last_input, self.session.last_used)
+        if idle >= IDLE_CLOSE_S:
+            self.close()
+        elif idle >= IDLE_WARN_S:
+            self.setTabText(0, "Triage: closing in %d min unless used"
+                            % max(1, round((IDLE_CLOSE_S - idle) / 60)))
+        else:
+            self.setTabText(0, "Triage")
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_F11:
+            self.showNormal() if self.isFullScreen() else self.showFullScreen()
+            return
+        super().keyPressEvent(e)
+
+    def closeEvent(self, e):
+        self.triage.stop()
+        self.idle_timer.stop()
+        QApplication.instance().removeEventFilter(self)
+        self.session.release()
+        super().closeEvent(e)
+
+
+def main(argv=None) -> int:
+    from mousereach.review.queue_groups import add_group_arguments
+    from mousereach.review.staging import DEFAULT_PENDING_DIR
+    parser = argparse.ArgumentParser(
+        prog="mousereach-phone-triage",
+        description="Phone triage window: answer triage pellets in a phone-shaped "
+                    "window (used from a phone over Remote Desktop). Opens full "
+                    "screen as whoever runs it.")
+    parser.add_argument("--pending-dir", type=Path, default=DEFAULT_PENDING_DIR,
+                        help="The triage queue folder (default: the configured one).")
+    parser.add_argument("--windowed", action="store_true",
+                        help="Open as a phone-sized window instead of full screen.")
+    add_group_arguments(parser)
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if args.pending_dir is None or not Path(args.pending_dir).is_dir():
+        print("Triage queue folder not found: %s" % args.pending_dir)
+        return 1
+    app = QApplication.instance() or QApplication(sys.argv)
+    win = PhoneTriageWindow(TriageSession(Path(args.pending_dir),
+                                          group=getattr(args, "group", None)))
+    if args.windowed:
+        win.resize(400, 840)
+        win.show()
+    else:
+        win.showFullScreen()
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

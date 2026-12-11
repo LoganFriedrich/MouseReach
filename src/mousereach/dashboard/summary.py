@@ -952,6 +952,34 @@ def save_counts(path, counted_at: float, catalog: Mapping, summaries: Mapping[st
         raise
 
 
+def save_count(path, files: Mapping[str, Mapping], sheet: Optional[SheetInfo] = None,
+               focus: Optional[Focus] = None,
+               open_pellets: Optional[Mapping[str, int]] = None,
+               counted_at: Optional[float] = None) -> None:
+    """Keep one count ``files`` as the saved count tab 1 opens with: the
+    choices it offers and the summary of each (with the focus summaries when
+    a focus list is set up). Raises on failure."""
+    catalog = build_catalog(files, extra_projects=settings_projects())
+    summaries = summaries_for_every_choice(files, catalog, sheet, focus=focus,
+                                           open_pellets=open_pellets)
+    save_counts(path, _time.time() if counted_at is None else counted_at, catalog, summaries)
+
+
+def recount(path, progress=None) -> Optional["SavedCounts"]:
+    """The dashboard's count, without its window: read the pipeline folders
+    (folder_scan.scan_pipeline_folders), the tracking sheets, the lab's focus
+    list and the triage pellets still open, exactly as tab 1's Refresh counts
+    does, save it to ``path`` and return it as loaded back. Slow (about a
+    minute): run it off the screen's thread. Raises when the count fails."""
+    from .folder_scan import scan_pipeline_folders
+    files = scan_pipeline_folders(progress=progress)
+    sheet = read_sheet_info()
+    focus = read_focus()
+    open_pellets = read_open_pellets() if focus.usable else {}
+    save_count(path, files, sheet, focus, open_pellets)
+    return load_counts(path)
+
+
 @dataclass
 class SavedCounts:
     counted_at: float

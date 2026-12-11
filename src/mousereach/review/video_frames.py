@@ -1,7 +1,7 @@
 """Reading a video's frames by number, for the review tools.
 
 LazyVideo is the array-like view the review window shows (napari reads it as
-an image stack) and the phone triage page reads its pictures from, so a frame
+an image stack) and the phone triage window reads its pictures from, so a frame
 number names the same picture in both. No Qt here.
 
 ASCII-only log text (Windows cp1252 consoles cannot print Unicode).

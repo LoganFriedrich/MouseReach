@@ -13,7 +13,7 @@ review/triage_answers.py, the code the desktop review window runs:
 - the record and its checks: triage_record, answer_check, double_check;
 - the save: write_review, after every answer (the desktop's "Save").
 
-Nothing here is web or Qt; server.py turns these calls into pages.
+Nothing here is Qt; window.py turns these calls into the window.
 
 ASCII-only log text (Windows cp1252 consoles cannot print Unicode).
 """
@@ -35,8 +35,8 @@ logger = logging.getLogger(__name__)
 # A video left untouched this long is let go (its claim released, its
 # pictures dropped): the lab's tools close themselves after 30 minutes
 # without activity so an idle tool holds no memory, and a phone left in a
-# pocket must not keep a video from the desktop reviewers. The server itself
-# stays up; the next request picks a video again.
+# pocket must not keep a video from the desktop reviewers. The window closes
+# itself after the same time (window.IDLE_CLOSE_S), which lets the video go.
 IDLE_RELEASE_S = 30 * 60
 CLAIM_TOUCH_EVERY_S = 60
 
@@ -250,7 +250,7 @@ class TriageSession:
             return self.next_video()
 
     def state(self) -> Dict[str, Any]:
-        """Everything the page shows for the pellet on screen."""
+        """Everything the window shows for the pellet on screen."""
         with self.lock:
             if not self.ensure_video():
                 return {"done": True,
@@ -305,7 +305,7 @@ class TriageSession:
             }
 
     def _reach_pick(self, seg, choices, reach: Optional[Dict[str, Any]]):
-        """The reach the page named, as the desktop picker reads it
+        """The reach the window named, as the desktop picker reads it
         (_read_reach_pick): a listed reach by its index, or typed frames
         snapped to a detected reach (snap_to_detected_reach)."""
         if not reach:
@@ -337,7 +337,7 @@ class TriageSession:
             self.last_used = time.time()
             seg = self.current_segment()
             if seg is None or int(segment_num) != seg["segment_num"]:
-                raise PhoneTriageError("The page is out of date: reload it.")
+                raise PhoneTriageError("The pellet on screen is out of date; nothing was saved.")
             if outcome is not None and outcome not in ta.OUTCOME_CHOICES:
                 raise PhoneTriageError("Unknown outcome: %s" % outcome)
             if not review_claims.claim(self.bundle):
@@ -360,8 +360,8 @@ class TriageSession:
             if outcome in ta.OUTCOMES_WITHOUT_A_REACH:
                 reach = None
             pick = self._reach_pick(seg, choices, reach)
-            # The causal reach's first and last frame: as confirmed on the
-            # page, else the named reach's own frames (the desktop fills its
+            # The causal reach's first and last frame: as confirmed in the
+            # window, else the named reach's own frames (the desktop fills its
             # bounds row the same way, _fill_causal_bounds).
             named = pick if pick is not None else pinned
             if named is None:
@@ -431,7 +431,7 @@ class TriageSession:
             self.last_used = time.time()
             seg = self.current_segment()
             if seg is None or int(segment_num) != seg["segment_num"]:
-                raise PhoneTriageError("The page is out of date: reload it.")
+                raise PhoneTriageError("The pellet on screen is out of date; nothing was saved.")
             self._advance()
             return {"skipped": True, "segment_num": seg["segment_num"]}
 

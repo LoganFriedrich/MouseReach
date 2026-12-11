@@ -898,13 +898,8 @@ class PipelineDashboard(QWidget):
             path = self._counts_file()
             if path is None:
                 return
-            catalog = summary_mod.build_catalog(
-                files, extra_projects=summary_mod.settings_projects())
-            summaries = summary_mod.summaries_for_every_choice(
-                files, catalog, getattr(self, "_sheet_info", None),
-                focus=self._focus, open_pellets=self._open_pellets)
-            import time as _time
-            summary_mod.save_counts(path, _time.time(), catalog, summaries)
+            summary_mod.save_count(path, files, getattr(self, "_sheet_info", None),
+                                   self._focus, self._open_pellets)
         except Exception as e:
             logger.warning("could not save the dashboard count: %s", e)
 

@@ -1,18 +1,16 @@
-"""The phone triage page: its walk through the queue, its lock against the
-desktop window, its pictures, its password and its web answers.
+"""The phone triage window's walk through the queue (session.py): its
+order, its lock against the desktop window, its pictures and its saves.
 
-WHY: a reviewer answers triage pellets from a phone. The page asks what the
-review window asks (the same queue, order, pellets and suggestion), shows
+WHY: a reviewer answers triage pellets in a phone-shaped window. It asks what
+the review window asks (the same queue, order, pellets and suggestion), shows
 exactly the frame it names, never takes a video a desktop window has open
-(nor lets a desktop window take the one on the phone), leaves a pellet in
-the queue on "Needs desktop", and keeps out anyone without the password.
-That its saved answers equal the window's is test_phone_answer_equals_
-desktop_answer.py. Built under tmp_path with invented ids; the server
-listens on 127.0.0.1 only.
+(nor lets a desktop window take the one it has), keeps its claim in use while
+the reviewer looks, never saves over a review saved elsewhere, and leaves a
+pellet in the queue on "Needs desktop". That its saved answers equal the
+window's is test_phone_answer_equals_desktop_answer.py; the window itself is
+test_phone_triage_window.py. Built under tmp_path with invented ids.
 """
-import http.client
 import json
-import threading
 import time
 
 import cv2
@@ -22,7 +20,6 @@ import pytest
 from phone_triage_support import (STEM, frame_value, freeze_clock_and_name,
                                   make_bundle, point_roots_at)
 from mousereach.review import review_claims
-from mousereach.review.phone_triage import server as srv
 from mousereach.review.phone_triage.session import (IDLE_RELEASE_S, PhoneTriageError,
                                                     TriageSession)
 from mousereach.watcher import claim_marker as cm
@@ -122,7 +119,7 @@ def test_a_desktop_window_skips_the_video_open_on_the_phone(queue):
     s.state()
     assert review_claims.holder(b) == review_claims.who()
     # A desktop window is another process: its claim is refused while the
-    # phone server holds the marker.
+    # phone window holds the marker.
     marker = review_claims.claims_dir(b) / f"{b.name}{review_claims.SUFFIX}"
     assert marker.is_file()
     assert not cm.take(review_claims.claims_dir(b), b.name, "OTHERPC/reviewer-b",
@@ -209,105 +206,3 @@ def test_an_idle_phone_lets_the_video_go(queue):
     assert not s.release_if_idle(time.time() + 60)
     assert s.release_if_idle(time.time() + IDLE_RELEASE_S + 1)
     assert review_claims.holder(b) is None and s.frames is None
-
-
-# --------------------------------------------------------------- password
-
-def test_the_password_comes_from_the_environment_or_a_file_outside_the_code(tmp_path):
-    assert srv.read_password(environ={srv.PASSWORD_ENV: "pw-env"}) == "pw-env"
-    f = tmp_path / "pw.txt"
-    f.write_text("pw-file\n", encoding="utf-8")
-    assert srv.read_password(environ={srv.PASSWORD_FILE_ENV: str(f)}) == "pw-file"
-    assert srv.read_password(str(f), environ={}) == "pw-file"
-    with pytest.raises(srv.PasswordError):
-        srv.read_password(environ={})
-    inside = srv.Path(srv.__file__).resolve().parent / "pw.txt"   # never created
-    with pytest.raises(srv.PasswordError, match="inside the code folder"):
-        srv.read_password(str(inside), environ={})
-
-
-# --------------------------------------------------------------- the web
-
-@pytest.fixture
-def web(queue, monkeypatch):
-    monkeypatch.setattr(srv.time, "sleep", lambda s: None)    # wrong-password brake
-    b = make_bundle(queue)
-    session = TriageSession(queue)
-    httpd = srv.make_server(session, "correct horse", "127.0.0.1", 0)
-    t = threading.Thread(target=httpd.serve_forever, daemon=True)
-    t.start()
-    port = httpd.server_address[1]
-
-    def req(method, path, body=None, headers=None, cookie=None):
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-        h = dict(headers or {})
-        if cookie:
-            h["Cookie"] = cookie
-        c.request(method, path, body=body, headers=h)
-        r = c.getresponse()
-        data = r.read()
-        c.close()
-        return r, data
-
-    yield req, b
-    httpd.shutdown()
-    httpd.server_close()
-    session.release()
-
-
-def _login(req, pw="correct horse"):
-    r, _ = req("POST", "/login", "password=" + pw.replace(" ", "+"),
-               {"Content-Type": "application/x-www-form-urlencoded"})
-    return r, (r.getheader("Set-Cookie") or "").split(";")[0]
-
-
-def test_nothing_is_served_without_the_password(web):
-    req, b = web
-    r, body = req("GET", "/")
-    assert r.status == 200 and b'name="password"' in body and b"Save + Next" not in body
-    for path in ("/api/state", "/frame/60.jpg"):
-        r, _ = req("GET", path)
-        assert r.status == 401
-    r, _ = req("POST", "/api/answer", json.dumps({"segment_num": 1}),
-               {"X-Phone-Triage": "1"})
-    assert r.status == 401
-    r, cookie = _login(req, "wrong")
-    assert r.status == 401 and not cookie
-    assert review_claims.holder(b) is None       # nothing was opened
-
-
-def test_wrong_passwords_lock_the_address_out(web):
-    req, _ = web
-    for _ in range(srv.MAX_FAILURES):
-        _login(req, "wrong")
-    r, cookie = _login(req)                      # even the right one, for a while
-    assert r.status == 401 and not cookie
-
-
-def test_the_page_answers_over_the_web(web):
-    req, b = web
-    r, cookie = _login(req)
-    assert r.status == 303 and "HttpOnly" in r.getheader("Set-Cookie")
-    assert "SameSite=Strict" in r.getheader("Set-Cookie")
-    r, body = req("GET", "/", cookie=cookie)
-    assert b"Save + Next" in body and b"Needs desktop" in body
-    r, body = req("GET", "/api/state", cookie=cookie)
-    st = json.loads(body)
-    assert st["segment_num"] == 1
-    r, body = req("GET", "/frame/%d.jpg" % st["opening_frame"], cookie=cookie)
-    assert r.status == 200 and r.getheader("Content-Type") == "image/jpeg" and body[:2] == b"\xff\xd8"
-    answer = json.dumps({"segment_num": 1, "outcome": "retrieved", "reach": {"index": 1},
-                         "bounds": None, "notes": "", "keep": False})
-    r, _ = req("POST", "/api/answer", answer, {"Content-Type": "application/json"}, cookie)
-    assert r.status == 403                       # no page header: not from this page
-    assert _review(b) is None
-    r, body = req("POST", "/api/answer", answer,
-                  {"Content-Type": "application/json", "X-Phone-Triage": "1"}, cookie)
-    assert r.status == 200 and json.loads(body)["saved"]
-    by = {s["segment_num"]: s for s in _review(b)["segments"]}
-    assert by[1]["human"]["outcome"] == "retrieved"
-    r, body = req("POST", "/api/needs-desktop", json.dumps({"segment_num": 2}),
-                  {"Content-Type": "application/json", "X-Phone-Triage": "1"}, cookie)
-    assert r.status == 200
-    r, body = req("GET", "/api/state", cookie=cookie)
-    assert json.loads(body)["done"]

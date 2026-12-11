@@ -237,7 +237,7 @@ mousereach-review-pellet-outcomes --outcomes video_pellet_outcomes.json
 |---------|-------------|
 | `mousereach-review-tool` | Review window: answer triaged segments (saves a review record) |
 | `mousereach-fix-segmentation` | Segmentation Fixer: correct a video's cuts |
-| `mousereach-phone-triage` | Phone triage page: start its server if needed and open the page (see docs/PHONE_TRIAGE.md) |
+| `mousereach-phone-triage` | Phone triage window: triage pellets in a phone-shaped, full-screen window, with a Progress tab (see docs/PHONE_TRIAGE.md) |
 | `mousereach-unified-review` | Launch GT Tool (creates GT files) |
 | `mousereach-review-legacy` | Retired old Review Tool: prints which tool to use and stops |
 | `mousereach-triage-clearing` | Retired: prints "use mousereach-review-tool" and stops |
@@ -350,6 +350,7 @@ environment and work on any PC:
 
 1. **Copy startup script** → `Win+R` → `shell:startup` → paste `deploy/MouseReach-Watcher-Startup.bat`
 2. **Copy toggle shortcut** → paste `deploy/MouseReach-Toggle.bat` to Desktop
+3. **Phone triage (optional)** → paste `deploy/MouseReach-Phone-Triage.bat` to the reviewer's Desktop (see docs/PHONE_TRIAGE.md)
 
 On login, the startup script will:
 1. Wait for the shared pipeline folder (`MOUSEREACH_NAS_ROOT`, if set) to be available
