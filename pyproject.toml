@@ -127,7 +127,7 @@ mousereach-review-outcomes = "mousereach.outcomes.cli:main_review"  # Deprecated
 
 # Routine triage review: the causal review tool, TRIAGED-ONLY, over the Pending queue
 mousereach-review-tool = "mousereach.review.causal_review_widget:main"
-# Phone triage: start its server if needed and open the page (the launcher's main)
+# Phone triage: a phone-shaped desktop window for answering triage pellets
 mousereach-phone-triage = "mousereach.review.phone_triage.window:main"
 # Bulk release check for deep-review bundles (human-invoked; every segment answered)
 mousereach-review-release = "mousereach.review.release_cli:main"
