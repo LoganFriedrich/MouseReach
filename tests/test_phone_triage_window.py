@@ -93,6 +93,7 @@ def test_it_lays_itself_out_for_portrait_and_landscape(win, app):
 def test_zoom_buttons_and_one_pointer_drag(win, app):
     w, _ = win
     v = w.triage.view
+    v.reset()                                    # from 1x (it opens zoomed)
     v.zin.click()
     v.zin.click()
     assert v.s == pytest.approx(2.25) and v.zfit.text() == "2.2x"
@@ -209,8 +210,12 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
         y = b.mapTo(w, b.rect().bottomLeft()).y()
         assert 0 < y <= bottom, b.text()
     assert w._f > 17                             # text grows to read on the phone
-    assert t.reach_list.height() < 4 * round(w._f * 2.5)     # about three rows
-    assert t.view.height() > 600                 # the video takes the rest
+    row = round(w._f * 2.5)
+    assert t.reach_list.height() > 4 * row       # the reach list takes the spare room
+    gap = t.save_btn.mapTo(w, t.save_btn.rect().topLeft()).y() - \
+        t.notes.mapTo(w, t.notes.rect().bottomLeft()).y()
+    assert gap < 60                              # no empty area below the notes
+    assert abs(t.view.height() - 0.21 * w.height()) < 60     # the default video share
 
 
 def test_an_earlier_answer_is_one_tap_away_not_on_screen(win, monkeypatch):
@@ -251,7 +256,7 @@ def test_the_divider_shrinks_the_video_never_the_controls_and_is_remembered(win,
                          (QEvent.MouseButtonRelease, -700, Qt.NoButton)):
         app.sendEvent(handle, QMouseEvent(kind, QPointF(10, y), Qt.LeftButton, btn, Qt.NoModifier))
     app.processEvents()
-    assert t.view.height() < full - 500          # the video shrank
+    assert t.view.height() < full - 300          # the video shrank
     t.split.moveSplitter(5000, 1)                # dragging down cannot squeeze the controls
     assert t.side.height() >= t.side.minimumHeight()
     t.split.moveSplitter(1000, 1)
@@ -264,3 +269,19 @@ def test_the_divider_shrinks_the_video_never_the_controls_and_is_remembered(win,
     app.processEvents()
     assert abs(again.triage.view.height() - t.view.height()) <= 2
     again.close()
+
+
+def test_the_view_opens_zoomed_on_the_pillar_row_and_keeps_his_zoom(win, app, tmp_path):
+    w, _ = win
+    t, v = w.triage, w.triage.view
+    w.resize(923, 2000)
+    app.processEvents()
+    t.load()
+    assert v.s == pytest.approx(window_mod.DEFAULT_VIEW["zoom"])
+    st = v.view_state()
+    assert st["fy"] > 0.6                        # the pillar row, low in the frame
+    v.zout.click()                               # he zooms out a step
+    saved = json.loads((tmp_path / "phone_triage_layout.json").read_text())
+    assert saved["view_portrait"]["zoom"] == pytest.approx(4.7 / 1.5, abs=0.01)
+    t.needs_btn.click()                          # next pellet: his zoom again
+    assert v.s == pytest.approx(4.7 / 1.5, abs=0.01)

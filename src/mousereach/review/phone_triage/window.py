@@ -81,6 +81,10 @@ QPlainTextEdit {{ background: #1b1d22; border: 1px solid #6a7380; color: #f0f1f2
 # the video's share of the window.
 LAYOUT_FILE = Path.home() / ".mousereach" / "phone_triage_layout.json"
 HANDLE_PX = 34          # thick enough to grab with a finger through Remote Desktop
+# With nothing saved: the video takes this share of a portrait window, zoomed
+# onto the pillar row (where the pellets are; the cameras frame it alike).
+DEFAULT_PORTRAIT_SHARE = 0.21
+DEFAULT_VIEW = {"zoom": 4.7, "fx": 0.35, "fy": 0.82}
 
 
 def read_layout() -> dict:
@@ -135,13 +139,46 @@ class FrameView(QWidget):
         self.pix = QPixmap()
         self.s, self.tx, self.ty = 1.0, 0.0, 0.0
         self._drag = None
+        self.on_user = None      # called after the reviewer zooms or pans
         self.setMinimumSize(160, 120)
         self.setAttribute(Qt.WA_AcceptTouchEvents)
         self.grabGesture(Qt.PinchGesture)
         self.setStyleSheet("background: black;")
-        self.zin = self._zoom_button("+", lambda: self.zoom_at(1.5))
-        self.zout = self._zoom_button("-", lambda: self.zoom_at(1 / 1.5))
-        self.zfit = self._zoom_button("1x", self.reset)
+        self.zin = self._zoom_button("+", lambda: self._user(self.zoom_at, 1.5))
+        self.zout = self._zoom_button("-", lambda: self._user(self.zoom_at, 1 / 1.5))
+        self.zfit = self._zoom_button("1x", lambda: self._user(self.reset))
+
+    def _user(self, fn, *a):
+        fn(*a)
+        if self.on_user is not None:
+            self.on_user()
+
+    def _picture_rect(self):
+        w, h = self.width(), self.height()
+        k = min(w / self.pix.width(), h / self.pix.height())
+        pw, ph = self.pix.width() * k, self.pix.height() * k
+        return (w - pw) / 2, (h - ph) / 2, pw, ph
+
+    def view_state(self) -> dict:
+        """The zoom and the picture point (as fractions) at the view's centre."""
+        if self.pix.isNull():
+            return {}
+        x0, y0, pw, ph = self._picture_rect()
+        cx = (self.width() / 2 - self.tx) / self.s
+        cy = (self.height() / 2 - self.ty) / self.s
+        return {"zoom": round(self.s, 3), "fx": round((cx - x0) / pw, 4),
+                "fy": round((cy - y0) / ph, 4)}
+
+    def set_view(self, st: dict) -> None:
+        """Zoom to ``st["zoom"]`` with picture point (fx, fy) at the centre,
+        kept inside the picture area."""
+        if self.pix.isNull() or not st:
+            return
+        x0, y0, pw, ph = self._picture_rect()
+        self.s = max(1.0, min(ZMAX, float(st.get("zoom", 1.0))))
+        self.tx = self.width() / 2 - (x0 + float(st.get("fx", 0.5)) * pw) * self.s
+        self.ty = self.height() / 2 - (y0 + float(st.get("fy", 0.5)) * ph) * self.s
+        self._changed()
 
     def _zoom_button(self, text, slot):
         b = QPushButton(text, self)
@@ -208,13 +245,14 @@ class FrameView(QWidget):
             pinch = e.gesture(Qt.PinchGesture)
             if pinch is not None:
                 c = self.mapFromGlobal(pinch.centerPoint().toPoint())
-                self.zoom_at(pinch.scaleFactor(), c.x(), c.y())
+                self._user(self.zoom_at, pinch.scaleFactor(), c.x(), c.y())
                 return True
         return super().event(e)
 
     def wheelEvent(self, e):
         pos = e.position() if hasattr(e, "position") else QPointF(e.pos())
-        self.zoom_at(1.25 if e.angleDelta().y() > 0 else 1 / 1.25, pos.x(), pos.y())
+        self._user(self.zoom_at, 1.25 if e.angleDelta().y() > 0 else 1 / 1.25,
+                   pos.x(), pos.y())
 
     def mousePressEvent(self, e):
         self._drag = (e.pos(), self.tx, self.ty)
@@ -227,10 +265,14 @@ class FrameView(QWidget):
             self._changed()
 
     def mouseReleaseEvent(self, e):
+        moved = self._drag is not None and self.s > 1.0 and (
+            e.pos() - self._drag[0]).manhattanLength() > 3
         self._drag = None
+        if moved:
+            self._user(lambda: None)
 
     def mouseDoubleClickEvent(self, e):
-        self.reset()
+        self._user(self.reset)
 
 
 class TriagePanel(QWidget):
@@ -253,7 +295,7 @@ class TriagePanel(QWidget):
     def set_text_size(self, f: int):
         """Rows that are sized in code follow the text size."""
         row = round(f * 2.5)
-        self.reach_list.setFixedHeight(3 * row + 8)     # about three rows
+        self.reach_list.setMinimumHeight(3 * row + 8)   # at least three rows
         self.notes.setFixedHeight(round(f * 2.6))
 
     # --- building ------------------------------------------------------------
@@ -276,6 +318,8 @@ class TriagePanel(QWidget):
         self.layout_saved = read_layout()
         self.view = FrameView()
         self.view.setMinimumSize(80, 80)
+        self.view.on_user = self._view_changed
+        self._view_shape = None
         self.split.addWidget(self.view)
 
         self.side = QWidget()
@@ -313,7 +357,7 @@ class TriagePanel(QWidget):
         self.reach_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.reach_list.itemClicked.connect(self._reach_tapped)
         finger_scroll(self.reach_list)
-        col.addWidget(self.reach_list)
+        col.addWidget(self.reach_list, 1)            # takes the spare height
         edges = QHBoxLayout()
         self.did_btn = self._button("This one did it", self.mark_did)
         self.start_btn = self._button("Start here", lambda: self.set_edge("start"))
@@ -334,7 +378,6 @@ class TriagePanel(QWidget):
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Notes (optional)")
         col.addWidget(self.notes)
-        col.addStretch(1)
         self.inner = inner
         # Everything fits without scrolling on a phone screen; on a very short
         # window the strip scrolls by finger drag.
@@ -371,15 +414,30 @@ class TriagePanel(QWidget):
             side = int(min(max(w * 0.44, 300), 460))
         else:
             self.split.setOrientation(Qt.Vertical)
-            need = self.inner.sizeHint().height() + self.save_btn.sizeHint().height() + 24
+            need = (self.inner.sizeHint().height() - self.reach_list.sizeHint().height()
+                    + self.reach_list.minimumHeight() + self.save_btn.sizeHint().height() + 24)
             self.side.setMinimumSize(0, need)
             total = h - HANDLE_PX
             side = max(need, total - int(w * 1.12))
-        share = self.layout_saved.get(shape)
+        share = self.layout_saved.get(shape) or (
+            DEFAULT_PORTRAIT_SHARE if shape == "portrait" else None)
         video = int(total * share) if share else total - side
         low = self.side.minimumHeight() if shape == "portrait" else self.side.minimumWidth()
         video = max(80, min(video, total - low))
         self.split.setSizes([video, total - video])
+        if shape != self._view_shape:            # turned: that shape's zoom
+            self._view_shape = shape
+            self.apply_view()
+
+    def apply_view(self):
+        """The zoom and pan last used in this shape, else the default."""
+        self.view.set_view(self.layout_saved.get("view_" + self._shape(), DEFAULT_VIEW))
+
+    def _view_changed(self):
+        st = self.view.view_state()
+        if st:
+            self.layout_saved["view_" + self._shape()] = st
+            save_layout(self.layout_saved)
 
     def _divider_moved(self, pos, index):
         """Remember the reviewer's split for this shape, for next time."""
@@ -450,6 +508,7 @@ class TriagePanel(QWidget):
         self._build_outcomes()
         self._render_reaches()
         self.show_frame(st["opening_frame"])
+        self.apply_view()
 
     def show_earlier(self):
         """The earlier answer's details, only when asked for."""
