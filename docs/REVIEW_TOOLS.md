@@ -1969,6 +1969,47 @@ day ahead), the dashboard
 behaves as before ("Counting..." or "Not counted") and says so once in the log;
 the bad file is replaced by the next count (`summary.save_counts`,
 `summary.load_counts`; tests: `tests/test_dashboard_shows_the_last_count.py`).
+On Windows the rename is refused while another reader has the file open (the
+next launch, another login); the save then tries again, up to
+`summary.SAVE_TRIES` times about 50 ms apart, and only then fails. A failed
+save leaves the earlier file as it was, and no temporary file, and the count
+on screen is not affected; it is one line in the log.
+
+**The focus box: what is left to do for the lab's focus list.** A lab may name
+the animals, or the sessions, that matter most in its shared settings file
+(`dashboard_focus`: `label`, and `subjects_file` and/or `sessions_file`; a
+relative path is read in the shared pipeline folder). The list is a file the lab
+keeps; it is never part of the tool. A subjects file is read as
+`mousereach-aspa-feed --subjects-file` reads it (either spelling of an id). A
+sessions file is found and read as the lab work order reads a `session_list`.
+When a sessions file is named, the focus is those sessions; otherwise it is
+every session of the listed animals. With a list set up, tab 1 shows one box,
+"Only <label>: what is left to do". Unticked, tab 1 is exactly as without it;
+with no list set up there is no box; a list that cannot be read shows a
+greyed-out box that says so, with the reason as its tooltip. Ticked, the table
+shows the same places for the focus sessions only, as Where / Pellets / Videos.
+Under the table is one bold line: "Left to do: N pellets in M videos (K pellets
+done)". The project and cohort choices still apply. How it counts:
+- Each focus session is counted once, where it is.
+- A session inside a recording still waiting to be cut is counted in that row.
+- A session the tracking sheets (or the sessions file) list with no video
+  anywhere yet is counted as "On the sheets, no video yet".
+- A session's pellets are the pellets the sheets score for it, or 20 when it
+  has no sheet row. Easy and Flat trays count as videos with no pellets.
+- Filed pellets are done.
+- In triage, the pellets still waiting for an answer are left. They come from
+  the watcher's last review check of the bundle, its
+  `review_status_cache.json`, used only when that file was made by the same
+  status rules as this code. A bundle the watcher has not checked yet counts
+  every pellet as left, and the line's tooltip says how many such videos there
+  are.
+- Everywhere else, re-segmentation included, every pellet is left.
+
+The reading happens on the count's worker thread (the list, plus that one small
+cache file). The focus numbers for every choice are saved with the count, so the
+box works at launch from the saved numbers too; a choice with no focus session
+shows every place empty (`summary.read_focus`, `summary.summarise_focus`;
+tests: `tests/test_dashboard_focus_list.py`).
 
 **Against the tracking sheets.** The rows always count every video found, by
 place, each video in exactly one row. When the lab's settings name a hand-scores

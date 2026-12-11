@@ -54,6 +54,14 @@ as this pipeline names its video. So, when that file is set up:
 When no hand-scores file is set up there is no line at all. When it cannot be
 read, the line says so and its tooltip says why.
 
+THE FOCUS LIST
+--------------
+A lab may name a list of the animals (or sessions) that matter most in its
+shared settings ("dashboard_focus"); tab 1 then offers one box that shows the
+same places for those sessions only, in pellets and videos, with a "Left to
+do" line. With the box off nothing changes; with no list there is no box. See
+the section "The focus" below (summarise_focus).
+
 This module has no Qt. The sheet file is read by ``read_sheet_info``, which the
 caller runs on its worker thread (the settings can raise and the file's reader
 can wait for a half-written pair).
@@ -283,6 +291,7 @@ class SheetInfo:
     status: str = "none"
     sessions: frozenset = frozenset()
     sheets_seen: Optional[frozenset] = None     # cohort ids with a sheet (None: not said)
+    pellets: Mapping[str, int] = field(default_factory=dict)   # session -> pellets scored
     required_projects: Tuple[str, ...] = ()
     suspended: frozenset = frozenset()
     detail: str = ""
@@ -312,8 +321,14 @@ def read_sheet_info() -> SheetInfo:
     seen = (manifest or {}).get("sheets_seen")
     suspended = {str(e.get("video_key")) for e in (cfg.get("suspended_sessions") or [])
                  if isinstance(e, dict) and e.get("video_key")}
+    pellets = {}
+    for key, row in (scores or {}).items():
+        try:
+            pellets[key] = len(row)
+        except TypeError:
+            pass
     return SheetInfo(
-        status="ok", sessions=frozenset(scores),
+        status="ok", sessions=frozenset(scores), pellets=pellets,
         sheets_seen=frozenset(seen) if seen is not None else None,
         required_projects=tuple(cfg.get("required_projects") or ()),
         suspended=frozenset(suspended))
@@ -367,6 +382,7 @@ class Row:
     count: Optional[int]
     tooltip: str = ""
     sheet_count: Optional[int] = None
+    pellets: Optional[int] = None          # focus summaries only (see summarise_focus)
 
 
 @dataclass
@@ -383,6 +399,12 @@ class Summary:
     total: int = 0                         # videos: what the rows add up to
     sheet_total: int = 0                   # sessions on the sheets (for this project/cohort)
     sheet_lines: List[Row] = field(default_factory=list)
+    # Focus summaries only (summarise_focus): what is left to do for the listed
+    # animals, in pellets first and videos second.
+    focus_label: str = ""
+    pellets_left: int = 0
+    videos_left: int = 0
+    pellets_done: int = 0
 
     def _row(self, key):
         for r in self.rows + self.sheet_lines:
@@ -574,6 +596,228 @@ def _against_sheets(rows, files, project, cohort, sheet) -> Summary:
 
 
 # --------------------------------------------------------------------------
+# The focus: a lab's list of the animals (or sessions) that matter most
+# --------------------------------------------------------------------------
+# A lab can name, in its shared settings, a list of animals whose progress it
+# wants to see on its own ("dashboard_focus": {"label": ..., "subjects_file":
+# ..., "sessions_file": ...}; a relative path is read in the shared pipeline
+# folder). WHICH animals is a lab fact: the list is a file the lab keeps, never
+# part of this tool. The subjects file is read the way mousereach-aspa-feed
+# reads its --subjects-file (aspa.feed.load_subjects: either spelling of an
+# id), a sessions file the way it reads --sessions-file. When a sessions file
+# is named, the focus is those sessions; otherwise every session of the
+# listed animals.
+#
+# With the focus on, tab 1 shows the same places for those sessions only, in
+# pellets first and videos second, and what is left to do:
+# * a session is counted once, where it is: a video found by the folder scan in
+#   its place; a session inside a recording still waiting to be cut as waiting
+#   to be cut; a session on the tracking sheets (or in the sessions file) with
+#   no video anywhere yet as "no video yet";
+# * its pellets are the pellets the tracking sheets score for it, or a full
+#   tray when it has no sheet row; an Easy or Flat tray has no pellets to decide
+#   (it is never segmented or given outcomes) and counts as a video only;
+# * a filed session's pellets are done. In triage the pellets still waiting for
+#   an answer are the ones left (the review return's last check of the bundle,
+#   kept by the watcher in its status cache -- read, never worked out here, so
+#   the count stays as fast as before); a bundle the watcher has not checked
+#   yet counts every pellet as left, and the tooltip says how many such videos
+#   there are. Everywhere else every pellet is left.
+
+FOCUS_SETTING = "dashboard_focus"
+FOCUS_PREFIX = "focus:"          # saved-count key prefix of the focus summaries
+FULL_TRAY_PELLETS = 20           # a run presents twenty pellets one at a time
+
+
+@dataclass(frozen=True)
+class Focus:
+    """The lab's focus list, as read. ``status``: "none" (no list set up),
+    "ok", or "unreadable" (``detail`` says why)."""
+    status: str = "none"
+    label: str = ""
+    subjects: frozenset = frozenset()          # lab-form ids (aspa.feed.normalise_subject)
+    sessions: Optional[frozenset] = None       # pipeline-form names, when a sessions file is set
+    detail: str = ""
+
+    @property
+    def usable(self) -> bool:
+        return self.status == "ok" and bool(self.subjects or self.sessions)
+
+
+def _setting_path(value) -> Optional["object"]:
+    from pathlib import Path
+    if not value:
+        return None
+    p = Path(str(value))
+    if not p.is_absolute():
+        from mousereach.config import Paths
+        root = getattr(Paths, "NAS_ROOT", None)
+        if not root:
+            raise ValueError("relative path %s and no shared pipeline folder" % p)
+        p = Path(root) / p
+    return p
+
+
+def read_focus() -> Focus:
+    """Read the focus list once (worker thread: the settings and the list are on
+    the shared drive). Never raises."""
+    try:
+        from mousereach.config import lab_setting
+        cfg = lab_setting(FOCUS_SETTING)
+    except Exception as e:
+        return Focus(status="unreadable", detail=str(e))
+    if not isinstance(cfg, dict) or not (cfg.get("subjects_file") or cfg.get("sessions_file")):
+        return Focus(status="none")
+    label = str(cfg.get("label") or "the listed animals")
+    try:
+        from mousereach.aspa.feed import load_subjects
+        subjects = frozenset()
+        if cfg.get("subjects_file"):
+            subjects = frozenset(load_subjects(path=_setting_path(cfg["subjects_file"])))
+        sessions = None
+        if cfg.get("sessions_file"):
+            # Resolved and read exactly as the lab's work order reads a
+            # session_list (watcher.work_priority), so the box counts the
+            # sessions the watcher and the review tools put first -- but a
+            # file that cannot be read is said here, not taken as empty.
+            from mousereach.aspa.import_collages import read_sessions_file
+            from mousereach.watcher.work_priority import session_list_path
+            path = session_list_path(cfg["sessions_file"])
+            if path is None:
+                raise ValueError("no shared pipeline folder to find %s in"
+                                 % cfg["sessions_file"])
+            listed, _bad = read_sessions_file(path)
+            sessions = frozenset(s.upper() for s in listed)
+    except Exception as e:
+        return Focus(status="unreadable", label=label, detail=str(e))
+    return Focus(status="ok", label=label, subjects=subjects, sessions=sessions)
+
+
+def in_focus(stem: str, focus: Focus) -> bool:
+    """Is this single-animal video (or session name) one the focus counts?"""
+    if focus.sessions is not None:
+        return stem.upper() in focus.sessions
+    return any(_lab_form(tok) in focus.subjects for tok in _animal_tokens(stem))
+
+
+@lru_cache(maxsize=65536)
+def _lab_form(token: str) -> str:
+    from mousereach.aspa.feed import normalise_subject
+    return normalise_subject(token)
+
+
+def read_open_pellets() -> Dict[str, int]:
+    """``{video: pellets still waiting for an answer}`` for every triage bundle
+    the watcher's review return has checked, from its status cache on this
+    machine (watcher.review_return), or {} when there is none or it was made by
+    other rules than this code's. Worker thread; never raises."""
+    try:
+        from mousereach.watcher import review_return as rr
+        path = rr.review_status_cache_path()
+        if path is None or not path.is_file():
+            return {}
+        with open(path, "r", encoding="utf-8") as fh:
+            doc = _json.load(fh)
+        section = (doc or {}).get("statuses") or {}
+        if section.get("code") != rr._status_code_stamp():
+            return {}
+        out: Dict[str, int] = {}
+        for ent in (section.get("entries") or {}).values():
+            st = (ent or {}).get("s") or {}
+            vid = st.get("video_id")
+            if not vid or st.get("seg_failed") or st.get("seg_needs_human"):
+                continue        # held for its cuts: every pellet is still to do
+            out[str(vid)] = len(st.get("unresolved") or ())
+        return out
+    except Exception as e:
+        _log.warning("could not read the review status cache for open pellets: %s", e)
+        return {}
+
+
+def _pellets_of(stem: str, sheet: SheetInfo) -> int:
+    if _is_outcome_free(stem):
+        return 0
+    n = sheet.pellets.get(stem)
+    return int(n) if n else FULL_TRAY_PELLETS
+
+
+FOCUS_LABELS = dict(LABELS)
+FOCUS_LABELS[TO_CUT] = "Inside recordings waiting to be cut"
+
+
+def summarise_focus(files: Mapping[str, Mapping], focus: Focus,
+                    project: Optional[str] = None, cohort: Optional[str] = None,
+                    sheet: Optional[SheetInfo] = None,
+                    open_pellets: Optional[Mapping[str, int]] = None) -> Summary:
+    """The tab 1 summary for the focus sessions only (module comment above):
+    per place, pellets (``Row.pellets``) and videos (``Row.count``), and the
+    totals left to do."""
+    from mousereach.census.locate_sessions import tally
+
+    sheet = sheet or SheetInfo()
+    open_pellets = open_pellets or {}
+    places: Dict[str, str] = {}
+    for stem, info in files.items():
+        if "," in stem or not matches(stem, project, cohort) or not in_focus(stem, focus):
+            continue
+        place = place_of(info)
+        if place:
+            places[stem] = place
+    waiting = _offspring_of_waiting_recordings(files)
+    listed = set(focus.sessions) if focus.sessions is not None else set(
+        k for k in (sheet.sessions if sheet.usable else ()) if in_focus(k, focus))
+    for stem in sorted((waiting | listed) - set(places)):
+        if not matches(stem, project, cohort) or not in_focus(stem, focus):
+            continue
+        places[stem] = TO_CUT if stem in waiting else NO_VIDEO
+    videos = tally({}, places)["by_element"]
+
+    pellets: Dict[str, int] = {}
+    left = done = unchecked = 0
+    for stem, place in places.items():
+        n = _pellets_of(stem, sheet)
+        if place == FILED:
+            here, done = n, done + n
+        elif place == TRIAGE and stem in open_pellets:
+            here = min(int(open_pellets[stem]), n) if n else 0
+            left, done = left + here, done + (n - here)
+        else:
+            if place == TRIAGE:
+                unchecked += 1
+            here = n
+            left += n
+        pellets[place] = pellets.get(place, 0) + here
+
+    rows: List[Row] = []
+    for key in MAIN_PLACES + EXTRA_PLACES + [NO_VIDEO]:
+        nv = int(videos.get(key, 0) or 0)
+        if key not in MAIN_PLACES and nv == 0:
+            continue
+        tip = TOOLTIPS.get(key, "")
+        if key == TO_CUT:
+            tip = "Sessions inside eight-camera recordings that have not been cut yet."
+        elif key == NO_VIDEO:
+            tip = "Sessions listed (tracking sheets or the focus list) with no video yet."
+        elif key == TRIAGE:
+            tip += " Pellets: the ones still waiting for an answer."
+        rows.append(Row(key, FOCUS_LABELS[key], nv, tip, pellets=pellets.get(key, 0)))
+    videos_left = sum(n for k, n in videos.items() if k != FILED)
+    note = "Left to do: %s pellets in %s videos (%s pellets done)." % (
+        format(left, ","), format(videos_left, ","), format(done, ","))
+    tip = ("Pellets: filed pellets are done; in triage the pellets still waiting for "
+           "an answer are left; everywhere else every pellet is left. A video's "
+           "pellets are those the tracking sheets score, or %d when it has none; Easy "
+           "and Flat trays have none. Videos include sessions with no video yet."
+           % FULL_TRAY_PELLETS)
+    if unchecked:
+        tip += ("\n%s video%s in triage not yet checked by the watcher: every pellet "
+                "counted as left." % (format(unchecked, ","), "" if unchecked == 1 else "s"))
+    return Summary(rows=rows, column="Videos", note=note, note_tooltip=tip,
+                   total=len(places), focus_label=focus.label, pellets_left=left,
+                   videos_left=videos_left, pellets_done=done)
+
+
+# --------------------------------------------------------------------------
 # The last count, kept on disk
 # --------------------------------------------------------------------------
 # Counting walks the whole pipeline tree, which takes a minute or more over the
@@ -631,9 +875,12 @@ def summary_from_dict(d: Mapping) -> "Summary":
 
 
 def summaries_for_every_choice(files: Mapping[str, Mapping], catalog: Mapping[str, Mapping[str, str]],
-                               sheet: Optional[SheetInfo] = None) -> Dict[str, dict]:
+                               sheet: Optional[SheetInfo] = None,
+                               focus: Optional[Focus] = None,
+                               open_pellets: Optional[Mapping[str, int]] = None) -> Dict[str, dict]:
     """The summary (as plain data) for All, for each project and for each of its
-    cohorts, from one count ``files``."""
+    cohorts, from one count ``files``; with a usable ``focus`` also the focus
+    summary for each choice (key ``FOCUS_PREFIX`` + the choice's key)."""
     out: Dict[str, dict] = {}
     choices = [(None, None)]
     for project in sorted(catalog):
@@ -642,7 +889,34 @@ def summaries_for_every_choice(files: Mapping[str, Mapping], catalog: Mapping[st
     for project, cohort in choices:
         out[filter_key(project, cohort)] = summary_to_dict(
             summarise(files, project=project, cohort=cohort, sheet=sheet))
+    if focus is not None and focus.usable:
+        # The focus sessions (and the recordings that hold some) first, once:
+        # each choice then counts a few thousand names, not the whole tree.
+        mine = {s: i for s, i in files.items()
+                if ("," in s and place_of(i) == TO_CUT) or ("," not in s and in_focus(s, focus))}
+        # Only the choices that can hold a focus session are counted; any other
+        # shows the empty focus summary (SavedCounts.summary_for).
+        names = [s for s in mine if "," not in s]
+        # Sessions still inside a recording waiting to be cut count too
+        # (summarise_focus puts them in "waiting to be cut").
+        names += [k for k in _offspring_of_waiting_recordings(mine)
+                  if k not in mine and in_focus(k, focus)]
+        names += [k for k in (focus.sessions or ()) if k not in mine]
+        if sheet is not None and sheet.usable and focus.sessions is None:
+            names += [k for k in sheet.sessions if k not in mine and in_focus(k, focus)]
+        present = {(None, None)}
+        for stem in names:
+            for p, nn, _label in identities(stem):
+                present.update({(p, None), (p, nn)})
+        for project, cohort in choices:
+            if (project, cohort) in present:
+                out[FOCUS_PREFIX + filter_key(project, cohort)] = summary_to_dict(
+                    summarise_focus(mine, focus, project, cohort, sheet, open_pellets))
     return out
+
+
+SAVE_TRIES = 20              # swaps tried before a refused save gives up (about a second)
+SAVE_RETRY_WAIT_S = 0.05
 
 
 def save_counts(path, counted_at: float, catalog: Mapping, summaries: Mapping[str, dict]) -> None:
@@ -658,7 +932,16 @@ def save_counts(path, counted_at: float, catalog: Mapping, summaries: Mapping[st
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
             _json.dump(data, fh)
-        _os.replace(str(tmp), str(path))
+        # On Windows the swap is refused while a reader has the file open (the
+        # next launch, another login reading it): try again for a moment.
+        for attempt in range(SAVE_TRIES):
+            try:
+                _os.replace(str(tmp), str(path))
+                break
+            except PermissionError:
+                if attempt == SAVE_TRIES - 1:
+                    raise
+                _time.sleep(SAVE_RETRY_WAIT_S)
     except BaseException:
         # A save that fails (the file belongs to another login, the folder is
         # full) leaves nothing behind.
@@ -675,8 +958,24 @@ class SavedCounts:
     catalog: Dict[str, Dict[str, str]]
     summaries: Dict[str, "Summary"]
 
-    def summary_for(self, project: Optional[str], cohort: Optional[str]) -> Optional["Summary"]:
-        return self.summaries.get(filter_key(project, cohort))
+    def summary_for(self, project: Optional[str], cohort: Optional[str],
+                    focus: bool = False) -> Optional["Summary"]:
+        key = filter_key(project, cohort)
+        if not focus:
+            return self.summaries.get(key)
+        hit = self.summaries.get(FOCUS_PREFIX + key)
+        if hit is None and self.has_focus():
+            # A choice that holds none of the focus sessions: every place empty.
+            hit = summarise_focus({}, Focus(status="ok", label=self.focus_label()),
+                                  project, cohort)
+        return hit
+
+    def has_focus(self) -> bool:
+        return (FOCUS_PREFIX + filter_key(None, None)) in self.summaries
+
+    def focus_label(self) -> str:
+        s = self.summaries.get(FOCUS_PREFIX + filter_key(None, None))
+        return s.focus_label if s is not None else ""
 
 
 def _sane_time(value) -> float:

@@ -789,6 +789,10 @@ class PipelineDashboard(QWidget):
         self._saved = None
         self._showing_saved = False
         self._sheet_info = None
+        # The lab's focus list (summary.read_focus) and the triage pellets still
+        # open (summary.read_open_pellets), read on the scan's worker thread.
+        self._focus = None
+        self._open_pellets = {}
         self._scan_finished_at = None
         self._catalog = {}
 
@@ -858,6 +862,13 @@ class PipelineDashboard(QWidget):
                 # can raise and the file's reader can wait for a half-written
                 # pair. Never raises (summary.read_sheet_info).
                 self._sheet_info = summary_mod.read_sheet_info()
+                # The lab's focus list, if it names one, and the pellets still
+                # open in triage (the watcher's last check, one small file):
+                # both cheap, read only when a list is set up.
+                focus = summary_mod.read_focus()
+                self._open_pellets = (summary_mod.read_open_pellets()
+                                      if focus.usable else {})
+                self._focus = focus
                 # The number in the "Needs your attention" title: the small
                 # attention and node status files only, read HERE on the worker
                 # thread (attention_count.py). None when it cannot be counted.
@@ -890,7 +901,8 @@ class PipelineDashboard(QWidget):
             catalog = summary_mod.build_catalog(
                 files, extra_projects=summary_mod.settings_projects())
             summaries = summary_mod.summaries_for_every_choice(
-                files, catalog, getattr(self, "_sheet_info", None))
+                files, catalog, getattr(self, "_sheet_info", None),
+                focus=self._focus, open_pellets=self._open_pellets)
             import time as _time
             summary_mod.save_counts(path, _time.time(), catalog, summaries)
         except Exception as e:
@@ -922,6 +934,7 @@ class PipelineDashboard(QWidget):
         import time as _time
         self._scan_finished = True
         self._scan_finished_at = _time.time()      # when the folders were last read
+        self._sync_focus_check()
         # The title's number, from the scan worker's cheap read. Once the
         # section has been opened its panel (_update_attention) owns the number.
         if not self.problems_section.built:
@@ -949,6 +962,7 @@ class PipelineDashboard(QWidget):
         self._saved = saved
         self._showing_saved = True
         self._fill_projects(catalog=saved.catalog)
+        self._sync_focus_check()
 
     def _saved_when(self):
         return summary_mod.format_when(self._saved.counted_at)
@@ -1152,6 +1166,12 @@ class PipelineDashboard(QWidget):
         self.cohort_combo.currentIndexChanged.connect(self._on_cohort_changed)
         pick_row.addWidget(self.cohort_combo, 1)
         main_layout.addLayout(pick_row)
+        # Only the lab's focus list (summary.py, "The focus"): shown only when
+        # the lab's settings name one; off, the tab is as it always was.
+        self.focus_check = QCheckBox("Only the listed animals")
+        self.focus_check.setVisible(False)
+        self.focus_check.toggled.connect(lambda *_: self._update_summary())
+        main_layout.addWidget(self.focus_check)
 
         self.run_pipeline_btn = QPushButton("Run pipeline")
         self.run_pipeline_btn.setStyleSheet("font-weight: bold; padding: 6px;")
@@ -1293,13 +1313,46 @@ class PipelineDashboard(QWidget):
         rows = sum(t.rowHeight(i) for i in range(t.rowCount()))
         t.setFixedHeight(t.horizontalHeader().height() + rows + 2 * t.frameWidth() + 2)
 
+    def _sync_focus_check(self):
+        """Show the focus box exactly when there is a focus to show: the list the
+        last count read, or (before a count) the one the saved count holds."""
+        check = getattr(self, "focus_check", None)
+        if check is None:
+            return
+        if self._focus is not None and self._focus.status == "unreadable":
+            # Set up but not readable: said, never silently left out.
+            check.setChecked(False)
+            check.setEnabled(False)
+            check.setText("Focus list could not be read")
+            check.setToolTip("Why: %s" % (self._focus.detail or "no reason given"))
+            check.setVisible(True)
+            return
+        if self._focus is not None:
+            label = self._focus.label if self._focus.usable else ""
+        else:
+            label = self._saved.focus_label() if self._saved is not None else ""
+        if not label:
+            check.setChecked(False)
+        check.setEnabled(bool(label))
+        check.setText("Only %s: what is left to do" % label if label else "")
+        check.setToolTip(
+            "Count only the sessions of the lab's focus list (%s): the same places, "
+            "in pellets and videos, and how much is left to do." % (label or "none"))
+        check.setVisible(bool(label))
+
+    def _focus_on(self) -> bool:
+        check = getattr(self, "focus_check", None)
+        return bool(check is not None and check.isEnabled() and check.text()
+                    and check.isChecked())
+
     def _update_summary(self):
         """Fill the summary from the folder scan already made (no new reading)."""
         table = getattr(self, "summary_table", None)
         if table is None:
             return
         project, cohort = self._selected_filter()
-        saved = (self._saved.summary_for(project, cohort)
+        focus_on = self._focus_on()
+        saved = (self._saved.summary_for(project, cohort, focus=focus_on)
                  if (not getattr(self, "_scan_finished", False)
                      and self._saved is not None) else None)
         if not getattr(self, "_scan_finished", False) and saved is None:
@@ -1318,10 +1371,20 @@ class PipelineDashboard(QWidget):
             table.setItem(0, 1, QTableWidgetItem(""))
             self._fit_summary_height()
             return
-        result = saved if saved is not None else summary_mod.summarise(
-            self.all_files, project=project, cohort=cohort,
-            sheet=getattr(self, "_sheet_info", None))
+        if saved is not None:
+            result = saved
+        elif focus_on:
+            result = summary_mod.summarise_focus(
+                self.all_files, self._focus, project, cohort,
+                sheet=getattr(self, "_sheet_info", None), open_pellets=self._open_pellets)
+        else:
+            result = summary_mod.summarise(
+                self.all_files, project=project, cohort=cohort,
+                sheet=getattr(self, "_sheet_info", None))
         self._summary = result
+        if focus_on:
+            self._show_focus_summary(result, project, cohort, saved is not None)
+            return
         # One number per place: videos. What the tracking sheets say is the one
         # line under the table (summary.py), not a second column.
         table.setColumnCount(2)
@@ -1356,9 +1419,11 @@ class PipelineDashboard(QWidget):
             table.setItem(i, 1, n)
         table.resizeRowsToContents()
         self._fit_summary_height()
+        self.summary_note.setStyleSheet("color: #888; font-size: 10px; padding: 2px;")
         self.summary_note.setText(result.note)
         self.summary_note.setToolTip(result.note_tooltip)
         self.summary_note.setVisible(bool(result.note))
+        self.summary_scope.setVisible(True)
         self.summary_scope.setText(
             "Counts every tray type; the table below lists only the supported ones.")
         self.summary_scope.setToolTip(result.scope_note + "\n" + "\n" + self._scope_tip)
@@ -1392,6 +1457,55 @@ class PipelineDashboard(QWidget):
                 " (all projects)" if project is None else
                 " (%s%s)" % (project, "" if cohort is None else
                              ", cohort " + self.cohort_combo.currentText())))
+
+    def _show_focus_summary(self, result, project, cohort, is_saved):
+        """The focus summary: Where / Pellets / Videos, the "Left to do" line
+        under it, and the status line naming the list."""
+        table = self.summary_table
+        table.setColumnCount(3)
+        table.setHorizontalHeaderLabels(["Where", "Pellets", "Videos"])
+        table.horizontalHeaderItem(1).setToolTip(
+            "Filed: pellets done. Triage: pellets still waiting for an answer. "
+            "Every other place: every pellet of its videos.")
+        table.horizontalHeaderItem(2).setToolTip(
+            "Videos (sessions) of the listed animals in each place.")
+        hdr = table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        rows = result.shown_rows()
+        table.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            label = QTableWidgetItem(r.label)
+            label.setData(Qt.UserRole, r.key)
+            label.setToolTip(r.tooltip or "")
+            table.setItem(i, 0, label)
+            for col, value in ((1, r.pellets), (2, r.count)):
+                n = QTableWidgetItem("" if value is None else format(value, ","))
+                n.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                n.setToolTip(r.tooltip or "")
+                table.setItem(i, col, n)
+        table.resizeRowsToContents()
+        self._fit_summary_height()
+        # "Left to do" is the answer the box is for: plain to read, not a footnote.
+        self.summary_note.setStyleSheet("font-weight: bold; padding: 2px;")
+        self.summary_note.setText(result.note)
+        self.summary_note.setToolTip(result.note_tooltip)
+        self.summary_note.setVisible(bool(result.note))
+        self.summary_scope.setText("")
+        self.summary_scope.setVisible(False)
+        if self._scanning:
+            return
+        where = "" if project is None else " in %s%s" % (
+            project, "" if cohort is None else ", cohort " + self.cohort_combo.currentText())
+        text = "%s%s." % (result.focus_label or "The listed animals", where)
+        if is_saved:
+            self._say(text)
+        else:
+            stamp = getattr(self, "_scan_finished_at", None)
+            when = "just now" if stamp is None else "at %s" % summary_mod.format_when(stamp)
+            self.summary_status.setText("Counted %s: %s" % (when, text))
+            self.summary_status.setToolTip(self._scan_error or "")
 
     def _sync_run_button(self):
         """Make the "Run pipeline" button enabled exactly when the Run Pipeline
