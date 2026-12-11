@@ -61,7 +61,11 @@ An earlier answer (one given before a re-cut) is not spelled out on screen: an
 "Earlier answer (tap)" line shows its details in a popup.
 In portrait everything needed to answer a pellet fits on one screen without
 scrolling: the controls take the height they need and the video the rest.
-Text and rows grow with the window's width so they read on a phone. Below the
+Text and rows grow with the window's width so they read on a phone. A thick divider
+between the video and the controls is dragged (finger or mouse) to shrink the
+video; the controls never get less room than they need. The split is kept per
+shape (portrait, landscape) in `~/.mousereach/phone_triage_layout.json` of the
+login that runs the window, so the next session opens the same way. Below the
 video:
 
 - step buttons: -10, -1, Play/Pause, +1, +10;

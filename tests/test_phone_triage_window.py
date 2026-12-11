@@ -10,17 +10,19 @@ the dashboard's count off the screen's thread. That its saves equal the
 desktop window's is test_phone_answer_equals_desktop_answer.py. Built under
 tmp_path with invented ids; no count reads a real pipeline folder.
 """
+import json
 import threading
 
 import cv2
 import numpy as np
 import pytest
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QPushButton, QApplication, QBoxLayout
+from qtpy.QtWidgets import QPushButton, QApplication
 
 from phone_triage_support import frame_value, freeze_clock_and_name, make_bundle, point_roots_at
 from mousereach.dashboard import summary as summary_mod
 from mousereach.review import review_claims
+from mousereach.review.phone_triage import window as window_mod
 from mousereach.review.phone_triage.session import TriageSession
 from mousereach.review.phone_triage.window import PhoneTriageWindow
 
@@ -34,6 +36,7 @@ def app():
 def win(app, tmp_path, monkeypatch):
     queue = point_roots_at(tmp_path, monkeypatch)
     freeze_clock_and_name(monkeypatch)
+    monkeypatch.setattr(window_mod, "LAYOUT_FILE", tmp_path / "phone_triage_layout.json")
     b = make_bundle(queue)
     s = TriageSession(queue)
     w = PhoneTriageWindow(s, counts_path=tmp_path / "dashboard_counts.json")
@@ -76,15 +79,15 @@ def test_the_window_claims_the_video_and_shows_the_frame_it_names(win, app):
 def test_it_lays_itself_out_for_portrait_and_landscape(win, app):
     w, _ = win
     t = w.triage
-    assert t.box.direction() == QBoxLayout.TopToBottom
+    assert t.split.orientation() == Qt.Vertical
     assert t.view.width() > t.view.height() * 0.5
     w.resize(840, 400)
     app.processEvents()
-    assert t.box.direction() == QBoxLayout.LeftToRight
+    assert t.split.orientation() == Qt.Horizontal
     assert t.side.width() <= 460 and t.view.height() > 300
     w.resize(400, 840)
     app.processEvents()
-    assert t.box.direction() == QBoxLayout.TopToBottom
+    assert t.split.orientation() == Qt.Vertical
 
 
 def test_zoom_buttons_and_one_pointer_drag(win, app):
@@ -231,3 +234,33 @@ def test_lists_scroll_by_finger_and_the_window_stays_above_the_taskbar(win, app)
     w.fill_screen()
     app.processEvents()
     assert w.geometry() == w.windowHandle().screen().availableGeometry()
+
+
+def test_the_divider_shrinks_the_video_never_the_controls_and_is_remembered(win, app, tmp_path):
+    w, _ = win
+    t = w.triage
+    w.resize(923, 2000)
+    app.processEvents()
+    assert t.split.handleWidth() >= 30
+    full = t.view.height()
+    handle = t.split.handle(1)                   # dragged as a mouse, as Remote Desktop sends it
+    from qtpy.QtCore import QEvent, QPointF
+    from qtpy.QtGui import QMouseEvent
+    for kind, y, btn in ((QEvent.MouseButtonPress, 10, Qt.LeftButton),
+                         (QEvent.MouseMove, -700, Qt.LeftButton),
+                         (QEvent.MouseButtonRelease, -700, Qt.NoButton)):
+        app.sendEvent(handle, QMouseEvent(kind, QPointF(10, y), Qt.LeftButton, btn, Qt.NoModifier))
+    app.processEvents()
+    assert t.view.height() < full - 500          # the video shrank
+    t.split.moveSplitter(5000, 1)                # dragging down cannot squeeze the controls
+    assert t.side.height() >= t.side.minimumHeight()
+    t.split.moveSplitter(1000, 1)
+    t._divider_moved(1000, 1)
+    saved = json.loads((tmp_path / "phone_triage_layout.json").read_text())
+    assert 0 < saved["portrait"] < 1
+    again = PhoneTriageWindow(w.session, counts_path=tmp_path / "c.json")   # next session
+    again.resize(923, 2000)
+    again.show()
+    app.processEvents()
+    assert abs(again.triage.view.height() - t.view.height()) <= 2
+    again.close()
