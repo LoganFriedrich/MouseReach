@@ -65,13 +65,18 @@ Text and rows grow with the window's width so they read on a phone. A thick divi
 between the video and the controls is dragged (finger or mouse) to shrink the
 video; the controls never get less room than they need. The split is kept per
 shape (portrait, landscape) in `~/.mousereach/phone_triage_layout.json` of the
-login that runs the window, so the next session opens the same way. Below the
+login that runs the window, so the next session opens the same way. With
+nothing saved, the video takes about a fifth of a portrait window. The zoom
+and pan last used are kept the same way (per shape, as zoom plus the picture
+point at the centre) and applied to every new pellet and video; with nothing
+saved the view opens at 4.7x on the pillar row low in the frame. The reach
+list takes whatever height is left, so there is no empty area. Below the
 video:
 
 - step buttons: -10, -1, Play/Pause, +1, +10;
 - the reach list: "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
-  picker, about three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
+  picker, at least three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
   did it" names it as the causal reach; "Start here" / "End here" set the
   causal reach's first or last frame to the frame on screen; "+" adds a reach
   the detector missed, starting at the frame on screen;
