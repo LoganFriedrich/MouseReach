@@ -3,23 +3,15 @@
 WHY PICTURES, NOT A VIDEO CLIP
 ------------------------------
 A triage answer is a statement about frames: "this reach, from this frame to
-that one, did it". The frame number on the page must therefore name exactly
-the picture on screen. A browser's video element is driven by time, not by
-frame: it seeks to a time, decodes from the nearest key frame and shows
-whatever frame its decoder lands on, and browsers differ in how they round
-(a 59.94 fps file makes every frame time a repeating decimal). Even an
-all-intra clip, which removes the key-frame problem, leaves the rounding:
-stepping one frame can show the same picture twice or skip one, and the page
-cannot tell. A picture per frame number has no such gap: frame N is the
-picture decoded as frame N, by the same reader the desktop review window
-uses (video_frames.LazyVideo), so stepping, jumping to a reach and "start
-here" all land on exactly the frame named.
+that one, did it". The frame number on screen must therefore name exactly
+the picture shown. Frame N is the picture decoded as frame N by the reader
+the desktop review window uses (video_frames.LazyVideo), so stepping,
+jumping to a reach and "start here" all land on exactly the frame named.
+Pictures are kept as JPEGs so a whole pellet fits in memory.
 
-The cost is size: a 480 x 540 frame is about 25 kB as a JPEG, so a pellet's
-stretch of about 2,000 frames is about 50 MB if every frame is viewed. The
-page fetches only the frames around the one shown (and ahead while playing),
-and the server decodes the stretch once, in order (fast), keeping the
-pictures in memory only while that video is open.
+A 480 x 540 frame is about 30 kB as a JPEG, so a pellet's stretch of about
+2,000 frames is about 60 MB. The stretch is decoded once, in order (fast),
+and the pictures are kept only while that video is open.
 
 ASCII-only log text (Windows cp1252 consoles cannot print Unicode).
 """
@@ -33,7 +25,7 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-JPEG_QUALITY = 80
+JPEG_QUALITY = 90
 # Pictures kept in memory for the open video (about 25 kB each: ~150 MB).
 MAX_PICTURES = 6000
 

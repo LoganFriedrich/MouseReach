@@ -29,9 +29,9 @@ Both read every copy of the review (the bundle, the processing folder, the filed
 | **Ground Truth Tool** | `mousereach-gt` or `mousereach-unified-review` | "What actually happens in this video, frame by frame, regardless of what the algorithm said?" | `{stem}_unified_ground_truth.json` |
 | **Review Tool** (retired) | `mousereach-review-legacy` | Nothing. It prints which tool to use for each kind of correction and stops. The "3 - Review Tool" tab is gone from `mousereach`. | Nothing |
 | **Triage Clearing** (retired) | `mousereach-triage-clearing` | Nothing. It prints "retired -- use mousereach-review-tool" and stops. | Nothing |
-| **Phone triage page** | `python -m mousereach.review.phone_triage.launcher` (starts the small web server on this machine and opens it full screen in Edge; reached from a phone over Remote Desktop; see [PHONE_TRIAGE.md](PHONE_TRIAGE.md)) | The Triage Review question, answered from a phone | The same `{stem}_causal_review.json` as Triage Review, through the same save |
+| **Phone triage window** | `mousereach-phone-triage` (a phone-shaped window that opens full screen; used from a phone over Remote Desktop, with a Progress tab showing the dashboard's tab 1; see [PHONE_TRIAGE.md](PHONE_TRIAGE.md)) | The Triage Review question, answered from a phone | The same `{stem}_causal_review.json` as Triage Review, through the same save |
 
-The Triage Review window and the phone triage page share one module for everything that decides what is asked and what an answer is: `review/triage_answers.py` (the pellets asked and their order, the reach candidates and defaults, the record, the "not recorded" and "check your answer" checks, the save, the queue's next video and eligibility). The window keeps only reading its widgets and showing messages; `review/video_frames.py` holds the frame reader both use. Change a rule there and both change together.
+The Triage Review window and the phone triage window share one module for everything that decides what is asked and what an answer is: `review/triage_answers.py` (the pellets asked and their order, the reach candidates and defaults, the record, the "not recorded" and "check your answer" checks, the save, the queue's next video and eligibility). The window keeps only reading its widgets and showing messages; `review/video_frames.py` holds the frame reader both use. Change a rule there and both change together.
 
 Command names come from `pyproject.toml:106`, `:113`, `:115-118`.
 
@@ -103,7 +103,7 @@ it (the same exclusive create the watcher's own claims use). What a reviewer see
 - opening a video another window has open on purpose (from the dashboard or a worklist) still
   opens it, with a warning naming who has it open: answers saved in both windows are merged, the
   later one winning on a pellet both answered.
-The phone triage page claims the same way (one claim per server process), so a video open on a phone is skipped by the windows and the reverse.
+The phone triage window claims the same way, so a video open on a phone is skipped by the desktop windows and the reverse.
 The Segmentation Fixer claims the same way: a video open in another window is skipped and the
 status line says so. Deleting the `.review_claims` folder loses nothing but the claims (the code
 is `review/review_claims.py`). The watcher's return scan does not look at these claims: it moves a

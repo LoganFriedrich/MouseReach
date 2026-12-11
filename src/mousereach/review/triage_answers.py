@@ -3,7 +3,7 @@
 WHY THIS EXISTS
 ---------------
 A triage answer can be given in two places: the review window on the desktop
-(causal_review_widget.py) and the phone triage page (review/phone_triage).
+(causal_review_widget.py) and the phone triage window (review/phone_triage).
 An answer given on the phone must be indistinguishable from one given at the
 desk -- the same pellet list, the same open question, the same record, the
 same checks before saving, the same file. So every step that decides what an
@@ -22,7 +22,7 @@ call them:
 - which video of the queue is handed to a person next (pick_by_priority,
   bundle_needs_review, triage_bundle_eligible).
 
-The window reads its widgets and passes what they show; the phone page sends
+The window reads its widgets and passes what they show; the phone window sends
 what was tapped. Nothing here shows anything to anyone: a caller says it.
 
 ASCII-only log text (Windows cp1252 consoles cannot print Unicode).

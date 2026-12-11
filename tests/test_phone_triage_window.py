@@ -1,0 +1,193 @@
+"""The phone triage window: its layout on a phone-sized screen, its video
+controls and its Progress tab.
+
+WHY: the reviewer uses the window over Remote Desktop from a phone, so it
+must lay itself out for the phone's portrait or landscape screen when the
+session changes size, show exactly the frame it names, zoom without
+two-finger pinch (+ / - buttons, one-pointer drag), and show the pipeline
+dashboard's tab 1 from the dashboard's own saved count, with Refresh running
+the dashboard's count off the screen's thread. That its saves equal the
+desktop window's is test_phone_answer_equals_desktop_answer.py. Built under
+tmp_path with invented ids; no count reads a real pipeline folder.
+"""
+import threading
+
+import cv2
+import numpy as np
+import pytest
+from qtpy.QtCore import Qt
+from qtpy.QtWidgets import QPushButton, QApplication, QBoxLayout
+
+from phone_triage_support import frame_value, freeze_clock_and_name, make_bundle, point_roots_at
+from mousereach.dashboard import summary as summary_mod
+from mousereach.review import review_claims
+from mousereach.review.phone_triage.session import TriageSession
+from mousereach.review.phone_triage.window import PhoneTriageWindow
+
+
+@pytest.fixture
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def win(app, tmp_path, monkeypatch):
+    queue = point_roots_at(tmp_path, monkeypatch)
+    freeze_clock_and_name(monkeypatch)
+    b = make_bundle(queue)
+    s = TriageSession(queue)
+    w = PhoneTriageWindow(s, counts_path=tmp_path / "dashboard_counts.json")
+    w.resize(400, 840)
+    w.show()
+    w.triage.load()
+    app.processEvents()
+    yield w, b
+    w.close()
+
+
+def _shown_value(view):
+    img = view.pix.toImage().convertToFormat(24)      # QImage.Format_Grayscale8
+    ptr = img.constBits()
+    ptr.setsize(img.sizeInBytes() if hasattr(img, "sizeInBytes") else img.byteCount())
+    a = np.frombuffer(ptr, np.uint8).reshape(img.height(), img.bytesPerLine())[:, :img.width()]
+    return int(a.mean())
+
+
+def test_the_window_claims_the_video_and_shows_the_frame_it_names(win, app):
+    w, b = win
+    t = w.triage
+    assert review_claims.holder(b) == review_claims.who()
+    assert t.S["segment_num"] == 1 and t.cur == t.S["opening_frame"]
+    assert "Pellet <b>1 of 2</b>" in t.info.text()
+    for d in (1, 10, -1):
+        before = t.cur
+        t.step(d)
+        assert t.cur == before + d
+        assert abs(_shown_value(t.view) - frame_value(t.cur)) <= 4
+    # tap a reach: jump to its first frame and select it
+    row = next(t.reach_list.item(i) for i in range(t.reach_list.count())
+               if t.reach_list.item(i).data(Qt.UserRole) == 0)
+    t._reach_tapped(row)
+    assert t.cur == t.S["reaches"][0]["start"] and t.selected == 0
+    w.close()
+    assert review_claims.holder(b) is None          # closing lets the video go
+
+
+def test_it_lays_itself_out_for_portrait_and_landscape(win, app):
+    w, _ = win
+    t = w.triage
+    assert t.box.direction() == QBoxLayout.TopToBottom
+    assert t.view.width() > t.view.height() * 0.5
+    w.resize(840, 400)
+    app.processEvents()
+    assert t.box.direction() == QBoxLayout.LeftToRight
+    assert t.side.width() <= 460 and t.view.height() > 300
+    w.resize(400, 840)
+    app.processEvents()
+    assert t.box.direction() == QBoxLayout.TopToBottom
+
+
+def test_zoom_buttons_and_one_pointer_drag(win, app):
+    w, _ = win
+    v = w.triage.view
+    v.zin.click()
+    v.zin.click()
+    assert v.s == pytest.approx(2.25) and v.zfit.text() == "2.2x"
+    x0, y0 = v.tx, v.ty
+    from qtpy.QtCore import QEvent, QPointF
+    from qtpy.QtGui import QMouseEvent
+
+    def mouse(kind, x, y, buttons):
+        app.sendEvent(v, QMouseEvent(kind, QPointF(x, y), Qt.LeftButton, buttons,
+                                     Qt.NoModifier))
+    mouse(QEvent.MouseButtonPress, 100, 100, Qt.LeftButton)   # one finger, as Remote
+    mouse(QEvent.MouseMove, 130, 120, Qt.LeftButton)          # Desktop passes it
+    mouse(QEvent.MouseButtonRelease, 130, 120, Qt.NoButton)
+    assert (v.tx, v.ty) != (x0, y0)
+    assert v.tx <= 0 and v.tx >= v.width() - v.width() * v.s     # kept inside
+    v.zfit.click()
+    assert (v.s, v.tx, v.ty) == (1.0, 0.0, 0.0)
+
+
+def _saved_count(path, label="CNT sessions"):
+    files = {"20990101_ABC9901_P1": {"current_stage": "triage"}}
+    focus = summary_mod.Focus(status="ok", label=label, sessions=frozenset({"20990101_ABC9901_P1"}))
+    s = summary_mod.summarise(files)
+    f = summary_mod.summarise_focus(files, focus, None, None)
+    import time
+    summary_mod.save_counts(path, time.time() - 60, {}, {
+        summary_mod.filter_key(None, None): summary_mod.summary_to_dict(s),
+        summary_mod.FOCUS_PREFIX + summary_mod.filter_key(None, None):
+            summary_mod.summary_to_dict(f)})
+
+
+def test_progress_opens_with_the_dashboards_saved_count(app, tmp_path):
+    from mousereach.review.phone_triage.progress import ProgressPanel
+    path = tmp_path / "dashboard_counts.json"
+    p = ProgressPanel(path)
+    assert p.saved is None and "No saved count" in p.status.text()
+    _saved_count(path)
+    p.load()
+    assert p.table.rowCount() > 0 and "Saved count, as of" in p.status.text()
+    assert not p.focus_check.isHidden()
+    assert "CNT sessions" in p.focus_check.text()
+    p.focus_check.setChecked(True)
+    assert p.table.columnCount() == 3          # Where / Pellets / Videos, as tab 1
+
+
+def test_refresh_runs_the_dashboards_count_off_the_screen(app, tmp_path):
+    from mousereach.review.phone_triage.progress import ProgressPanel
+    path = tmp_path / "dashboard_counts.json"
+    p = ProgressPanel(path)
+    gate, calls = threading.Event(), []
+
+    def slow_recount(where, progress=None):
+        calls.append((where, threading.current_thread().name))
+        progress("Scanning Analyzed")
+        gate.wait(5)
+        _saved_count(where)
+        return summary_mod.load_counts(where)
+
+    p.refresh(recount=slow_recount)
+    app.processEvents()
+    assert p.counting and not p.refresh_btn.isEnabled()     # the screen did not wait
+    gate.set()
+    p._thread.join(5)
+    for _ in range(20):
+        app.processEvents()
+    assert calls == [(path, "phone-progress-count")]
+    assert not p.counting and p.saved is not None and p.table.rowCount() > 0
+
+
+def test_default_count_is_the_dashboards_own():
+    from mousereach.review.phone_triage import progress
+    import inspect
+    assert "summary_mod.recount" in inspect.getsource(progress.ProgressPanel.refresh)
+    assert "load_counts" in inspect.getsource(progress.ProgressPanel.load)
+
+
+def test_it_warns_then_closes_when_unused_and_lets_the_video_go(win):
+    w, b = win
+    from mousereach.review.phone_triage.window import IDLE_CLOSE_S
+    start = max(w.last_input, w.session.last_used)
+    w.idle_check(start + 60)
+    assert w.tabText(0) == "Triage" and w.isVisible()
+    w.idle_check(start + IDLE_CLOSE_S - 120)
+    assert "closing in 2 min" in w.tabText(0)
+    w.triage.toggle_play()                       # playing is use
+    w.idle_check(start + IDLE_CLOSE_S + 1)
+    assert w.isVisible() and w.tabText(0) == "Triage"
+    w.triage.stop()
+    w.idle_check(start + IDLE_CLOSE_S + 1)
+    assert not w.isVisible()
+    assert review_claims.holder(b) is None
+
+
+def test_the_next_pellet_leaves_only_its_own_outcome_buttons(win):
+    w, _ = win
+    t = w.triage
+    old = list(t.out_buttons.values())
+    t.needs_btn.click()                          # next pellet: buttons rebuilt
+    inner = t.scroll.widget()
+    assert all(b.isHidden() for b in old)        # none left drawn over the controls
+    assert not set(old) & set(inner.findChildren(QPushButton))

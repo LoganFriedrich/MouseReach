@@ -70,7 +70,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # What an answer IS -- the pellet list, the open question, the record, the
 # check before saving, the save and the queue pick -- lives in
-# review/triage_answers.py (no Qt), so the phone triage page gives the very
+# review/triage_answers.py (no Qt), so the phone triage window gives the very
 # same answers as this window. The names stay importable from here.
 # ---------------------------------------------------------------------------
 from . import triage_answers as ta
@@ -1838,7 +1838,7 @@ The notes box travels with the video.
                                -- both are open.
 
         candidates is a list of the seg's reach dicts ({start,end,reach_id}).
-        (triage_answers.segment_triage, shared with the phone triage page.)
+        (triage_answers.segment_triage, shared with the phone triage window.)
         """
         return ta.segment_triage(seg, self._candidate_reach_ids(seg))
 
@@ -1879,7 +1879,7 @@ The notes box travels with the video.
         # hidden behind a "Show all reaches" toggle -- so a wrong call is always
         # correctable. Radio ids index into `ordered` (candidates first).
         # The list, the likely reach and the starting pick are
-        # triage_answers.reach_choices (the phone triage page shows the same).
+        # triage_answers.reach_choices (the phone triage window shows the same).
         choices = ta.reach_choices(seg, self._candidate_reach_ids(seg))
         ordered = choices.ordered
         n_cand = choices.n_candidates
@@ -2199,7 +2199,7 @@ The notes box travels with the video.
         # Segment + Next" then means "the algorithm was right" -- and every
         # other outcome stays in the list. A pellet the algorithm itself could
         # not decide keeps the sentinel: there is no outcome to offer
-        # (triage_answers.outcome_default, shared with the phone page).
+        # (triage_answers.outcome_default, shared with the phone window).
         sentinel, preselected = ta.outcome_default(seg, require_pick)
         if sentinel:
             combo.addItem(OUTCOME_PICK_SENTINEL)

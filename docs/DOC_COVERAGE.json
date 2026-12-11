@@ -352,8 +352,9 @@
   },
   {
    "doc": "docs/PHONE_TRIAGE.md",
-   "what": "The phone triage page: answering triage pellets from a phone with the review window's own code",
+   "what": "The phone triage window: answering triage pellets from a phone with the review window's own code",
    "covers": [
+    "deploy/MouseReach-Phone-Triage.bat",
     "src/mousereach/review/phone_triage",
     "src/mousereach/review/triage_answers.py",
     "src/mousereach/review/video_frames.py"
