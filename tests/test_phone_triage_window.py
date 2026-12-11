@@ -191,3 +191,43 @@ def test_the_next_pellet_leaves_only_its_own_outcome_buttons(win):
     inner = t.scroll.widget()
     assert all(b.isHidden() for b in old)        # none left drawn over the controls
     assert not set(old) & set(inner.findChildren(QPushButton))
+
+
+def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
+    w, _ = win
+    t = w.triage
+    w.resize(923, 2000)                          # the owner's phone session
+    app.processEvents()
+    assert t.scroll.verticalScrollBar().maximum() == 0          # nothing to scroll to
+    bottom = w.height()
+    needed = [t.play_btn, t.did_btn, t.start_btn, t.end_btn, t.add_btn,
+              t.needs_btn, t.save_btn, *t.out_buttons.values()]
+    for b in needed:
+        y = b.mapTo(w, b.rect().bottomLeft()).y()
+        assert 0 < y <= bottom, b.text()
+    assert w._f > 17                             # text grows to read on the phone
+    assert t.reach_list.height() < 4 * round(w._f * 2.5)     # about three rows
+    assert t.view.height() > 600                 # the video takes the rest
+
+
+def test_an_earlier_answer_is_one_tap_away_not_on_screen(win, monkeypatch):
+    w, _ = win
+    t = w.triage
+    w.session.restore_notes = ["Pellet 3: an answer given before a re-cut ..."]
+    t.load()
+    assert "Earlier" not in t.sugg.text() and not t.earlier_btn.isHidden()
+    told = []
+    monkeypatch.setattr(t, "_tell", told.append)
+    t.earlier_btn.click()
+    assert told and "before a re-cut" in told[0]
+
+
+def test_lists_scroll_by_finger_and_the_window_stays_above_the_taskbar(win, app):
+    from qtpy.QtWidgets import QScroller
+    w, _ = win
+    t = w.triage
+    for area in (t.scroll, t.reach_list):
+        assert QScroller.hasScroller(area.viewport())
+    w.fill_screen()
+    app.processEvents()
+    assert w.geometry() == w.windowHandle().screen().availableGeometry()
