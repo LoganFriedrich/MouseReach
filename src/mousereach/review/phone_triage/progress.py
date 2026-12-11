@@ -69,7 +69,7 @@ class ProgressPanel(QWidget):
         lay.addWidget(self.note)
         self.status = QLabel("")
         self.status.setWordWrap(True)
-        self.status.setStyleSheet("color: #999;")
+        self.status.setStyleSheet("color: #b8bec4;")
         lay.addWidget(self.status)
         self.refresh_btn = QPushButton("Refresh counts")
         self.refresh_btn.clicked.connect(self.refresh)
@@ -150,7 +150,7 @@ class ProgressPanel(QWidget):
                 t.setItem(i, c, n)
         t.resizeRowsToContents()
         self.note.setText(result.note if result is not None else "")
-        self.note.setStyleSheet("font-weight: bold;" if focus else "color: #999;")
+        self.note.setStyleSheet("font-weight: bold;" if focus else "color: #b8bec4;")
         if not self.counting:
             self.status.setText("Saved count, as of %s."
                                 % summary_mod.format_when(self.saved.counted_at))

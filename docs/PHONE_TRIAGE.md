@@ -49,7 +49,8 @@ on the phone, raise the Remote Desktop client's display scaling.
 
 ## What the reviewer sees
 
-Two tabs, **Triage** and **Progress**, and a Close button.
+Two tabs, **Triage** and **Progress**, and a Close button. The look is the review tools' own: napari's dark
+stylesheet, with larger buttons and text on top of it for a phone screen.
 
 Triage, portrait: the video on top, then the frame number, "Pellet n of N",
 the segment's frames and the algorithm's suggestion (its outcome call and the

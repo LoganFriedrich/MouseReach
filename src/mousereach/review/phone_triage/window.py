@@ -55,15 +55,30 @@ ZMAX = 8.0
 STYLE = """
 QWidget { font-size: 17px; }
 QPushButton { min-height: 46px; padding: 4px 8px; }
-QPushButton:checked { background: #2f6fde; color: white; font-weight: bold; }
-QPushButton#save { background: #2e9d55; color: white; font-weight: bold; }
+QPushButton:checked { background: #007acc; color: white; font-weight: bold; }
+QPushButton#save { background: #2d5016; color: white; font-weight: bold; }
 QPushButton#needs { background: #6b5230; color: white; }
 QPushButton#zoom { min-height: 44px; min-width: 44px; font-size: 22px; font-weight: bold;
                    background: rgba(30,30,34,200); color: white; border-radius: 22px;
                    border: 2px solid rgba(255,255,255,160); }
 QListWidget::item { min-height: 44px; }
-QTabBar::tab { min-height: 40px; min-width: 120px; }
+QListWidget::item:selected { background: #007acc; color: white; }
+QTabBar::tab { min-height: 40px; min-width: 120px; font-size: 17px; }
+QPlainTextEdit { background: #1b1d22; border: 1px solid #6a7380; color: #f0f1f2; }
 """
+
+
+def theme() -> str:
+    """The review tools' look: napari's dark stylesheet (the phone window's own
+    sizes and button colours go on top of it)."""
+    try:
+        from napari.qt import get_stylesheet
+        from napari.resources._icons import _theme_path
+        from qtpy.QtCore import QDir
+        QDir.addSearchPath("theme_dark", str(_theme_path("dark")))   # its icons
+        return get_stylesheet("dark")
+    except Exception:            # napari missing: Qt's default look
+        return ""
 
 
 class FrameView(QWidget):
@@ -210,14 +225,14 @@ class TriagePanel(QWidget):
         col = QVBoxLayout(inner)
         col.setContentsMargins(4, 4, 4, 4)
         self.video_label = QLabel("")
-        self.video_label.setStyleSheet("color: #999; font-size: 14px;")
+        self.video_label.setStyleSheet("color: #b8bec4; font-size: 14px;")
         col.addWidget(self.video_label)
         self.info = QLabel("")
         self.info.setWordWrap(True)
         col.addWidget(self.info)
         self.sugg = QLabel("")
         self.sugg.setWordWrap(True)
-        self.sugg.setStyleSheet("color: #aaa; font-size: 15px;")
+        self.sugg.setStyleSheet("color: #c8ced4; font-size: 15px;")
         col.addWidget(self.sugg)
         self.resume_btn = self._button("Continue triage", self.load)
         self.resume_btn.setVisible(False)
@@ -245,7 +260,7 @@ class TriagePanel(QWidget):
             edges.addWidget(b)
         col.addLayout(edges)
         self.bounds_label = QLabel("")
-        self.bounds_label.setStyleSheet("color: #aaa; font-size: 15px;")
+        self.bounds_label.setStyleSheet("color: #c8ced4; font-size: 15px;")
         col.addWidget(self.bounds_label)
         col.addWidget(QLabel("<b>Outcome</b>"))
         self.outs = QGridLayout()
@@ -574,7 +589,7 @@ class PhoneTriageWindow(QTabWidget):
         super().__init__()
         from .progress import ProgressPanel
         self.setWindowTitle("Phone Triage")
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(theme() + STYLE)
         self.session = session
         self.triage = TriagePanel(session)
         self.addTab(self.triage, "Triage")
