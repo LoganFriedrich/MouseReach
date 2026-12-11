@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import copy
 import json
 from pathlib import Path
@@ -43,33 +42,15 @@ from napari.utils.notifications import show_info, show_warning, show_error
 
 from .small_screen import fit_review_window, wrap_all_labels
 from .keyboard import keep_typing_in_panel, review_keys_on_layer
-from . import double_disagreement as dd
 from .queue_count import make_queue_line_label, queue_name_for, show_queue_line
 from .causal_review_io import (
     _answer_signature,
-    cuts_set_at,
-    recut_keys,
-    replaced_cuts,
-    UNDECIDED_OUTCOMES,
-    build_segment_record,
     is_answered,
     typed_reach_match,
-    collect_provenance,
-    save_causal_review,
     load_causal_review,
-    restore_review_for_segments,
-    merge_review_copies,
-    review_copies,
-    effective_review,
-    pellet_span,
-    segments_from_segmentation,
     segmentation_is_human,
-    answer_problem,
-    answer_sends_to_reseg,
-    algo_files_on_other_cuts,
     plain_review_note,
     earlier_answers_on,
-    update_corpus_index,
     flag_session,
     GUI_LOCK_WAIT_S,
     is_session_flagged,
@@ -87,146 +68,28 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Outcome choices (matches the cascade label set)
+# What an answer IS -- the pellet list, the open question, the record, the
+# check before saving, the save and the queue pick -- lives in
+# review/triage_answers.py (no Qt), so the phone triage page gives the very
+# same answers as this window. The names stay importable from here.
 # ---------------------------------------------------------------------------
-OUTCOME_CHOICES = [
-    "untouched",
-    "displaced_sa",
-    "displaced_outside",
-    "retrieved",
-    "abnormal",
-]
+from . import triage_answers as ta
+from .triage_answers import (  # noqa: F401  (re-exported)
+    OUTCOME_CHOICES,
+    OUTCOME_PICK_SENTINEL,
+    OUTCOMES_WITHOUT_A_REACH,
+    reaches_in_frames,
+    segment_answered,
+    review_complete,
+    _seg_doc,
+    bundle_review_complete,
+    ground_truth_answered,
+    open_triaged_indices,
+    is_bench_mismatch,
+)
+from .triage_answers import pick_by_priority as _pick_by_priority
+from .triage_answers import _FLAG_REASON_LABELS, plain_flag_reason  # noqa: F401
 
-# Sentinel shown pre-selected in an outcome dropdown that the reviewer MUST
-# answer (outcome-uncertain / both-uncertain triage). Leaving it selected means
-# "not answered yet" -- we never fabricate an outcome the reviewer didn't pick.
-OUTCOME_PICK_SENTINEL = "-- select outcome --"
-
-# Outcomes that cannot have a causal reach, by their own definition. 'untouched'
-# means nothing reached the pellet, so naming the reach that caused it is a
-# statement that contradicts itself. When one of these is chosen the reach
-# picker is cleared and locked, rather than left holding a stale selection that
-# would be saved as fact.
-OUTCOMES_WITHOUT_A_REACH = ("untouched",)
-
-
-def reaches_in_frames(reaches, start_frame, end_frame):
-    """The reaches that overlap frames ``start_frame``..``end_frame``."""
-    out = []
-    for r in reaches or []:
-        try:
-            a, b = int(r.get("start_frame", 0)), int(r.get("end_frame", 0))
-        except (TypeError, ValueError):
-            continue
-        if b >= start_frame and a <= end_frame:
-            out.append(r)
-    return out
-
-
-# Why the pipeline flagged a pellet, as a label of two or three words. The
-# codes are the outcome step's own (pellet_outcomes.json flag_reason); the
-# segment line already says WHAT is open (outcome / causal reach), so this only
-# adds the reason when there is one (anything longer is far too many words).
-_FLAG_REASON_LABELS = {
-    "fell_through_all_committing_stages": "",
-    "cv_artifact_landing_no_pellet_arrival": "possible tracking artifact",
-    "causal_reach_too_near_segment_start": "reach at segment edge",
-    "causal_reach_too_near_segment_end": "reach at segment edge",
-    "lost_in_shadow_dark_sa_region": "pellet out of view",
-}
-
-
-def segment_answered(seg, records) -> bool:
-    """A person's saved answer covers this segment (matched by its frames,
-    restore_review_for_segments). It stands whatever the algorithm has said
-    since: a person's answer is what happened in those frames. A changed
-    algorithm call must not re-open it, or reviewers would be asked
-    again about pellets they had answered -- e.g. answered "displaced_sa", then
-    a newer detector could not decide and the pellet came back, although the
-    thing that was unsure had already been answered by a human reviewer.
-
-    A record counts only when it is an answer (is_answered, the one
-    definition): a pellet saved with no outcome picked stays open."""
-    return is_answered((records or {}).get(seg["segment_num"]))
-
-
-def review_complete(records) -> bool:
-    """Every segment record is an answer (is_answered). A re-segmentation save
-    that leaves this true releases the video by itself. WHY is_answered and not
-    "has an outcome": a pellet left with no outcome picked is saved with the
-    algorithm's "triaged" in its outcome, and the old test released videos
-    that still held such a pellet."""
-    return bool(records) and all(is_answered(r) for r in records)
-
-
-def _seg_doc(bundle, stem: str):
-    """The bundle's segments document, or None. Answers are counted by the
-    frames they match in it (triage_status.resolved_segments).
-
-    WHY it lives here: the window lists the queue folder itself, with no separate
-    queue index."""
-    p = Path(bundle) / f"{stem}_segments.json"
-    try:
-        return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
-    except Exception:
-        return None
-
-
-def bundle_review_complete(bundle_dir, stem, dirs, triage_only: bool) -> bool:
-    """Is this bundle's review finished, as the review window judges it when
-    choosing what to show? Read through effective_review: every copy in
-    ``dirs`` AND the durable copy, newest statement per segment, matched to
-    the bundle's segments by frames.
-
-    Triage-only: every triaged segment is answered (triage_status's rule).
-    Full review: every current segment is answered -- or, with no segments
-    file, every segment number any copy holds.
-
-    WHY the durable copy too: this check read only the bundle and the filed
-    folder. A pellet reopened ("are you sure?") in the durable copy, or an
-    answer only the durable copy held, was judged differently here than by
-    the window's own restore and the release check."""
-    from .triage_status import resolved_segments, triaged_in_range
-    bundle_dir = Path(bundle_dir)
-    seg_doc = _seg_doc(bundle_dir, stem)
-    doc = effective_review(stem, dirs, seg_doc)
-    resolved = resolved_segments(doc, seg_doc) if doc else set()
-    if triage_only:
-        def _rj(p):
-            try:
-                return json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
-                return None
-        od = _rj(bundle_dir / f"{stem}_pellet_outcomes.json")
-        ad = _rj(bundle_dir / f"{stem}_reach_assignments.json")
-        # An empty triaged set is trivially done; such bundles are filtered
-        # out earlier by _bundle_has_triage. A flag on a segment that does not
-        # exist is not asked (triaged_in_range), so it cannot keep the review
-        # from reading complete.
-        kept, _ghost = triaged_in_range(od, ad, seg_doc)
-        return kept.issubset(resolved)
-    current = segments_from_segmentation(seg_doc) if seg_doc else []
-    if current:
-        wanted = {s["segment_num"] for s in current}
-    else:
-        wanted = set()
-        for c in review_copies(stem, dirs):
-            wanted |= {int(r["segment_num"]) for r in c.get("segments") or []
-                       if isinstance(r, dict) and r.get("segment_num") is not None}
-    return bool(wanted) and wanted.issubset(resolved)
-
-
-def ground_truth_answered(stem, dirs, current_segments, human: bool) -> set:
-    """Current pellet numbers ground truth has answered on unchanged frames
-    (triage_status.gt_resolved_segments, ground truth in ``dirs`` first, then
-    the corpus index). Empty when there is none or it cannot be read."""
-    try:
-        from .triage_status import gt_resolved_segments
-        return set(gt_resolved_segments(stem, extra_dirs=tuple(dirs or ()),
-                                        current_segments=current_segments or None,
-                                        human_segmentation=human)[1])
-    except Exception:
-        return set()
 
 def _let_claim_go(bundle) -> None:
     """Release this window's review claim on ``bundle`` (review_claims,
@@ -256,20 +119,6 @@ def _claim_for_pick(window, b) -> bool:
     return False
 
 
-def open_triaged_indices(indices, segments, records) -> list:
-    """The triaged segments a person has NOT already answered -- the only ones
-    triage walks (answered pellets kept being shown when a video came back
-    for new ones)."""
-    return [i for i in indices if not segment_answered(segments[i], records)]
-
-
-def is_bench_mismatch(reason) -> bool:
-    """True when a pellet was sent back because the hand-scored sheet
-    disagrees with the algorithm (mousedb's bench check; route_cli puts
-    "bench disagreement ..." first in the pellet's flag_reason)."""
-    return str(reason or "").strip().lower().startswith("bench disagreement")
-
-
 def _record_note(report) -> str:
     """The line a move's message adds when the watcher database did NOT
     record the video's new state (route_to_queue's ``report``); '' when it
@@ -282,47 +131,6 @@ def _record_note(report) -> str:
             + str(report.get("state_note") or "reason unknown")
             + "); the folder is right, the record says the old state until the "
             "video returns. Tell whoever runs the watcher.")
-
-
-def plain_flag_reason(reason) -> str:
-    """A pellet's flag reason as a short label ('' when the open question
-    already says it). See _FLAG_REASON_LABELS."""
-    r = str(reason or "").strip()
-    if r.lower().startswith("bench disagreement"):
-        m = re.search(r"hand score says (\w+); the algorithm says (\w+)", r)
-        return ("hand score mismatch (hand: %s, algo: %s)" % m.groups() if m
-                else "hand score mismatch")
-    code = re.split(r"[ (:]", r, maxsplit=1)[0]
-    if code in _FLAG_REASON_LABELS:
-        return _FLAG_REASON_LABELS[code]
-    if code and re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)+", code):
-        return ""
-    return r
-
-
-def _pick_by_priority(bundles):
-    """One bundle to hand a reviewer, and the tier it came from.
-
-    The lab's order (priority_order.json on the pipeline drive -- see
-    watcher/work_priority.py) decides WHICH group of videos gets worked
-    through first. The long-standing random draw, which is there to keep the
-    reviewed set unbiased across cohorts and days, still decides which video
-    inside that group. If the order cannot be read for any reason the pick
-    falls back to plain random: a reviewer must never be blocked by a
-    configuration file.
-    """
-    import random
-    try:
-        from mousereach.watcher.work_priority import (
-            as_item, best_tier_choice, load_lab_policy,
-        )
-        policy = load_lab_policy()
-        chosen = best_tier_choice(bundles, policy=policy)
-        if chosen is not None:
-            return chosen, policy.tier(as_item(chosen))
-    except Exception:
-        pass
-    return random.choice(list(bundles)), None
 
 
 def _refresh_queue_line(window) -> None:
@@ -370,116 +178,9 @@ def _pick_note(tier_n) -> str:
     return "priority pick (group %d)" % (tier_n + 1)
 
 
-def _segment_span(seg) -> Optional[Dict[str, int]]:
-    """The segment's frame range, stored on every review record.
-
-    The review has to survive re-segmentation: ``segment_num`` is an index the
-    segmenter reassigns, the frame range is what the human actually looked at.
-    Returns None rather than a half-filled span if either bound is missing.
-    """
-    start, end = seg.get("start_frame"), seg.get("end_frame")
-    if start is None or end is None:
-        return None
-    return {"start": int(start), "end": int(end)}
-
-
-class _LazyVideo:
-    """Array-like view of a video that decodes frames on demand.
-
-    Presents ``shape (n_frames, H, W, 3)`` uint8 to napari. ``__getitem__`` over
-    the time axis reads (and caches) individual frames directly -- NO dask graph,
-    so slicing is O(1) instead of O(n_frames) (a 37k-frame dask stack makes
-    per-frame slicing pathologically slow). Sequential reads skip the per-frame
-    seek so Play runs at decode speed; a bounded cache serves re-visits instantly.
-    """
-
-    def __init__(self, path, n_frames, h, w, max_cache=1500):
-        import threading
-        self._path = str(path)
-        self.shape = (int(n_frames), int(h), int(w), 3)
-        self.dtype = np.dtype(np.uint8)
-        self.ndim = 4
-        self._h, self._w = int(h), int(w)
-        self._cache: Dict[int, Any] = {}
-        self._order: List[int] = []
-        self._max = int(max_cache)
-        self._lock = threading.Lock()
-        self._tl = threading.local()
-        # Every reader opened on the file, whichever thread opened it, and a
-        # generation that close() bumps so each thread opens a new one. WHY:
-        # an open reader keeps the mp4 open, and on Windows a file held open
-        # cannot be moved -- Escalate left the video behind in the triage
-        # folder (WinError 32) while the rest of the bundle went to deep
-        # review (close()).
-        self._caps: List[Any] = []
-        self._gen = 0
-
-    def close(self) -> None:
-        """Release every reader this view opened, so the file is no longer
-        held open (a move of the video needs that on Windows). A later read
-        opens a new reader; cached frames stay. Never raises."""
-        with self._lock:
-            caps, self._caps = self._caps, []
-            self._gen += 1
-        for cap in caps:
-            try:
-                cap.release()
-            except Exception:
-                pass
-
-    def __len__(self):
-        return self.shape[0]
-
-    def _frame(self, i: int):
-        import cv2
-        i = int(i)
-        if i < 0:
-            i += self.shape[0]
-        with self._lock:
-            a = self._cache.get(i)
-        if a is not None:
-            return a
-        cap = getattr(self._tl, "cap", None)
-        pos = getattr(self._tl, "pos", -10)
-        if cap is None or getattr(self._tl, "gen", None) != self._gen:
-            cap = self._tl.cap = cv2.VideoCapture(self._path)
-            self._tl.gen = self._gen
-            with self._lock:
-                self._caps.append(cap)
-            pos = -10
-        if i != pos + 1:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, i)  # seek only when NOT sequential
-        ok, frame = cap.read()
-        self._tl.pos = i
-        rgb = (cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if ok
-               else np.zeros((self._h, self._w, 3), np.uint8))
-        with self._lock:
-            self._cache[i] = rgb
-            self._order.append(i)
-            if len(self._order) > self._max:
-                self._cache.pop(self._order.pop(0), None)
-        return rgb
-
-    def __getitem__(self, key):
-        if not isinstance(key, tuple):
-            key = (key,)
-        t = key[0]
-        rest = key[1:]
-        if isinstance(t, (int, np.integer)):
-            frame = self._frame(int(t))          # (H, W, 3)
-            return frame[rest] if rest else frame
-        if isinstance(t, slice):
-            idxs = range(*t.indices(self.shape[0]))
-        else:
-            idxs = [int(x) for x in np.atleast_1d(t)]
-        stacked = np.stack([self._frame(int(i)) for i in idxs], axis=0)
-        return stacked[(slice(None),) + rest] if rest else stacked
-
-    def __array__(self, dtype=None):
-        # Last-resort full materialization; napari shouldn't call this for
-        # display, but keep it correct just in case.
-        arr = np.stack([self._frame(i) for i in range(self.shape[0])], axis=0)
-        return arr.astype(dtype) if dtype is not None else arr
+# The video is read through video_frames.LazyVideo, which the phone triage
+# page uses too (the same frame for the same number).
+from .video_frames import LazyVideo as _LazyVideo  # noqa: E402
 
 
 class _NotesTextEdit(QTextEdit):
@@ -1236,18 +937,8 @@ The notes box travels with the video.
 
         try:
             # Resolve preview / scale
-            video_stem = video_path.stem.replace("_preview", "")
-            if "DLC" in video_stem:
-                video_stem = video_stem.split("DLC")[0].rstrip("_")
-            self._video_stem = video_stem
-
-            preview_path = video_path.parent / f"{video_stem}_preview.mp4"
-            if "_preview" not in video_path.stem and preview_path.exists():
-                self._actual_video = preview_path
-                self.scale_factor = 0.75
-            else:
-                self._actual_video = video_path
-                self.scale_factor = 1.0
+            self._video_stem = ta.video_stem_of(video_path)
+            self._actual_video, self.scale_factor = ta.display_video(video_path)
 
             cap = cv2.VideoCapture(str(self._actual_video))
             if not cap.isOpened():
@@ -1383,38 +1074,23 @@ The notes box travels with the video.
              the same reach the panel highlights -- for miss / triaged.
         None only if the segment genuinely has no reaches.
         """
-        rec = self._review_records.get(seg["segment_num"]) if getattr(self, "_review_records", None) else None
+        rec = (self._review_records.get(seg["segment_num"])
+               if getattr(self, "_review_records", None) else None)
         if rec:
             hc = (rec.get("human") or {}).get("causal_reach")
             if hc and hc.get("start") is not None and hc.get("end") is not None:
-                return {"start": int(hc["start"]), "end": int(hc["end"])}
-        cr = seg.get("causal_reach")
-        if cr:
-            return {"start": int(cr["start"]), "end": int(cr["end"])}
-        # Triaged / miss: open on the MOST-LIKELY candidate reach -- the same one
-        # the question panel highlights -- so the playhead and the suggested reach
-        # agree (not the LAST reach, which often disagrees).
+                return ta.relevant_reach(seg, rec, None)
+        if seg.get("causal_reach"):
+            return ta.relevant_reach(seg, rec, None)
         ml = self._most_likely_reach(seg)
-        if ml is not None:
-            return {"start": int(ml["start"]), "end": int(ml["end"])}
-        return None
+        return None if ml is None else {"start": int(ml["start"]), "end": int(ml["end"])}
 
     def _most_likely_reach(self, seg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """The candidate reach the reviewer most likely needs -- the one nearest
         the interaction frame, i.e. the SAME reach the question panel highlights.
         Falls back to the last candidate, then any reach. Keeps the playhead and
         the panel's suggested reach in agreement."""
-        all_reaches = seg.get("all_reaches") or []
-        if not all_reaches:
-            return None
-        cand_ids = self._candidate_reach_ids(seg)
-        cands = ([r for r in all_reaches if r.get("reach_id") in cand_ids]
-                 if cand_ids is not None else list(all_reaches)) or list(all_reaches)
-        ifr = seg.get("interaction_frame")
-        if ifr is not None:
-            return min(cands, key=lambda r: min(abs(r["start"] - ifr),
-                                                abs(r["end"] - ifr)))
-        return max(cands, key=lambda r: r.get("start", 0))
+        return ta.most_likely_reach(seg, self._candidate_reach_ids)
 
     def _opens_at_end(self, seg: Dict[str, Any]) -> bool:
         """An 'untouched' call is judged by where the pellet is at the END of
@@ -1424,11 +1100,8 @@ The notes box travels with the video.
         untouched) opened on its last reach, often hundreds of frames earlier,
         and the reviewer had to skip forward to see the pellet. A reach the reviewer has
         chosen for it still comes first (_relevant_reach)."""
-        if seg.get("outcome") not in OUTCOMES_WITHOUT_A_REACH:
-            return False
         rec = (getattr(self, "_review_records", None) or {}).get(seg["segment_num"])
-        hc = ((rec or {}).get("human") or {}).get("causal_reach")
-        return not (hc and hc.get("start") is not None)
+        return ta.opens_at_end(seg, rec)
 
     def _compute_segment_window(self, seg: Dict[str, Any]) -> Tuple[int, int]:
         """Absolute frame range to frame for a segment: the RELEVANT REACH plus a
@@ -1470,30 +1143,13 @@ The notes box travels with the video.
         """
         if not self.video_path:
             return
-        import pandas as pd
-        candidates = []
-        manifest = getattr(self, "_manifest", None)
-        if manifest:
-            # WHY resolve, not the raw manifest path: it is absolute and goes
-            # stale on a folder rename; the bundle's own pose is the fallback.
-            try:
-                from mousereach.review.bundle_media import resolve_bundle_pose
-                pose = resolve_bundle_pose(
-                    manifest, getattr(self, "_bundle_dir", None), self._video_stem)
-            except Exception:
-                pose = None
-            if pose is not None:
-                candidates.append(pose)
-        candidates.extend(self.video_path.parent.glob(f"{self._video_stem}*.h5"))
-        for h5_path in candidates:
-            try:
-                df = pd.read_hdf(h5_path)
-                df.columns = ['_'.join([str(c) for c in col[1:]]) for col in df.columns]
-                self.dlc_df = df
-                return
-            except Exception:
-                pass
-        self.dlc_df = None
+        # WHY resolve, not the raw manifest path: it is absolute and goes
+        # stale on a folder rename; the bundle's own pose is the fallback
+        # (triage_answers.pose_candidates / read_pose, shared with the phone
+        # triage page, whose reach candidates come from the same pose).
+        self.dlc_df = ta.read_pose(ta.pose_candidates(
+            self.video_path, self._video_stem, getattr(self, "_manifest", None),
+            getattr(self, "_bundle_dir", None)))
 
     def _segment_overlay_span(self, margin: int = 60) -> Optional[Tuple[int, int]]:
         """The frame span the reviewer actually visits -- [min segment start, max
@@ -1624,20 +1280,11 @@ The notes box travels with the video.
             return
         bundle_dir = getattr(self, "_bundle_dir", None)
         parent = Path(bundle_dir) if bundle_dir else self.video_path.parent
-        stem = self._video_stem
-
-        def _try_load(suffix: str) -> Dict[str, Any]:
-            path = parent / f"{stem}{suffix}"
-            if path.exists():
-                return json.loads(path.read_text(encoding="utf-8"))
-            return {}
-
-        self._segments_data = _try_load("_segments.json")
-        if not self._segments_data:
-            self._segments_data = _try_load("_segmentation.json")
-        self._reaches_data = _try_load("_reaches.json")
-        self._outcomes_data = _try_load("_pellet_outcomes.json")
-        self._assignments_data = _try_load("_reach_assignments.json")
+        files = ta.load_algo_files(parent, self._video_stem)
+        self._segments_data = files["segments"]
+        self._reaches_data = files["reaches"]
+        self._outcomes_data = files["outcomes"]
+        self._assignments_data = files["assignments"]
 
     def _review_dir(self) -> Path:
         """Where to SAVE the review: the bundle dir in manifest mode (so it
@@ -1671,45 +1318,24 @@ The notes box travels with the video.
             candidates.append(Path(bd))
         if self.video_path.parent not in candidates:
             candidates.append(self.video_path.parent)
-        self._unmatched_answers = []
-        self._restore_notes = []
         # EVERY copy -- the bundle's, the one beside the video, and the
-        # durable copy -- and for each segment the newest statement a person
-        # made about its frames (merge_review_copies). WHY: taking
-        # the first copy that has any records and never reading the durable one
-        # would start a bundle opened without a working copy empty, and the
-        # save would overwrite the durable copy's earlier answers with "not
-        # reviewed" placeholders.
-        copies = review_copies(self._video_stem, candidates)
-        # recut_keys: when a re-cut set these cuts and which cuts it
-        # replaced -- an answer given before then follows its frames
-        # (causal_review_io.answer_survives_recut).
-        _cut = recut_keys(getattr(self, "_segments_data", None))
-        current = [dict({"segment_num": s["segment_num"],
-                         "start_frame": s.get("start_frame"),
-                         "end_frame": s.get("end_frame")}, **_cut)
-                   for s in self._segment_list]
-        human = self._segmentation_is_human()
-        doc, merge_notes = merge_review_copies(copies, current, human_segmentation=human)
-        # The review's document without its segments (its ordered re-run record among them, a record only), passed to the banner's earlier answers.
-        self._review_history_doc = {k: v for k, v in (doc or {}).items() if k != "segments"}
-        # Each saved answer goes back on the CURRENT segment whose frames it
-        # covers, as the release check and the results step match it -- never
-        # by segment number, which a re-cut reassigns (restore_review_for_segments
-        # says what went wrong). Placeholders (reviewed: False) do not count as
-        # done; answers that match no segment are carried, never applied.
-        if doc is not None:
-            restored, unmatched, notes = restore_review_for_segments(
-                doc, current, human_segmentation=human)
-            notes = list(dict.fromkeys(list(merge_notes) + list(notes)))
-            for n in notes:
-                logger.debug("review restore %s: %s", self._video_stem, n)
-            # Shown to the reviewer in the triage banner: an earlier answer that
-            # was not used must say so on screen, or the reviewer meets the same
-            # question again with no idea why.
-            self._restore_notes = list(notes)
-            self._review_records = restored
-            self._unmatched_answers = unmatched
+        # durable copy -- each saved answer back on the CURRENT segment whose
+        # frames it covers, never by segment number
+        # (triage_answers.restore_saved_review). An answer given before a
+        # re-cut follows its frames (causal_review_io.answer_survives_recut).
+        restored = ta.restore_saved_review(
+            self._video_stem, candidates, self._segment_list,
+            getattr(self, "_segments_data", None))
+        # The review's document without its segments (its ordered re-run
+        # record among them, a record only), passed to the banner's earlier
+        # answers.
+        self._review_history_doc = restored.history_doc
+        # Shown to the reviewer in the triage banner: an earlier answer that
+        # was not used must say so on screen, or the reviewer meets the same
+        # question again with no idea why.
+        self._restore_notes = list(restored.notes)
+        self._review_records = restored.records
+        self._unmatched_answers = restored.unmatched
 
         def _done(seg):
             return segment_answered(seg, self._review_records)
@@ -1720,28 +1346,12 @@ The notes box travels with the video.
         # would walk those too, showing the earlier answers -- "the thing that
         # was unsure has already been answered". A pellet
         # answered in this session stays in the walk (it was open at load), so
-        # Prev reaches it.
+        # Prev reaches it. Never a pellet ground truth already answered on
+        # these same frames (triage_answers.open_pellets).
         if self._triage_only and self._triaged_indices:
-            still_open = open_triaged_indices(self._triaged_indices,
-                                              self._segment_list, self._review_records)
-            if len(still_open) < len(self._triaged_indices):
-                logger.debug("review restore %s: %d answered pellet(s) not walked",
-                             self._video_stem,
-                             len(self._triaged_indices) - len(still_open))
-            self._triaged_indices = still_open
-        # ...and never a pellet ground truth already answered on these same
-        # frames (a person's answer about the correct
-        # pellet is never asked again; triage_status.gt_resolved_segments, the
-        # rule the release check applies). A bundle with ground truth is shown
-        # at all only when some flagged pellet is still open
-        # (_bundle_needs_review), and only those are walked.
-        if self._triage_only and self._triaged_indices:
-            gt_done = ground_truth_answered(self._video_stem, candidates, current,
-                                            human)
-            if gt_done:
-                self._triaged_indices = [
-                    i for i in self._triaged_indices
-                    if self._segment_list[i]["segment_num"] not in gt_done]
+            self._triaged_indices = ta.open_pellets(
+                self._triaged_indices, self._segment_list, restored,
+                self._video_stem, candidates)
 
         idx = self._first_visible_idx()
         for i in self._visible_indices():
@@ -1755,7 +1365,9 @@ The notes box travels with the video.
                 f"Opening segment {self._segment_list[idx]['segment_num']}")
 
     def _build_segment_list(self):
-        """Build the unified segment list from segments + outcomes + assignments.
+        """Build the unified segment list from segments + outcomes + assignments
+        (triage_answers.build_segment_list, the one definition the phone
+        triage page uses too).
 
         The cuts come from the segments file and nowhere else. WHY: this window
         once had its own re-cut editor, which saved cuts as a
@@ -1767,169 +1379,21 @@ The notes box travels with the video.
         against the real cuts later. An old block is now history only: the
         save carries it along unchanged (causal_review_io.save_causal_review),
         and nothing reads it."""
-        self._segment_list = []
-
-        # Extract boundaries
-        boundaries = []
-        if "boundaries" in self._segments_data:
-            for b in self._segments_data["boundaries"]:
-                if isinstance(b, dict):
-                    boundaries.append(int(b.get("frame", b.get("index", 0))))
-                else:
-                    boundaries.append(int(b))
-        elif "segments" in self._segments_data:
-            for s in self._segments_data["segments"]:
-                sf = s.get("start_frame")
-                ef = s.get("end_frame")
-                if sf is not None and ef is not None:
-                    if not boundaries:
-                        boundaries.append(int(sf))
-                    boundaries.append(int(ef) + 1)
-
-        if len(boundaries) < 2:
+        self._segment_list, other_cuts = ta.build_segment_list(
+            self._segments_data, self._reaches_data, self._outcomes_data,
+            self._assignments_data)
+        self._algo_on_other_cuts = other_cuts
+        if not self._segment_list:
             self._status_label.setText("No segments found in algo data")
             return
-
-        # Build segment entries
-        n_segments = len(boundaries) - 1
-
-        # The algorithm's files may describe OTHER cuts than the segments file
-        # (a person re-cut the video in the re-segmentation queue and the
-        # pipeline has not run on the new cuts yet): their per-segment results
-        # are then another pellet's (causal_review_io.algo_files_on_other_cuts
-        # says why). None of them is shown: every pellet is open (no algorithm
-        # call to agree with), and each pellet's reaches are the detected
-        # reaches inside its own frames.
-        other_cuts = algo_files_on_other_cuts(self._segments_data, self._reaches_data)
-        self._algo_on_other_cuts = other_cuts
         if other_cuts:
+            # The algorithm's files describe OTHER cuts than the segments file:
+            # none of their calls is shown, every pellet is asked.
             logger.warning("%s: %s; the algorithm's calls are not shown, every pellet "
                            "is asked", self._video_stem, other_cuts)
             show_warning(f"{other_cuts}. The algorithm's calls are not shown: every "
                          "pellet is asked, and each pellet's reaches are the detected "
                          "reaches inside its frames.")
-
-        # Index outcomes by segment_num
-        outcomes_by_seg: Dict[int, Dict] = {}
-        for seg in ([] if other_cuts else self._outcomes_data.get("segments", [])):
-            sn = seg.get("segment_num")
-            if sn is not None:
-                outcomes_by_seg[int(sn)] = seg
-
-        # Index reaches by segment_num from assignments
-        assignments_by_seg: Dict[int, List[Dict]] = {}
-        for r in ([] if other_cuts else self._assignments_data.get("reaches", [])):
-            sn = r.get("segment_num")
-            if sn is not None:
-                assignments_by_seg.setdefault(int(sn), []).append(r)
-
-        # Raw reaches (from the reach detector) grouped by segment. Flatten both
-        # storage formats to one list first.
-        raw_reaches_by_seg: Dict[int, List[Dict]] = {}
-        _all_raw: List[Dict] = []
-        if isinstance(self._reaches_data.get("reaches"), list):
-            _all_raw = list(self._reaches_data["reaches"])            # flat (v8+)
-        elif isinstance(self._reaches_data.get("segments"), list):
-            for _s in self._reaches_data["segments"]:                # nested
-                _all_raw.extend(_s.get("reaches", []))
-
-        if isinstance(self._reaches_data.get("reaches"), list) or other_cuts:
-            # Flat reach list -- or a nested one made on other cuts, whose
-            # grouping is another pellet's: each reach goes to the segment
-            # whose window contains its midpoint.
-            for r in _all_raw:
-                mid = (int(r.get("start_frame", 0)) + int(r.get("end_frame", 0))) // 2
-                for seg_idx in range(n_segments):
-                    if boundaries[seg_idx] <= mid < boundaries[seg_idx + 1]:
-                        raw_reaches_by_seg.setdefault(seg_idx + 1, []).append(r)
-                        break
-        elif isinstance(self._reaches_data.get("segments"), list):
-            # Nested format on the algo's own boundaries: trust the detector's
-            # per-segment grouping.
-            for seg in self._reaches_data["segments"]:
-                sn = seg.get("segment_num")
-                if sn is not None:
-                    raw_reaches_by_seg[int(sn)] = seg.get("reaches", [])
-
-        for seg_idx in range(n_segments):
-            seg_num = seg_idx + 1
-            # The one definition of a pellet's frames (pellet_span): the
-            # frames saved on every answer, and the frames the gate and the
-            # results step match answers against.
-            start_frame, end_frame = pellet_span(boundaries, seg_idx)
-
-            # The segmenter emits one segment per pellet presentation and drops
-            # the pre/post no-pellet brackets, so EVERY segment is a real pellet
-            # segment (the validated pipeline scores all N as pellet outcomes)
-            # and gets the full review flow. In the segmenter's numbering,
-            # segment N == pellet N. (If the segmenter is later fixed to emit the
-            # two bracket segments, revisit this.)
-            is_boundary = False
-            pellet_num = seg_num
-
-            outcome_info = outcomes_by_seg.get(seg_num, {})
-            # On other cuts every pellet is open: "triaged" is the code for an
-            # outcome the person must call (outcome_uncertain below).
-            outcome = "triaged" if other_cuts else outcome_info.get("outcome")
-            interaction_frame = outcome_info.get("interaction_frame")
-            flagged = bool(outcome_info.get("flagged_for_review", False))
-            # Why something outside the pipeline sent this pellet back
-            # (mousereach-route-to-queue); shown in the triage banner.
-            flag_reason = outcome_info.get("flag_reason") if flagged else None
-
-            # Find the causal reach from assignments
-            causal_reach = None
-            assigned_reaches = assignments_by_seg.get(seg_num, [])
-            for ar in assigned_reaches:
-                if ar.get("is_causal"):
-                    causal_reach = {
-                        "start": int(ar["start_frame"]),
-                        "end": int(ar["end_frame"]),
-                        "reach_id": ar.get("reach_id"),
-                        "label": ar.get("label"),
-                    }
-                    break
-
-            # All reaches in this segment (for the reach picker) -- only those
-            # inside the segment's own frames. WHY: the reach file's grouping
-            # puts reaches made before the first pellet arrived into segment 1,
-            # and the picker offered them as answers for pellet 1 -- answers the
-            # tool then refuses (answer_problem).
-            all_reaches = []
-            for r in reaches_in_frames(raw_reaches_by_seg.get(seg_num, []),
-                                       start_frame, end_frame):
-                all_reaches.append({
-                    "start": int(r.get("start_frame", 0)),
-                    "end": int(r.get("end_frame", 0)),
-                    "reach_id": r.get("reach_id"),
-                })
-
-            # Two independent triage axes (mutually exclusive in practice):
-            #   outcome_uncertain -> algo-3 could not call the OUTCOME (== "triaged").
-            #     The human must make the outcome call.  ("OUTCOME CALL" tag)
-            #   reach_uncertain   -> algo-3 committed a touched outcome but algo-4
-            #     pinned NO causal reach. The outcome is algo-confirmed; the human
-            #     must identify the reach.  ("TRIAGED (reach)" tag)
-            _TOUCHED = ("retrieved", "displaced_sa", "displaced_outside")
-            outcome_uncertain = (outcome == "triaged") or flagged
-            reach_uncertain = (outcome in _TOUCHED) and (causal_reach is None)
-
-            self._segment_list.append({
-                "segment_num": seg_num,
-                "pellet_num": pellet_num,
-                "start_frame": start_frame,
-                "end_frame": end_frame,
-                "is_boundary": is_boundary,
-                "outcome": outcome,
-                "interaction_frame": interaction_frame,
-                "flagged": flagged,
-                "flag_reason": flag_reason,
-                "outcome_uncertain": outcome_uncertain,
-                "reach_uncertain": reach_uncertain,
-                "causal_reach": causal_reach,
-                "all_reaches": all_reaches,
-            })
-
         self._recompute_triaged_indices()
 
     # ===================================================================
@@ -2293,24 +1757,14 @@ The notes box travels with the video.
         key = (getattr(self, "_video_stem", ""), seg.get("segment_num"))
         if key in cache:
             return cache[key]
-        seg_reaches = [
-            {"reach_id": r.get("reach_id"), "start_frame": r["start"], "end_frame": r["end"]}
-            for r in all_reaches if r.get("reach_id") is not None
-        ]
         result = None
-        if seg_reaches:
+        if any(r.get("reach_id") is not None for r in all_reaches):
             try:
-                from mousereach.assignment.v2.triage_reduction import reduce_triaged_segment
-                outcome_known = seg.get("outcome") in (
-                    "retrieved", "displaced_sa", "displaced_outside")
                 cv_state, cv_valid = self._get_cv_states()
-                labels, _ = reduce_triaged_segment(
-                    self.dlc_df, int(seg["start_frame"]), int(seg["end_frame"]),
-                    seg_reaches, outcome_known=bool(outcome_known),
-                    cv_state=cv_state, cv_valid=cv_valid)
-                result = {rid for rid, lab in labels.items() if lab != "miss"}
             except Exception:
-                result = None
+                cv_state = None
+            else:
+                result = ta.candidate_reach_ids(seg, self.dlc_df, cv_state, cv_valid)
         cache[key] = result
         return result
 
@@ -2384,24 +1838,9 @@ The notes box travels with the video.
                                -- both are open.
 
         candidates is a list of the seg's reach dicts ({start,end,reach_id}).
+        (triage_answers.segment_triage, shared with the phone triage page.)
         """
-        all_reaches = seg.get("all_reaches") or []
-        cand_ids = self._candidate_reach_ids(seg)
-        if cand_ids is None:
-            cands = list(all_reaches)
-        else:
-            cands = [r for r in all_reaches if r.get("reach_id") in cand_ids] or list(all_reaches)
-        outcome_known = seg.get("outcome") in (
-            "retrieved", "displaced_sa", "displaced_outside", "abnormal",
-            "abnormal_exception",
-        )
-        if outcome_known:
-            kind = "reach_uncertain"
-        elif len(cands) == 1:
-            kind = "outcome_uncertain"
-        else:
-            kind = "both_uncertain"
-        return kind, cands
+        return ta.segment_triage(seg, self._candidate_reach_ids(seg))
 
     def _read_reach_pick(self, rp: Dict):
         """Read the reach chosen in a reach-picker widget dict, or None.
@@ -2439,17 +1878,12 @@ The notes box travels with the video.
         # (it ruled out the TRUE reach), so the ruled-out reaches are built too --
         # hidden behind a "Show all reaches" toggle -- so a wrong call is always
         # correctable. Radio ids index into `ordered` (candidates first).
-        cands = self._candidate_reach_ids(seg)
-        if cands is not None:
-            candidate_reaches = [r for r in all_reaches if r.get("reach_id") in cands]
-            other_reaches = [r for r in all_reaches if r.get("reach_id") not in cands]
-        else:
-            candidate_reaches, other_reaches = list(all_reaches), []
-        if not candidate_reaches:
-            candidate_reaches, other_reaches = list(all_reaches), []
-        ordered = candidate_reaches + other_reaches
-        n_cand = len(candidate_reaches)
-        n_ruled = len(other_reaches)
+        # The list, the likely reach and the starting pick are
+        # triage_answers.reach_choices (the phone triage page shows the same).
+        choices = ta.reach_choices(seg, self._candidate_reach_ids(seg))
+        ordered = choices.ordered
+        n_cand = choices.n_candidates
+        n_ruled = len(ordered) - n_cand
         if n_ruled > 0:
             layout.addWidget(QLabel(
                 f"Pick the causal reach -- {n_cand} candidate(s) "
@@ -2476,14 +1910,8 @@ The notes box travels with the video.
         layout.addWidget(none_rb)
 
         # Likely causal reach = the shown reach nearest the known interaction
-        # frame. Highlight it, don't auto-pick.
-        ifr = seg.get("interaction_frame")
-        best_i = None
-        if ifr is not None and candidate_reaches:
-            best_i = min(
-                range(n_cand),
-                key=lambda j: min(abs(candidate_reaches[j]["start"] - ifr),
-                                  abs(candidate_reaches[j]["end"] - ifr)))
+        # frame. Highlighted.
+        best_i = choices.best
 
         # Height-capped, scrollable list of detected reaches.
         reaches_box = QWidget()
@@ -2513,10 +1941,11 @@ The notes box travels with the video.
         # reviewer confirms or overrides rather than starting from nothing --
         # unless the outcome on record cannot have a causal reach, in which case
         # pre-picking one would be asserting something impossible.
-        if seg.get("outcome") in OUTCOMES_WITHOUT_A_REACH:
-            none_rb.setChecked(True)
-        elif best_i is not None:
-            btn = reach_group.button(best_i)
+        if choices.default is None:
+            if seg.get("outcome") in OUTCOMES_WITHOUT_A_REACH:
+                none_rb.setChecked(True)
+        else:
+            btn = reach_group.button(choices.default)
             if btn is not None:
                 btn.setChecked(True)
 
@@ -2763,23 +2192,20 @@ The notes box travels with the video.
         layout.addWidget(QLabel("What did it do to the pellet?"
                                 if require_pick else "Correct outcome:"))
         combo = QComboBox()
-        current = seg.get("outcome", "")
         # A hand-score mismatch (the bench check sent a finished pellet back
         # because the hand-scored sheet disagrees): the algorithm did commit an
         # outcome, and it is usually the one that is right.
         # So its outcome is pre-selected instead of the sentinel -- "Save
         # Segment + Next" then means "the algorithm was right" -- and every
         # other outcome stays in the list. A pellet the algorithm itself could
-        # not decide keeps the sentinel: there is no outcome to offer.
-        algo_default = (current in OUTCOME_CHOICES
-                        and is_bench_mismatch(seg.get("flag_reason")))
-        if require_pick and not algo_default:
+        # not decide keeps the sentinel: there is no outcome to offer
+        # (triage_answers.outcome_default, shared with the phone page).
+        sentinel, preselected = ta.outcome_default(seg, require_pick)
+        if sentinel:
             combo.addItem(OUTCOME_PICK_SENTINEL)
         combo.addItems(OUTCOME_CHOICES)
-        # Pre-select the current algo outcome only when it's a real one and we're
-        # not forcing an explicit pick (or it is a hand-score mismatch).
-        if (not require_pick or algo_default) and current in OUTCOME_CHOICES:
-            combo.setCurrentText(current)
+        if preselected is not None:
+            combo.setCurrentText(preselected)
         layout.addWidget(combo)
         layout.addStretch()
 
@@ -2911,13 +2337,8 @@ The notes box travels with the video.
 
         A detected reach touching the typed frames by a
         single frame is not taken instead, as an answer could land on the wrong
-        reach."""
-        s, e = int(start), int(end)
-        r = typed_reach_match(s, e, all_reaches)
-        if r is not None:
-            return {"start": r["start"], "end": r["end"], "reach_id": r.get("reach_id"),
-                    "typed": [s, e]}
-        return {"start": s, "end": e, "typed": [s, e]}
+        reach (triage_answers.snap_to_detected_reach)."""
+        return ta.snap_to_detected_reach(start, end, all_reaches)
 
     def _collect_answers(self) -> Optional[Dict[str, Any]]:
         """Collect current segment's answers from the question widgets.
@@ -2949,8 +2370,8 @@ The notes box travels with the video.
             # even if they change it back -- the stored record may by then be
             # the changed one, not the one that was restored.
             self._restored_panel = None
-        problem = answer_problem(rec, human_segmentation=self._segmentation_is_human())
-        if problem and answer_sends_to_reseg(rec, human_segmentation=self._segmentation_is_human()):
+        problem, recorded = ta.answer_check(rec, self._segmentation_is_human())
+        if problem and recorded:
             # A causal reach outside this segment's frames: the person saw that
             # reach touch the pellet, so the CUTS are in doubt, not the answer.
             # It is recorded as given, and the video goes to re-segmentation on
@@ -2958,9 +2379,7 @@ The notes box travels with the video.
             # in front of the reviewer again"): the return scan and the review
             # gate route it there (causal_review_io.reach_outside_answers).
             # Refusing it would leave the person to remember to Escalate.
-            show_warning(f"{problem}\n\nYour answer is recorded. Because of it this "
-                         "video will go to re-segmentation automatically once you "
-                         "save; after the cuts are fixed it comes back to triage.")
+            show_warning(f"{problem}\n\n{ta.RESEG_NOTE}")
             return rec
         if problem:
             self._answer_problem = problem
@@ -2971,8 +2390,7 @@ The notes box travels with the video.
         """The current cuts were made by a person (the matching takes a person's
         cuts as made, however short). A person's confirmation of the cuts
         counts the same (causal_review_io.cuts_taken_as_made)."""
-        from .causal_review_io import cuts_taken_as_made
-        return cuts_taken_as_made(getattr(self, "_segments_data", None))
+        return ta.segmentation_is_human(getattr(self, "_segments_data", None))
 
     def _refusal_text(self) -> str:
         """The full message for an answer that was not recorded."""
@@ -2992,148 +2410,35 @@ The notes box travels with the video.
             show_warning(msg)
 
     def _collect_answers_unchecked(self) -> Optional[Dict[str, Any]]:
-        """Build the current segment's record from the question widgets."""
+        """Build the current segment's record from the question widgets.
+
+        This only READS the panel (outcome shown, reach picked, the causal
+        reach's confirmed frames, ignore windows, notes); the record is made
+        by triage_answers.triage_record, the same function the phone triage
+        page calls, so an answer is the same wherever it was given."""
         if not self._segment_list:
             return None
 
         seg = self._segment_list[self._current_seg_idx]
         if seg["is_boundary"]:
             # Boundary segments auto-agree (no questions)
-            return build_segment_record(
-                segment_num=seg["segment_num"],
-                pellet_num=None,
-                algo_outcome=seg.get("outcome"),
-                algo_causal_reach=seg.get("causal_reach"),
-                algo_interaction_frame=seg.get("interaction_frame"),
-                human_outcome=seg.get("outcome"),
-                human_causal_reach=None,
-                is_phantom=False,
-                agreed=True,
-                answers={"is_boundary": True},
-                notes="",
-                segment_span=_segment_span(seg),
-            )
+            return ta.triage_record(seg, None)
 
-        answers: Dict[str, Any] = {}
-        human_outcome = seg.get("outcome")
-        human_causal_reach = seg.get("causal_reach")
-        is_phantom = False
-        agreed = True
-
-        # Triaged-only: collect the answer(s) for the open question(s), per the
-        # reason this element was triaged. The recorded shape is unchanged
-        # (human_outcome + human_causal_reach), so the kinematics bridge is
-        # unaffected. A left-unanswered element stays 'triaged' -- we never
-        # fabricate a decision the reviewer didn't make.
         kind = getattr(self, "_panel_kind", None)
-        answers["triage_kind"] = kind
-
-        if kind == "reach_uncertain":
-            # Outcome is algo-committed; the reviewer pins the causal reach.
-            picked = self._read_reach_pick(self._q_widgets.get("_reach_picker", {}))
-            if picked is not None:
-                human_causal_reach = picked
-                answers["causal_pick"] = picked
-                if picked != seg.get("causal_reach"):
-                    agreed = False
-            # Outcome override: correct the algo-confirmed outcome if it's wrong;
-            # an unchanged picker keeps the algo outcome.
-            combo = self._q_widgets.get("_outcome_combo")
-            otxt = combo.currentText() if combo else None
-            if otxt and otxt != OUTCOME_PICK_SENTINEL and otxt != seg.get("outcome"):
-                human_outcome = otxt
-                agreed = False
-                answers["outcome_override"] = otxt
-                if otxt == "untouched":
-                    human_causal_reach = None
-            else:
-                human_outcome = seg.get("outcome")
-
-        elif kind == "outcome_uncertain":
-            # Causal reach is pinned (reach picker defaults to it); the reviewer
-            # says what it did, and may override the reach too.
-            pinned = getattr(self, "_pinned_reach", None)
-            rpick = self._read_reach_pick(self._q_widgets.get("_reach_picker", {}))
-            human_causal_reach = rpick if rpick is not None else pinned
-            if rpick is not None and rpick != pinned:
-                answers["reach_override"] = rpick
-                agreed = False
-            combo = self._q_widgets.get("_outcome_combo")
-            picked = combo.currentText() if combo else None
-            if picked and picked != OUTCOME_PICK_SENTINEL:
-                human_outcome = picked
-                agreed = False  # the algo could not call the outcome; the human did
-                answers["outcome_pick"] = picked
-                if picked == "untouched":
-                    human_causal_reach = None
-
-        elif kind == "both_uncertain":
-            # Neither known: outcome first (untouched => no causal reach), else
-            # the reviewer also pins which reach acted.
-            combo = self._q_widgets.get("_outcome_combo")
-            picked = combo.currentText() if combo else None
-            if picked and picked != OUTCOME_PICK_SENTINEL:
-                human_outcome = picked
-                agreed = False
-                answers["outcome_pick"] = picked
-                if picked == "untouched":
-                    human_causal_reach = None
-                else:
-                    human_causal_reach = self._read_reach_pick(
-                        self._q_widgets.get("_reach_picker", {}))
-                    answers["causal_pick"] = human_causal_reach
-
-        # Ignore windows: frame ranges where a NON-reach event moved the pellet.
-        # Recorded alongside the normal reach scoring (misses stay misses). If no
-        # reach is affirmed causal but a window is set, the pellet's displacement
-        # was not reach-caused -> the segment outcome is abnormal_exception (a
-        # human-only, non-evaluable class, excluded from causal-reach kinematics).
-        # The windows also pin WHERE the weirdness is for frame-level exclusion
-        # downstream.
-        abn = self._q_widgets.get("_abnormal_ranges")
-        abnormal_ranges = list(abn["ranges"]) if abn else []
-        if abnormal_ranges:
-            answers["abnormal_ranges"] = abnormal_ranges
-            # No human-affirmed causal reach? (untouched w/ all-miss, or touched
-            # w/ the algo reach rejected and no replacement chosen.)
-            # No human-affirmed causal reach (reach left unpicked, or the
-            # reviewer chose 'untouched') + an ignore-window set => the pellet's
-            # displacement was a non-reach event.
-            no_causal = human_causal_reach is None
-            if no_causal:
-                human_outcome = "abnormal_exception"
-                human_causal_reach = None
-                if seg.get("outcome") not in ("abnormal", "abnormal_exception"):
-                    agreed = False
-
-        # No outcome picked: the pellet is NOT answered, and the record says so,
-        # so the video stays in triage until someone picks one. WHY: saved as it
-        # was -- the algorithm's 'triaged' in the outcome and nothing marking it
-        # open -- it counted as an answer and the video was filed with a pellet
-        # nobody decided (causal_review_io.is_answered).
-        if human_outcome in UNDECIDED_OUTCOMES:
-            answers["reviewed"] = False
-
+        q = getattr(self, "_q_widgets", None) or {}
+        combo = q.get("_outcome_combo")
+        outcome_text = combo.currentText() if combo else None
+        reach_pick = self._read_reach_pick(q.get("_reach_picker", {}))
+        abn = q.get("_abnormal_ranges")
         notes = self._notes_edit.toPlainText().strip() if hasattr(self, '_notes_edit') else ""
-
-        # The explicit call on every reach of this segment and the causal
-        # reach's checked frames (causal_review_io.REACH_CALLS_KEY).
-        bounds = self._checked_causal_bounds() if human_causal_reach is not None else None
-        return build_segment_record(
-            segment_num=seg["segment_num"],
-            pellet_num=seg["pellet_num"],
-            algo_outcome=seg.get("outcome"),
-            algo_causal_reach=seg.get("causal_reach"),
-            algo_interaction_frame=seg.get("interaction_frame"),
-            human_outcome=human_outcome,
-            human_causal_reach=human_causal_reach,
-            is_phantom=is_phantom,
-            agreed=agreed,
-            answers=answers,
+        return ta.triage_record(
+            seg, kind,
+            outcome_text=outcome_text,
+            reach_pick=reach_pick,
+            pinned_reach=getattr(self, "_pinned_reach", None),
+            abnormal_ranges=list(abn["ranges"]) if abn else [],
             notes=notes,
-            segment_span=_segment_span(seg),
-            segment_reaches=seg.get("all_reaches") or [],
-            causal_reach_bounds=bounds,
+            bounds=self._checked_causal_bounds(),
         )
 
     def _get_toggle_answer(self, key: str) -> Optional[bool]:
@@ -3312,38 +2617,18 @@ The notes box travels with the video.
         under "hand_scores"). WHY from there: it is the very score the
         pipeline compared with, it travels inside the bundle, and the review
         window needs no setting or access to the scores file."""
-        if not record or (record.get("answers") or {}).get("is_boundary"):
+        question = ta.double_check(record, self._review_records,
+                                   getattr(self, "_outcomes_data", None),
+                                   getattr(self, "_video_stem", ""))
+        if question is None:
             return True
-        human = (record.get("human") or {}).get("outcome")
-        algo = (record.get("algo") or {}).get("outcome")
         seg_num = record.get("segment_num")
-        answers = record.setdefault("answers", {})
-        prev = dd.already_kept(self._review_records.get(seg_num), human)
-        if prev is not None:
-            answers[dd.FIELD] = prev   # already asked about this same answer
-            return True
-        if not dd.disagrees_with_algorithm(human, algo):
-            return True                # agrees with the algorithm (or it has none)
-        from mousereach.watcher.hand_scores import pellet_of_record, score_from_outcomes
-        # The pellet this answer is about: the record's own true_segment_num
-        # when a person said the cuts number it wrongly; none at all when
-        # another record of this video says so (pellet_of_record).
-        pellet, why_not = pellet_of_record(record, self._review_records)
-        hand = None
-        if pellet is not None:
-            hand, why_not = score_from_outcomes(getattr(self, "_outcomes_data", None), pellet)
-        if hand is None:
-            print(f"[!] Algorithm-and-sheet check not run for {self._video_stem} "
-                  f"segment {seg_num}: {why_not}")
-            return True
-        if not dd.double_disagreement(human, algo, hand):
-            return True
-        if not self._ask_keep_answer(dd.dialog_text(human, algo, hand)):
+        if not self._ask_keep_answer(question.text):
             self._status_label.setText(
                 f"[LOOK AGAIN] Segment {seg_num}: nothing saved -- the question "
                 f"is still open.")
             return False
-        answers[dd.FIELD] = dd.kept_record(human, algo, hand, _get_timestamp())
+        ta.keep_answer(record, question)
         return True
 
     def _ask_keep_answer(self, text: str) -> bool:
@@ -3535,21 +2820,8 @@ The notes box travels with the video.
         the durable copy included, so this agrees with the window's restore
         and the release check.
         """
-        stem = bundle_dir.name
-        dirs = [bundle_dir]
-        try:
-            man = json.loads(bundle_manifest_path(bundle_dir).read_text(encoding="utf-8"))
-            cvp = man.get("canonical_video_path")
-            if cvp:
-                dirs.append(Path(cvp).parent)
-        except Exception:
-            pass
-        # Where the video is filed NOW: the manifest's folder goes stale when
-        # the finished-work folders are reorganised.
-        from mousereach.review.bundle_media import filed_media_dirs
-        dirs += [d for d in filed_media_dirs(stem)[:1] if d not in dirs]
-
-        return bundle_review_complete(bundle_dir, stem, dirs, self._triage_only)
+        return bundle_review_complete(bundle_dir, bundle_dir.name,
+                                      ta.review_dirs(bundle_dir), self._triage_only)
 
     def _bundle_needs_review(self, bundle_dir: Path, root: Path) -> bool:
         """A bundle needs review iff it is NOT already ground-truthed (ground
@@ -3572,23 +2844,10 @@ The notes box travels with the video.
         stem = bundle_dir.name
         if (not getattr(self, "_deep_review", False)
                 and has_gt(stem, extra_dirs=[bundle_dir])):
-            # Ground truth is a person's answer. Hidden only when it (with the
-            # review) leaves no flagged pellet open -- the return scan then
-            # releases the bundle (triage_status reads ground truth inside the
-            # bundle). A pellet the ground
-            # truth does not answer on unchanged frames is still a question,
-            # so such a bundle is shown and only those pellets are walked.
-            # (Hiding every bundle with ground truth left one with an open
-            # pellet neither shown nor released, for ever.)
-            try:
-                from .triage_status import triage_status
-                if triage_status(bundle_dir, stem).fully_resolved:
-                    return False
-            except Exception as err:
-                logger.warning("Skipped %s: could not read its triage status (%s)",
-                               stem, err)
-                return False
-            return True
+            # Ground truth is a person's answer: the bundle is shown only when
+            # some flagged pellet is still open (triage_answers.bundle_needs_review).
+            return ta.bundle_needs_review(bundle_dir, getattr(self, "_triage_only", False),
+                                          deep_review=False)
         if self._bundle_reviewed(bundle_dir):
             return False
         return True
@@ -3883,58 +3142,29 @@ The notes box travels with the video.
             show_warning("No segments reviewed yet")
             return
 
-        # Build the segment list in order
-        segments = []
-        for seg in self._segment_list:
-            sn = seg["segment_num"]
-            if sn in self._review_records:
-                segments.append(self._review_records[sn])
-            else:
-                # Unreviewed segments get a placeholder
-                segments.append(build_segment_record(
-                    segment_num=sn,
-                    pellet_num=seg["pellet_num"],
-                    algo_outcome=seg.get("outcome"),
-                    algo_causal_reach=seg.get("causal_reach"),
-                    algo_interaction_frame=seg.get("interaction_frame"),
-                    human_outcome=None,
-                    human_causal_reach=None,
-                    is_phantom=False,
-                    agreed=False,
-                    answers={"reviewed": False},
-                    notes="",
-                    segment_span=_segment_span(seg),
-                ))
-
-        # Provenance from the algo JSONs (bundle dir in manifest mode); the
-        # review file itself saves next to the video (_review_dir).
-        provenance = collect_provenance(self._algo_dir(), self._video_stem)
-        reviewer = _get_username()
-        timestamp = _get_timestamp()
-
-        # Save per-video file
+        # The save itself is triage_answers.write_review -- the one the phone
+        # triage page calls -- so a review saved here and one saved from the
+        # phone are the same file. Unreviewed segments get a placeholder;
+        # provenance comes from the algo JSONs (bundle dir in manifest mode);
+        # the review file saves next to the video (_review_dir).
         save_problems: List[str] = []
         from .causal_review_io import ReviewFolderGone
         try:
-            out_path = save_causal_review(
+            saved_review = ta.write_review(
                 video_stem=self._video_stem,
-                output_dir=self._review_dir(),
-                segments=segments,
-                provenance=provenance,
-                reviewer=reviewer,
+                review_dir=self._review_dir(),
+                algo_dir=self._algo_dir(),
+                segment_list=self._segment_list,
+                review_records=self._review_records,
                 unmatched_answers=getattr(self, "_unmatched_answers", None),
-                other_copies=[self.video_path.parent] if self.video_path else (),
-                problems=save_problems,
-                # An answer given now on a person's cuts is stamped now, never
-                # with an earlier unplaced answer's time; an earlier answer on an
-                # unmoved pellet keeps its own (stamp_segment_reviewers).
-                cuts_set_at=cuts_set_at(getattr(self, "_segments_data", None)),
-                cuts_replaced=replaced_cuts(getattr(self, "_segments_data", None)),
+                segments_data=getattr(self, "_segments_data", None),
+                video_path=self.video_path,
                 # A queue bundle is never recreated: if it left the queue
                 # while open here, the save keeps the answers in the lasting
                 # copy and says so (ReviewFolderGone) instead of making the
                 # folder again as a one-file leftover.
-                create_folder=not getattr(self, "_bundle_dir", None),
+                in_queue_bundle=bool(getattr(self, "_bundle_dir", None)),
+                problems=save_problems,
             )
         except ReviewFolderGone as gone:
             logger.warning("%s: %s", self._video_stem, gone)
@@ -3943,25 +3173,16 @@ The notes box travels with the video.
             show_error(str(gone))
             self._status_label.setText(f"[NOT SAVED IN THE QUEUE] {self._video_stem}")
             return False
+        out_path = saved_review.path
+        segments = saved_review.segments
+        reviewer = saved_review.reviewer
+        timestamp = saved_review.reviewed_at
         # A durable-copy failure does not stop the save (refusing would lose
         # the answers outright), but the reviewer must see it, not only the log.
         for msg in save_problems:
             show_warning(msg)
 
-        # Update corpus index
-        try:
-            update_corpus_index(
-                video_stem=self._video_stem,
-                review_file_path=out_path,
-                segments=[s for s in segments if is_answered(s)],
-                reviewer=reviewer,
-                reviewed_at=timestamp,
-                # Short wait: this runs on the window's own thread, and the
-                # full wait froze the window for a minute on every save while
-                # a closed window's lock stood (GUI_LOCK_WAIT_S).
-                lock_wait_s=GUI_LOCK_WAIT_S,
-            )
-        except Exception as e:
+        if saved_review.index_error is not None:
             # Shown in the window, not printed to a console nobody watches.
             # The review itself is already saved (both copies are written
             # before the index), and the pipeline reads the review copies,
@@ -3970,10 +3191,9 @@ The notes box travels with the video.
             # retries on its own, and a video that leaves the queue after this
             # save is never saved again. So the message asks for one more
             # Save rather than promising a catch-up that may never come.
-            logger.warning("%s: corpus index not updated: %s", self._video_stem, e)
             show_warning(
                 f"Your answers are saved. The shared review index was not "
-                f"updated ({e}). Press Save again in a few seconds: until this "
+                f"updated ({saved_review.index_error}). Press Save again in a few seconds: until this "
                 f"video is saved once more, its answers are missing from the "
                 f"shared index (the pipeline itself does not need the index).")
 

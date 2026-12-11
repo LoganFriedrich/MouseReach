@@ -349,6 +349,15 @@
     "src/mousereach/export/quick_summary.py",
     "src/mousereach/export/features_csv.py"
    ]
+  },
+  {
+   "doc": "docs/PHONE_TRIAGE.md",
+   "what": "The phone triage page: answering triage pellets from a phone with the review window's own code",
+   "covers": [
+    "src/mousereach/review/phone_triage",
+    "src/mousereach/review/triage_answers.py",
+    "src/mousereach/review/video_frames.py"
+   ]
   }
  ]
 }
