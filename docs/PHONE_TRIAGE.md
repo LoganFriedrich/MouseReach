@@ -1,12 +1,16 @@
 # Phone triage page
 
 Describes: `src/mousereach/review/phone_triage/` (the server, the page, the
-reviewer's walk through the queue, the frame pictures) and
+reviewer's walk through the queue, the frame pictures, the password and its
+first-time setup, the launcher) and
 `src/mousereach/review/triage_answers.py`, the code it shares with the
 desktop Triage Review window.
 
-A small web server that lets a reviewer answer triage pellets from a phone's
-browser. It reads the same triage queue as the desktop window, asks the same
+A small web server that lets a reviewer answer triage pellets from a phone.
+The default route keeps it off the network: the server listens on this
+machine only, and the reviewer reaches the machine from the phone with
+Remote Desktop and uses the page in a browser there (see "The Remote Desktop
+route"). It reads the same triage queue as the desktop window, asks the same
 pellets in the same order and saves answers with the window's own save code,
 so an answer given on the phone is the same file as one given at the desk.
 Re-segmentation and deep review are not offered here; a pellet that needs
@@ -37,8 +41,17 @@ Below that:
 Landscape: the video fills the screen's height and the same controls sit in a
 strip beside it.
 
-On the video only: pinch to zoom (up to 8x), drag to move while zoomed,
-double-tap to reset. The rest of the page does not zoom.
+On the video only: pinch or the mouse wheel to zoom (up to 8x), drag to move
+while zoomed, double-tap to reset. Where two-finger pinch does not reach the
+browser (Remote Desktop can pass a single pointer only), the round buttons
+over the video do the same: "+" and "-" zoom about the centre, one finger (or
+the mouse) drags the zoomed picture, and the third button shows the zoom
+level and resets it. The rest of the page does not zoom.
+
+The layout follows the window: resizing it or rotating the phone (a Remote
+Desktop session takes the phone's screen size and turns with it) switches
+between portrait and landscape at once, and a zoomed picture is kept inside
+the video area.
 
 "Save + Next" with no outcome picked asks first and, if confirmed, saves the
 pellet as left open (it stays in the queue), as the window does. An answer the
@@ -107,19 +120,37 @@ every save the server claims again; if a window took the video meanwhile
 (after the phone sat idle past the claim's idle limit), the answer is refused,
 nothing is saved, and "Needs desktop" moves on.
 
-After 30 minutes with no request the server lets the video go (claim, open
-file and pictures), as the lab's tools close when unused; the server itself
-keeps running and picks a video again at the next request.
+After 30 minutes with no answer the server lets the video go (claim, open
+file and pictures). After 30 minutes with no request at all the server
+closes, as the lab's tools do when unused (`--idle-exit-minutes`, 0 keeps it
+running); the page warns five minutes before, and stepping or playing frames
+counts as use. Choices not yet saved on the pellet on screen are lost then;
+saved answers are kept. The launcher starts it again.
 
 ---
 
 ## Security
 
-- One password. It is never written into the code, the docs or any lab file:
-  the server reads it at start from the environment variable
-  `MOUSEREACH_PHONE_TRIAGE_PASSWORD`, or from a file named by `--password-file`
-  or `MOUSEREACH_PHONE_TRIAGE_PASSWORD_FILE`. A password file inside the code
-  folder is refused. Without a password the server does not start.
+- One password. It is never written into the code, the docs or any lab file.
+  The server takes, in this order: the environment variable
+  `MOUSEREACH_PHONE_TRIAGE_PASSWORD`; a file named by `--password-file` or
+  `MOUSEREACH_PHONE_TRIAGE_PASSWORD_FILE` (refused inside the code folder);
+  else the password chosen on the page's setup screen, stored only as a salted
+  PBKDF2-SHA256 hash in `password.json` in the settings folder
+  (`~/.mousereach/phone_triage` of the account that runs the server, or
+  `--state-dir`; a settings folder inside the code folder is refused).
+- First-time setup, when none of these exists: the server makes a random
+  one-time setup code (twelve characters), valid one hour and for one use,
+  and writes it only to `setup_code.txt` in the settings folder. It is never
+  printed or logged; the console says only where the file is. Whoever can
+  read that file (the account itself, or an administrator) reads the code out
+  to the reviewer. The page's first screen asks for the code and the new
+  password twice (at least 8 characters). The right code stores the hash,
+  deletes the file and logs the reviewer in; the code is then dead. An expired
+  code is refused and its file deleted, and a new one is made the next time
+  the setup screen is shown. Wrong codes count toward the same lockout as
+  wrong passwords. To choose a new password later, delete `password.json`
+  and open the page: a new setup code is made.
 - A correct password gives the browser a random session cookie (HttpOnly,
   SameSite=Strict, and Secure over HTTPS), held in the server's memory only and
   valid 12 hours; "log out" ends it. Wrong passwords are answered after a
@@ -133,21 +164,63 @@ keeps running and picks a video again at the next request.
 
 ---
 
-## Running it
+## The Remote Desktop route (default)
+
+The reviewer connects from the phone to the machine with a Remote Desktop
+client (for example Microsoft's Windows App) under their own account, and
+opens the page there. Nothing listens on the network beyond Remote Desktop
+itself: the server stays on `127.0.0.1`, and no port or firewall rule is
+added.
+
+One command does the rest:
+
+```
+python -m mousereach.review.phone_triage.launcher [--port 8765] [--state-dir <folder>] [--wrapper <command>]
+                                                  [--no-browser] [server options such as --pending-dir, --group]
+```
+
+- It asks `http://127.0.0.1:<port>/ping` whether the server is already
+  running. If not, it starts it detached, under the account that ran the
+  launcher, at Idle priority, with its output in `server.log` in the settings
+  folder. When a core-limit wrapper is configured (`--wrapper`, the
+  environment variable `MOUSEREACH_CORE_LIMIT_WRAPPER`, or the setting
+  `core_limit_wrapper` in the user's or the lab's settings file: a command
+  that takes `--run -- <command>`), the server is started through it; without
+  one, the launcher asks Windows for Idle priority itself. A wrapper that is
+  named but missing is an error, not a quiet start on every core.
+- Then it opens the page in Microsoft Edge as an app window (no address bar),
+  full screen, so it fills the session's screen at whatever resolution the
+  session has: the phone's, when Remote Desktop connects from the phone. Edge
+  runs with its own profile in the settings folder (`edge-profile`), which
+  keeps the page's login there. F11 leaves full screen.
+- `--host` is refused: the launcher keeps the server on this machine.
+- `python -m mousereach.review.phone_triage.launcher --install-shortcut` is
+  the install step: it puts a "Phone Triage" shortcut that runs the launcher
+  on the desktop of the account that runs it (other options given with it
+  are kept in the shortcut). Nothing else creates the shortcut.
+
+Text size follows the session's display scale; if the page looks too small
+on the phone, raise the Remote Desktop client's display scaling (or the
+session's), not the page.
+
+## Running the server alone
 
 ```
 python -m mousereach.review.phone_triage [--pending-dir <triage queue>] [--host 127.0.0.1] [--port 8765]
-                                         [--password-file <file outside the code>] [--cert <pem> --key <pem>]
+                                         [--password-file <file outside the code>] [--state-dir <folder>]
+                                         [--idle-exit-minutes 30] [--cert <pem> --key <pem>]
                                          [--group <name> | the queue's group shortcuts]
 ```
 
 `--pending-dir` defaults to the configured triage queue. The group options are
-the review window's (`queue_groups`). On the processing server run it at Idle
-priority through the lab's core-limit wrapper.
+the review window's (`queue_groups`). On a shared processing machine run it at
+Idle priority through the lab's core-limit wrapper (the launcher does).
 
-## Putting it on the network
+## Putting it on the network (not the default)
 
-Not done by the tool or its tests; each step is a decision for the lab:
+The Remote Desktop route needs none of this. Serving the page to phones
+directly is not done by the tool or its tests; each step is a decision for the
+lab:
 
 1. Choose the password and put it in the environment variable or a file
    outside the code folder, readable only by the account that runs the server.

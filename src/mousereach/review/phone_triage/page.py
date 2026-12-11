@@ -1,10 +1,15 @@
-"""The phone triage web page and its login page (one file each, no build step).
+"""The phone triage web page, its login page and its first-time setup page
+(one string each, no build step).
 
-Portrait: the video on top (pinch to zoom, drag to move, double-tap to reset,
-handled on the video only), under it the frame number, pellet n of N and the
-algorithm's suggestion, the step buttons, the reach list, the outcome
-buttons, the notes, and "Needs desktop" / "Save + Next". Landscape: the video
-fills the screen's height and the controls sit in a strip beside it.
+Portrait: the video on top (pinch, the mouse wheel or the + / - buttons to
+zoom, one finger or the mouse to drag while zoomed, double-tap or the "1x"
+button to reset; handled on the video only), under it the frame number,
+pellet n of N and the algorithm's suggestion, the step buttons, the reach
+list, the outcome buttons, the notes, and "Needs desktop" / "Save + Next".
+Landscape: the video fills the screen's height and the controls sit in a
+strip beside it. The layout follows the window: a resize or rotation (a
+Remote Desktop session takes the phone's screen size) reflows it and keeps
+the zoomed picture inside the video area.
 
 The page decides nothing about an answer: it sends what was tapped, and the
 server builds the record with the desktop window's own code.
@@ -32,6 +37,37 @@ LOGIN_PAGE = """<!DOCTYPE html>
 </form></body></html>
 """
 
+SETUP_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Triage - choose a password</title>
+<style>
+ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#111;color:#eee;
+      display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+ form{background:#1d1d1f;padding:24px;border-radius:12px;width:min(90vw,360px)}
+ h1{font-size:20px;margin:0 0 8px}
+ p{font-size:14px;color:#bbb;margin:0 0 14px;line-height:1.35}
+ label{display:block;font-size:13px;color:#aaa;margin:10px 0 4px}
+ input{width:100%;box-sizing:border-box;font-size:18px;padding:12px;border-radius:8px;border:1px solid #444;
+       background:#000;color:#eee}
+ button{margin-top:16px;width:100%;font-size:18px;padding:12px;border:0;border-radius:8px;background:#2f6fde;color:#fff}
+ .err{color:#ff8a80;min-height:1.2em;margin-top:10px}
+</style></head><body>
+<form method="post" action="/setup" autocomplete="off">
+ <h1>Choose a password</h1>
+ <p>No password is set yet. Enter the one-time setup code you were given,
+ then the password you want (at least {{MIN}} characters). The code works once.</p>
+ <label for="code">Setup code</label>
+ <input id="code" name="code" autocapitalize="characters" spellcheck="false" autofocus>
+ <label for="pw">New password</label>
+ <input id="pw" type="password" name="password" autocomplete="new-password">
+ <label for="pw2">New password again</label>
+ <input id="pw2" type="password" name="confirm" autocomplete="new-password">
+ <button type="submit">Set password</button>
+ <div class="err">{{ERROR}}</div>
+</form></body></html>
+"""
+
 PHONE_PAGE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -47,7 +83,12 @@ PHONE_PAGE = r"""<!DOCTYPE html>
    width:100vw;height:min(56vh,112vw)}
  #frame{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;transform-origin:0 0;
    user-select:none;-webkit-user-drag:none;pointer-events:none}
- #zoomhint{position:absolute;right:6px;top:6px;font-size:11px;color:#aaa;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:6px}
+ #zoomhint{position:absolute;left:6px;top:6px;font-size:11px;color:#aaa;background:rgba(0,0,0,.5);padding:2px 6px;
+   border-radius:6px;pointer-events:none}
+ #zoombtns{position:absolute;right:6px;bottom:6px;display:flex;flex-direction:column;gap:6px;z-index:5}
+ #zoombtns button{width:46px;height:46px;padding:0;font-size:22px;font-weight:700;border-radius:23px;
+   background:rgba(30,30,34,.78);border:1px solid #555}
+ #zoombtns #zreset{font-size:12px;font-weight:600}
  #panel{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;background:var(--panel)}
  #scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:8px 10px 12px}
  .info{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px;margin-bottom:6px}
@@ -85,13 +126,16 @@ PHONE_PAGE = r"""<!DOCTYPE html>
  .top a{color:var(--muted)}
  @media (orientation: landscape){
    #app{flex-direction:row}
-   #stage{width:auto;flex:1 1 auto;height:100vh}
-   #panel{flex:0 0 min(44vw,380px);height:100vh}
+   #stage{width:auto;flex:1 1 auto;height:100vh;height:100dvh}
+   #panel{flex:0 0 min(44vw,380px);height:100vh;height:100dvh}
    .final button{padding:9px 6px}
  }
 </style></head><body>
 <div id="app">
- <div id="stage"><img id="frame" alt=""><div id="zoomhint">pinch to zoom - double-tap to reset</div></div>
+ <div id="stage"><img id="frame" alt="">
+  <div id="zoomhint">pinch or + / - to zoom, drag to move, double-tap to reset</div>
+  <div id="zoombtns"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">-</button><button id="zreset" aria-label="Fit"><span id="zlevel">1x</span></button></div>
+ </div>
  <div id="panel">
   <div id="scroll">
   <div class="top"><span id="video"></span><a href="#" id="logout">log out</a></div>
@@ -135,10 +179,13 @@ let outcome = null;      // chosen outcome or null
 let playing = null;
 const cache = new Map();
 
+let lastApi = Date.now();
+const CLOSED = "The triage server has closed (30 minutes without use). Open Phone Triage again; answers already saved are kept.";
 function api(path, body){
   const opt = body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json","X-Phone-Triage":"1"},
                                          body:JSON.stringify(body)};
-  return fetch(path, opt).then(async r => {
+  lastApi = Date.now();
+  return fetch(path, opt).catch(() => { throw new Error(CLOSED); }).then(async r => {
     if (r.status === 401){ location.href = "/"; throw new Error("login"); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || ("Error " + r.status));
@@ -184,14 +231,37 @@ function play(){
 }
 
 // ---- pinch / drag / double-tap on the video only ---------------------------
+// The +/- buttons are the fallback where two-finger pinch does not reach the
+// browser (Remote Desktop sends one pointer); one finger or the mouse drags
+// the picture while zoomed; the mouse wheel zooms too.
 const Z = {s:1, x:0, y:0};
-function applyZ(){ $("frame").style.transform = `translate(${Z.x}px,${Z.y}px) scale(${Z.s})`; }
+const ZMAX = 8;
+function clampZ(){
+  const st=$("stage"), W=st.clientWidth, H=st.clientHeight;
+  Z.s = Math.max(1, Math.min(ZMAX, Z.s));
+  Z.x = Math.min(0, Math.max(W - W*Z.s, Z.x)); Z.y = Math.min(0, Math.max(H - H*Z.s, Z.y));
+}
+function applyZ(){ clampZ(); $("frame").style.transform = `translate(${Z.x}px,${Z.y}px) scale(${Z.s})`;
+  $("zlevel").textContent = Z.s > 1.001 ? (Math.round(Z.s*10)/10) + "x" : "1x"; }
 function resetZ(){ Z.s=1; Z.x=0; Z.y=0; applyZ(); }
+function zoomAt(factor, px, py){   // keep the picture point under (px,py) where it is
+  const st=$("stage"); if (px===undefined){ px=st.clientWidth/2; py=st.clientHeight/2; }
+  const s = Math.max(1, Math.min(ZMAX, Z.s*factor));
+  const cx=(px-Z.x)/Z.s, cy=(py-Z.y)/Z.s; Z.s=s; Z.x=px-cx*s; Z.y=py-cy*s; applyZ();
+}
+$("zin").onclick = () => zoomAt(1.5);
+$("zout").onclick = () => zoomAt(1/1.5);
+$("zreset").onclick = resetZ;
+window.addEventListener("resize", applyZ);                       // window or session resized
+window.addEventListener("orientationchange", () => setTimeout(applyZ, 200));
 (function(){
   const st = $("stage"); const pts = new Map(); let start=null; let lastTap=0;
   function mid(){ const a=[...pts.values()]; return {x:(a[0].x+a[1].x)/2, y:(a[0].y+a[1].y)/2,
                   d:Math.hypot(a[0].x-a[1].x, a[0].y-a[1].y)}; }
-  st.addEventListener("pointerdown", e => { st.setPointerCapture(e.pointerId);
+  st.addEventListener("wheel", e => { e.preventDefault();
+    zoomAt(e.deltaY < 0 ? 1.25 : 1/1.25, e.offsetX, e.offsetY); }, {passive:false});
+  st.addEventListener("pointerdown", e => { if (e.target.closest("#zoombtns")) return;
+    st.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, {x:e.offsetX, y:e.offsetY});
     if (pts.size===2){ const m=mid(); start={d:m.d, s:Z.s, x:Z.x, y:Z.y, mx:m.x, my:m.y}; }
     else if (pts.size===1){ start={px:e.offsetX, py:e.offsetY, x:Z.x, y:Z.y, moved:false}; } });
@@ -342,6 +412,21 @@ $("needs").onclick = async () => {
 $("play").onclick = play;
 document.querySelectorAll("[data-step]").forEach(b => b.onclick = () => step(parseInt(b.dataset.step,10)));
 $("logout").onclick = (e) => { e.preventDefault(); api("/api/logout", {}).finally(()=>location.href="/"); };
+// The server closes after 30 minutes without a request (as the lab's tools
+// do); warn 5 minutes before. Stepping through frames counts as use.
+let warned = false; let lastInput = Date.now();
+["pointerdown","keydown","wheel"].forEach(t => document.addEventListener(t, () => { lastInput = Date.now(); }, {capture:true, passive:true}));
+setInterval(async () => {
+  const now = Date.now();
+  if (!warned && (playing || now - lastInput < 60*1000) && now - lastApi > 5*60*1000){
+    api("/ping").catch(() => {}); return; }     // in use without new frames: tell the server
+  if (warned || now - lastApi < 25*60*1000) return;
+  warned = true;
+  await modal("No use for 25 minutes: the triage server closes in 5 minutes. Choices not yet saved on this pellet would be lost.",
+              [["Keep it open", 1]]);
+  warned = false;
+  api("/ping").catch(e => modal(e.message, [["OK", 1]]));
+}, 30*1000);
 load();
 </script></body></html>
 """
