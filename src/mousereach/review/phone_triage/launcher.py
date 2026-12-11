@@ -260,7 +260,7 @@ def launch(port: int, state_dir: Optional[str], server_args: List[str],
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m mousereach.review.phone_triage.launcher",
+        prog="mousereach-phone-triage",
         description="Start the phone triage server on this machine (127.0.0.1) "
                     "if it is not running, and open it full screen in Edge. "
                     "Other options are passed to the server.")

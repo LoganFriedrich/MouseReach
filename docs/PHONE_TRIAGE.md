@@ -178,12 +178,18 @@ opens the page there. Nothing listens on the network beyond Remote Desktop
 itself: the server stays on `127.0.0.1`, and no port or firewall rule is
 added.
 
-One command does the rest:
+One command does the rest. Like the other tools, it is typed in a console
+where the MouseReach conda environment is activated:
 
 ```
-python -m mousereach.review.phone_triage.launcher [--port 8765] [--state-dir <folder>] [--wrapper <command>]
-                                                  [--no-browser] [server options such as --pending-dir, --group]
+mousereach-phone-triage [--port 8765] [--state-dir <folder>] [--wrapper <command>]
+                        [--no-browser] [server options such as --pending-dir, --group]
 ```
+
+`mousereach-phone-triage` is the launcher's `main` (the console entry point in
+`pyproject.toml`); `python -m mousereach.review.phone_triage.launcher` takes
+the same options. With no options it starts the server if needed and opens the
+page.
 
 - It asks `http://127.0.0.1:<port>/ping` with a random challenge whether
   the account's own server is already running: the server answers with an
@@ -204,7 +210,7 @@ python -m mousereach.review.phone_triage.launcher [--port 8765] [--state-dir <fo
   runs with its own profile in the settings folder (`edge-profile`), which
   keeps the page's login there. F11 leaves full screen.
 - `--host` is refused: the launcher keeps the server on this machine.
-- `python -m mousereach.review.phone_triage.launcher --install-shortcut` is
+- `mousereach-phone-triage --install-shortcut` is
   the install step: it puts a "Phone Triage" shortcut that runs the launcher
   on the desktop of the account that runs it (other options given with it
   are kept in the shortcut). Nothing else creates the shortcut.

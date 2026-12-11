@@ -237,6 +237,7 @@ mousereach-review-pellet-outcomes --outcomes video_pellet_outcomes.json
 |---------|-------------|
 | `mousereach-review-tool` | Review window: answer triaged segments (saves a review record) |
 | `mousereach-fix-segmentation` | Segmentation Fixer: correct a video's cuts |
+| `mousereach-phone-triage` | Phone triage page: start its server if needed and open the page (see docs/PHONE_TRIAGE.md) |
 | `mousereach-unified-review` | Launch GT Tool (creates GT files) |
 | `mousereach-review-legacy` | Retired old Review Tool: prints which tool to use and stops |
 | `mousereach-triage-clearing` | Retired: prints "use mousereach-review-tool" and stops |
