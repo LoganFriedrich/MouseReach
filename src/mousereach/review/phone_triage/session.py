@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 # pocket must not keep a video from the desktop reviewers. The server itself
 # stays up; the next request picks a video again.
 IDLE_RELEASE_S = 30 * 60
+CLAIM_TOUCH_EVERY_S = 60
 
 NOT_RECORDED_TEXT = (
     "Nothing was recorded for this pellet.\n\nIf what you see really happens "
@@ -85,6 +86,8 @@ class TriageSession:
         self._cand_cache: Dict[int, Any] = {}
         self.tier = None
         self.saved_here = 0
+        self.review_seen = None         # the review file as last read or written here
+        self._claim_touched = 0.0
 
     def release(self) -> None:
         """Let the video go: its claim, its file, its pictures."""
@@ -191,9 +194,30 @@ class TriageSession:
         shown, _scale = ta.display_video(self.video_path)
         self.frames = self._frame_source_cls(shown)
         review_claims.touch(self.bundle)
+        self.review_seen = self._review_signature()
         self.last_used = time.time()
         self._fill_current()
         return True
+
+    def _review_file(self) -> Path:
+        return self.bundle / ("%s_causal_review.json" % self.stem)
+
+    def _review_signature(self):
+        """The bundle's review file as it is now: (size, mtime_ns), or None."""
+        try:
+            st = self._review_file().stat()
+            return (st.st_size, st.st_mtime_ns)
+        except OSError:
+            return None
+
+    def _keep_claim(self) -> None:
+        """Touch the claim while the reviewer works on one pellet, so a long
+        look without a save does not let the claim go idle for a window.
+        At most once a minute (frames are asked many times a second)."""
+        now = time.time()
+        if self.bundle is not None and now - self._claim_touched >= CLAIM_TOUCH_EVERY_S:
+            review_claims.touch(self.bundle)
+            self._claim_touched = now
 
     def _fill_current(self) -> None:
         seg = self.current_segment()
@@ -231,6 +255,7 @@ class TriageSession:
             if not self.ensure_video():
                 return {"done": True,
                         "message": "Nothing left to triage in this queue."}
+            self._keep_claim()
             seg = self.current_segment()
             cand_ids = self._cand_ids(seg)
             kind, cands = ta.segment_triage(seg, cand_ids)
@@ -320,6 +345,12 @@ class TriageSession:
                     "%s is now open in a review window (%s); nothing was saved. "
                     "Press Needs desktop to go on." % (
                         self.stem, review_claims.holder(self.bundle) or "unknown"))
+            if self._review_signature() != self.review_seen:
+                # Someone else saved this video's review since the phone read
+                # it: saving now would write over their answers.
+                raise PhoneTriageError(
+                    "%s was saved elsewhere since the phone opened it; nothing was "
+                    "saved. Press Needs desktop to go on." % self.stem)
             cand_ids = self._cand_ids(seg)
             kind, cands = ta.segment_triage(seg, cand_ids)
             choices = ta.reach_choices(seg, cand_ids)
@@ -363,13 +394,22 @@ class TriageSession:
                 if not keep:
                     return {"ask": question.text}
                 ta.keep_answer(rec, question)
+            from mousereach.review.causal_review_io import ReviewFolderGone
             self.records[rec["segment_num"]] = rec
-            saved = ta.write_review(
-                video_stem=self.stem, review_dir=self.bundle, algo_dir=self.bundle,
-                segment_list=self.segment_list, review_records=self.records,
-                unmatched_answers=self.unmatched,
-                segments_data=self.algo.get("segments"), video_path=self.video_path,
-                in_queue_bundle=True)
+            problems: List[str] = []
+            try:
+                saved = ta.write_review(
+                    video_stem=self.stem, review_dir=self.bundle, algo_dir=self.bundle,
+                    segment_list=self.segment_list, review_records=self.records,
+                    unmatched_answers=self.unmatched,
+                    segments_data=self.algo.get("segments"), video_path=self.video_path,
+                    in_queue_bundle=True, problems=problems)
+            except ReviewFolderGone as gone:
+                # The desktop's words (causal_review_widget._save_review).
+                logger.warning("%s: %s", self.stem, gone)
+                raise PhoneTriageError("\n\n".join(
+                    ["[NOT SAVED IN THE QUEUE] %s" % self.stem] + problems + [str(gone)]))
+            self.review_seen = self._review_signature()
             self.saved_here += 1
             review_claims.touch(self.bundle)
             warnings.extend(saved.problems)
@@ -406,6 +446,7 @@ class TriageSession:
         """Frame ``n`` of the video on screen, inside the pellet's stretch."""
         with self.lock:
             self.last_used = time.time()
+            self._keep_claim()
             seg = self.current_segment()
             frames = self.frames
         if seg is None or frames is None:

@@ -147,6 +147,61 @@ def test_an_answer_is_refused_once_a_desktop_window_took_the_video(queue):
     assert _review(b) is None
 
 
+def test_looking_without_saving_keeps_the_claim_in_use(queue, monkeypatch):
+    """A long look at one pellet (pictures, reloads) touches the claim, so it
+    never goes idle for a desktop window while the phone works; at most once
+    a minute."""
+    b = make_bundle(queue)
+    s = TriageSession(queue)
+    s.state()
+    touched = []
+    monkeypatch.setattr(review_claims, "touch", lambda bundle: touched.append(bundle))
+    s._claim_touched = 0.0
+    s.picture(60)
+    assert touched == [b]
+    s.picture(61)
+    s.state()
+    assert touched == [b]                       # not again within the minute
+    s._claim_touched = 0.0
+    s.state()
+    assert touched == [b, b]
+    s.release()
+
+
+def test_an_answer_is_refused_when_the_review_was_saved_elsewhere(queue):
+    b = make_bundle(queue)
+    s = TriageSession(queue)
+    s.state()
+    s.answer(1, "retrieved", {"index": 1}, None, "")    # the phone's own save is fine
+    before = (b / f"{b.name}_causal_review.json").read_text(encoding="utf-8")
+    # someone else writes the review file (a window that broke an idle claim)
+    p = b / f"{b.name}_causal_review.json"
+    p.write_text(before.replace('"retrieved"', '"displaced_sa"'), encoding="utf-8")
+    with pytest.raises(PhoneTriageError, match="saved elsewhere"):
+        s.answer(2, "untouched", None, None, "")
+    assert "displaced_sa" in p.read_text(encoding="utf-8")   # not written over
+    s.release()
+
+
+def test_a_bundle_gone_from_the_queue_gives_the_desktops_message(queue, monkeypatch):
+    from mousereach.review import causal_review_io as io
+    from mousereach.review import triage_answers as ta
+    make_bundle(queue)
+    s = TriageSession(queue)
+    s.state()
+
+    def gone(**kw):
+        kw["problems"].append("The lasting copy was kept.")
+        raise io.ReviewFolderGone("The video left the queue while it was open.")
+    monkeypatch.setattr(ta, "write_review", gone)
+    with pytest.raises(PhoneTriageError) as e:
+        s.answer(1, "retrieved", {"index": 1}, None, "")
+    text = str(e.value)
+    assert text.startswith("[NOT SAVED IN THE QUEUE] " + STEM)
+    assert "lasting copy was kept" in text and "left the queue" in text
+    s.release()
+
+
 def test_an_idle_phone_lets_the_video_go(queue):
     b = make_bundle(queue)
     s = TriageSession(queue)

@@ -124,6 +124,30 @@ class PasswordStore:
         _write_private(self.path, json.dumps(hash_password(password), indent=2))
 
 
+INSTANCE_TOKEN_FILE = "instance_token"
+
+
+def instance_token(state_dir=None) -> bytes:
+    """This account's secret for telling its own server from anything else
+    on the port: made once, kept in the settings folder (which only the
+    account and administrators can read). The server proves it knows it by
+    answering the launcher's random challenge (proof); it is never sent."""
+    d = state_dir_checked(state_dir)
+    p = d / INSTANCE_TOKEN_FILE
+    try:
+        text = p.read_text(encoding="ascii").strip()
+        if len(text) >= 32:
+            return text.encode("ascii")
+    except OSError:
+        pass
+    _write_private(p, secrets.token_hex(32))
+    return p.read_text(encoding="ascii").strip().encode("ascii")
+
+
+def proof(token: bytes, challenge: str) -> str:
+    return hmac.new(token, challenge.encode("ascii", "replace"), hashlib.sha256).hexdigest()
+
+
 class SetupCode:
     """The one-time code that lets the first visitor choose the password."""
 

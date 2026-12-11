@@ -8,8 +8,11 @@ phone with Remote Desktop and uses the page in a browser on that machine, so
 the server only ever listens on 127.0.0.1 (no network port, no firewall
 change).
 
-- Already running? It asks http://127.0.0.1:<port>/ping. If the answer is not
-  this server, it starts one.
+- Already running? It asks http://127.0.0.1:<port>/ping with a random
+  challenge; only a server that answers it with this account's token (kept
+  in the settings folder) counts as its own. Nothing on the port: it starts
+  one. Something else on the port (another program, another account's
+  server): it says so and opens nothing.
 - Start: the server runs detached under the account that ran the launcher,
   at Idle priority, with its output in <settings folder>/server.log. When a
   core-limit wrapper is configured (--wrapper, the variable WRAPPER_ENV, or
@@ -40,7 +43,10 @@ import urllib.request
 from pathlib import Path
 from typing import List, Optional
 
-from .credentials import CredentialsError, state_dir_checked
+import secrets
+
+
+from .credentials import CredentialsError, instance_token, proof, state_dir_checked
 from .server import DEFAULT_PORT, PING_APP
 
 WRAPPER_ENV = "MOUSEREACH_CORE_LIMIT_WRAPPER"
@@ -67,13 +73,35 @@ def page_url(port: int) -> str:
     return "http://127.0.0.1:%d/" % port
 
 
-def is_running(port: int, timeout: float = 1.5) -> bool:
-    """True when this page's server answers on 127.0.0.1:<port>."""
+OURS, OTHER, NONE = "ours", "other", "none"
+
+
+def probe(port: int, state_dir=None, timeout: float = 1.5) -> str:
+    """OURS: this account's own triage server answers on 127.0.0.1:<port>
+    (it proved knowing the account's token); NONE: nothing listens there;
+    OTHER: something else holds the port."""
+    import socket
+    try:    # Windows answers a closed local port only after about 2 s
+        socket.create_connection(("127.0.0.1", port), timeout=max(timeout, 5.0)).close()
+    except OSError:
+        return NONE
+    challenge = secrets.token_hex(16)
     try:
-        with urllib.request.urlopen(page_url(port) + "ping", timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8")).get("app") == PING_APP
+        with urllib.request.urlopen("%sping?challenge=%s" % (page_url(port), challenge),
+                                    timeout=max(timeout, 3.0)) as r:
+            got = json.loads(r.read().decode("utf-8"))
     except Exception:
-        return False
+        return OTHER
+    import hmac
+    want = proof(instance_token(state_dir), challenge)
+    if got.get("app") == PING_APP and hmac.compare_digest(str(got.get("proof", "")), want):
+        return OURS
+    return OTHER
+
+
+def is_running(port: int, state_dir=None, timeout: float = 1.5) -> bool:
+    """True when this account's own server answers on 127.0.0.1:<port>."""
+    return probe(port, state_dir, timeout) == OURS
 
 
 def find_wrapper(explicit: Optional[str] = None, environ=None, setting=None) -> Optional[Path]:
@@ -129,10 +157,11 @@ def start_server(cmd: List[str], log_path: Path, popen=subprocess.Popen):
 
 
 def wait_until_running(port: int, proc, wait_s: float = START_WAIT_S,
-                       running=is_running, sleep=time.sleep) -> None:
+                       probe_fn=None, sleep=time.sleep) -> None:
+    probe_fn = probe_fn or (lambda p: probe(p))
     waited = 0.0
     while waited < wait_s:
-        if running(port):
+        if probe_fn(port) == OURS:
             return
         if proc is not None and proc.poll() is not None:
             raise LaunchError("The triage server stopped at start (exit code %s)."
@@ -196,18 +225,24 @@ def _tell(text: str) -> None:
 
 def launch(port: int, state_dir: Optional[str], server_args: List[str],
            wrapper: Optional[str] = None, open_browser: bool = True,
-           popen=subprocess.Popen, running=is_running, sleep=time.sleep) -> str:
+           popen=subprocess.Popen, probe_fn=None, sleep=time.sleep) -> str:
     """Start the server if needed, open the page; returns what was done."""
     settings = state_dir_checked(state_dir)
+    probe_fn = probe_fn or (lambda p: probe(p, state_dir))
     done = []
-    if running(port):
+    found = probe_fn(port)
+    if found == OTHER:
+        raise LaunchError("Port %d on this machine is held by another program or by "
+                          "another account's triage server; the page was not opened. "
+                          "Close that program, or start with --port." % port)
+    if found == OURS:
         done.append("The triage server was already running.")
     else:
         cmd = server_command(console_python(), port, state_dir, server_args,
                              find_wrapper(wrapper))
         proc = start_server(cmd, settings / "server.log", popen=popen)
         try:
-            wait_until_running(port, proc, running=running, sleep=sleep)
+            wait_until_running(port, proc, probe_fn=probe_fn, sleep=sleep)
         except LaunchError as e:
             raise LaunchError("%s See %s." % (e, settings / "server.log"))
         done.append("Started the triage server.")

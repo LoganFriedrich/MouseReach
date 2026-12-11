@@ -173,6 +173,28 @@ def test_the_first_screen_trades_the_code_for_a_password(setup_web):
     assert r.status == 303 and r.getheader("Set-Cookie")
 
 
+def test_parallel_guesses_cannot_pass_the_limit(monkeypatch):
+    """Each attempt is counted before it is checked, under one lock: guesses
+    sent at once while the slow hash runs stop at MAX_FAILURES."""
+    checked = []
+    gate = srv.Gate("right password")
+    slow = threading.Event()
+
+    def check(given):
+        checked.append(given)
+        slow.wait(0.2)                      # hold every check open together
+        return given == "right password"
+    gate._check = check
+    threads = [threading.Thread(target=gate.login, args=("guess%d" % i, "1.2.3.4"))
+               for i in range(5 * srv.MAX_FAILURES)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(checked) == srv.MAX_FAILURES
+    assert gate.login("right password", "1.2.3.4") is None   # braked for the window
+
+
 def test_wrong_setup_codes_lock_the_address_out(setup_web):
     start, state = setup_web
     req, _ = start()
@@ -252,9 +274,9 @@ def test_the_launcher_starts_the_server_at_idle_priority_then_opens_edge(tmp_pat
     monkeypatch.setattr(la, "find_wrapper", lambda explicit=None: None)
     monkeypatch.setattr(la, "find_edge", lambda: "msedge.exe")
     pop = Recorder()
-    answers = iter([False, False, True])          # not running; starting; up
+    answers = iter([la.NONE, la.NONE, la.OURS])   # nothing there; starting; up
     msg = la.launch(8765, str(tmp_path / "s"), ["--group", "g"], popen=pop,
-                    running=lambda port: next(answers), sleep=lambda s: None)
+                    probe_fn=lambda port: next(answers), sleep=lambda s: None)
     assert "Started" in msg and "Edge" in msg
     (server_cmd, server_kw), (edge_cmd, _) = pop.calls
     assert server_cmd[1:] == ["-m", "mousereach.review.phone_triage", "--port", "8765",
@@ -272,16 +294,24 @@ def test_the_launcher_starts_the_server_at_idle_priority_then_opens_edge(tmp_pat
 def test_the_launcher_reuses_a_running_server(tmp_path, monkeypatch):
     monkeypatch.setattr(la, "find_edge", lambda: "msedge.exe")
     pop = Recorder()
-    msg = la.launch(8765, str(tmp_path / "s"), [], popen=pop, running=lambda port: True)
+    msg = la.launch(8765, str(tmp_path / "s"), [], popen=pop, probe_fn=lambda port: la.OURS)
     assert "already running" in msg
     assert len(pop.calls) == 1 and pop.calls[0][0][0] == "msedge.exe"
+
+
+def test_the_launcher_opens_nothing_when_the_port_is_someone_elses(tmp_path, monkeypatch):
+    monkeypatch.setattr(la, "find_edge", lambda: "msedge.exe")
+    pop = Recorder()
+    with pytest.raises(la.LaunchError, match="held by another"):
+        la.launch(8765, str(tmp_path / "s"), [], popen=pop, probe_fn=lambda port: la.OTHER)
+    assert pop.calls == []
 
 
 def test_the_launcher_reports_a_server_that_stops_at_start(tmp_path, monkeypatch):
     monkeypatch.setattr(la, "find_wrapper", lambda explicit=None: None)
     dead = lambda cmd, **kw: types.SimpleNamespace(poll=lambda: 1, returncode=1)
     with pytest.raises(la.LaunchError, match="server.log"):
-        la.launch(8765, str(tmp_path / "s"), [], popen=dead, running=lambda port: False,
+        la.launch(8765, str(tmp_path / "s"), [], popen=dead, probe_fn=lambda port: la.NONE,
                   sleep=lambda s: None, open_browser=False)
 
 
@@ -290,19 +320,23 @@ def test_the_launcher_keeps_the_server_on_this_machine(capsys):
     assert la.main(["--host=0.0.0.0"]) == 2
 
 
-def test_the_ping_tells_this_server_from_anything_else(queue):
+def test_the_ping_tells_this_accounts_server_from_anything_else(queue, tmp_path):
     make_bundle(queue)
+    mine, theirs = tmp_path / "mine", tmp_path / "theirs"
     session = TriageSession(queue)
-    httpd = srv.make_server(session, "correct horse", "127.0.0.1", 0)
+    httpd = srv.make_server(session, "correct horse", "127.0.0.1", 0, state_dir=mine)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     port = httpd.server_address[1]
     try:
-        assert la.is_running(port)
+        assert la.probe(port, mine) == la.OURS
+        # another account (another token) sees a server that is not its own
+        assert la.probe(port, theirs) == la.OTHER
+        assert cr.instance_token(mine) != cr.instance_token(theirs)
     finally:
         httpd.shutdown()
         httpd.server_close()
         session.release()
-    assert not la.is_running(port, timeout=0.5)
+    assert la.probe(port, mine, timeout=0.5) == la.NONE
 
 
 def test_the_shortcut_is_written_only_by_its_install_step(tmp_path):

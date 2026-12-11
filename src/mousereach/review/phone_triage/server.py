@@ -43,7 +43,7 @@ from typing import Callable, Dict, Optional
 from urllib.parse import parse_qs, urlparse
 
 from .credentials import (MIN_PASSWORD_LEN, CredentialsError, PasswordStore, SetupCode,
-                          inside_code_folder)
+                          inside_code_folder, instance_token, proof)
 from .session import PhoneTriageError, TriageSession
 
 logger = logging.getLogger(__name__)
@@ -140,8 +140,10 @@ class Gate:
             return None, "Choose a password of at least %d characters." % MIN_PASSWORD_LEN
         if new != confirm:
             return None, "The two passwords differ."
+        if not self._attempt(address, now):
+            return None, "Too many wrong tries; wait ten minutes."
         if not self._setup.use(code):
-            self._failed(address, now)
+            time.sleep(1.0)
             return None, "Wrong or expired setup code."
         try:
             self._store.save(new)
@@ -152,16 +154,26 @@ class Gate:
         return self._new_session(address, now), None
 
     # --- the brake and sessions ------------------------------------------------
+    def _recent(self, address: str, now: float) -> list:
+        recent = [t for t in self._failures.get(address, []) if now - t < FAILURE_WINDOW_S]
+        self._failures[address] = recent
+        return recent
+
     def _braked(self, address: str, now: float) -> bool:
         with self._lock:
-            recent = [t for t in self._failures.get(address, []) if now - t < FAILURE_WINDOW_S]
-            self._failures[address] = recent
-            return len(recent) >= MAX_FAILURES
+            return len(self._recent(address, now)) >= MAX_FAILURES
 
-    def _failed(self, address: str, now: float) -> None:
+    def _attempt(self, address: str, now: float) -> bool:
+        """Count one password or code attempt BEFORE it is checked, in one
+        step under the lock, so guesses sent in parallel cannot slip past
+        MAX_FAILURES while the (slow) check runs. False: braked, not checked.
+        A right answer clears the count (_new_session)."""
         with self._lock:
-            self._failures.setdefault(address, []).append(now)
-        time.sleep(1.0)
+            recent = self._recent(address, now)
+            if len(recent) >= MAX_FAILURES:
+                return False
+            recent.append(now)
+            return True
 
     def _new_session(self, address: str, now: float) -> str:
         token = secrets.token_urlsafe(32)
@@ -172,11 +184,11 @@ class Gate:
 
     def login(self, given: str, address: str) -> Optional[str]:
         now = time.time()
-        if self.needs_setup() or self._braked(address, now):
+        if self.needs_setup() or not self._attempt(address, now):
             return None
         if self._check(given):
             return self._new_session(address, now)
-        self._failed(address, now)
+        time.sleep(1.0)
         return None
 
     def valid(self, token: Optional[str]) -> bool:
@@ -196,7 +208,7 @@ class Gate:
             self._sessions.pop(token or "", None)
 
 
-def make_handler(session: TriageSession, gate: Gate, secure: bool):
+def make_handler(session: TriageSession, gate: Gate, secure: bool, state_dir=None):
     from .page import LOGIN_PAGE, PHONE_PAGE, SETUP_PAGE
 
     class Handler(BaseHTTPRequestHandler):
@@ -267,7 +279,17 @@ def make_handler(session: TriageSession, gate: Gate, secure: bool):
         def do_GET(self):
             url = urlparse(self.path)
             if url.path == "/ping":         # the launcher's "already running?" check
-                self._json(HTTPStatus.OK, {"app": PING_APP})
+                # With ?challenge=<random>, prove this is the account's own
+                # server: an HMAC of the challenge with the account's token
+                # (settings folder); the token itself is never sent.
+                out = {"app": PING_APP}
+                challenge = (parse_qs(url.query).get("challenge") or [""])[0][:128]
+                if challenge:
+                    try:
+                        out["proof"] = proof(instance_token(state_dir), challenge)
+                    except (CredentialsError, OSError) as e:
+                        logger.warning("Phone triage: no instance token (%s)", e)
+                self._json(HTTPStatus.OK, out)
                 return
             if url.path == "/":
                 if gate.needs_setup():
@@ -389,7 +411,7 @@ def make_server(session: TriageSession, password: Optional[str] = None,
     else:
         store = PasswordStore(state_dir)
         gate = Gate(store=store, setup=None if store.exists() else SetupCode(state_dir))
-    httpd = ThreadingHTTPServer((host, port), make_handler(session, gate, bool(certfile)))
+    httpd = ThreadingHTTPServer((host, port), make_handler(session, gate, bool(certfile), state_dir))
     httpd.daemon_threads = True
     if certfile:
         import ssl

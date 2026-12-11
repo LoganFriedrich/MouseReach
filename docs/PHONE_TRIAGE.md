@@ -118,7 +118,12 @@ created exclusively, with this process's identity). A desktop window skips a
 video the phone has open, and the phone skips one a window has open. Before
 every save the server claims again; if a window took the video meanwhile
 (after the phone sat idle past the claim's idle limit), the answer is refused,
-nothing is saved, and "Needs desktop" moves on.
+nothing is saved, and "Needs desktop" moves on. While the reviewer looks at a
+pellet (pictures, reloads) the claim is kept in use, at most once a minute,
+so a long look without a save does not let it go idle. And if the bundle's
+review file changed since the phone read or last wrote it, the answer is
+refused rather than written over someone else's answers. A bundle that left
+the queue while open gives the window's "[NOT SAVED IN THE QUEUE]" message.
 
 After 30 minutes with no answer the server lets the video go (claim, open
 file and pictures). After 30 minutes with no request at all the server
@@ -154,8 +159,9 @@ saved answers are kept. The launcher starts it again.
 - A correct password gives the browser a random session cookie (HttpOnly,
   SameSite=Strict, and Secure over HTTPS), held in the server's memory only and
   valid 12 hours; "log out" ends it. Wrong passwords are answered after a
-  second, and ten from one address within ten minutes lock that address out for
-  the rest of the ten minutes.
+  second, and ten attempts from one address within ten minutes lock that
+  address out for the rest of the ten minutes. Each attempt is counted before
+  it is checked, in one step, so guesses sent in parallel cannot get past ten.
 - Answers are posted as JSON with a header (`X-Phone-Triage: 1`) another
   site's page cannot send. Nothing but the login page is served without the
   session cookie.
@@ -179,8 +185,12 @@ python -m mousereach.review.phone_triage.launcher [--port 8765] [--state-dir <fo
                                                   [--no-browser] [server options such as --pending-dir, --group]
 ```
 
-- It asks `http://127.0.0.1:<port>/ping` whether the server is already
-  running. If not, it starts it detached, under the account that ran the
+- It asks `http://127.0.0.1:<port>/ping` with a random challenge whether
+  the account's own server is already running: the server answers with an
+  HMAC of the challenge made with the account's token (`instance_token` in
+  the settings folder; the token itself is never sent). If something else
+  holds the port (another program, another account's server), it says so and
+  opens nothing. If nothing listens, it starts the server detached, under the account that ran the
   launcher, at Idle priority, with its output in `server.log` in the settings
   folder. When a core-limit wrapper is configured (`--wrapper`, the
   environment variable `MOUSEREACH_CORE_LIMIT_WRAPPER`, or the setting
