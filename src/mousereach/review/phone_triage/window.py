@@ -32,10 +32,10 @@ from typing import Optional
 
 from qtpy.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from qtpy.QtGui import QPainter, QPixmap
-from qtpy.QtWidgets import (QApplication, QBoxLayout, QGridLayout, QHBoxLayout, QLabel,
-                            QListWidget, QListWidgetItem, QMessageBox, QPinchGesture,
-                            QPlainTextEdit, QPushButton, QScrollArea, QTabWidget,
-                            QVBoxLayout, QWidget)
+from qtpy.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QGridLayout,
+                            QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+                            QPinchGesture, QPlainTextEdit, QPushButton, QScrollArea,
+                            QScroller, QTabWidget, QVBoxLayout, QWidget)
 
 from .session import IDLE_RELEASE_S, PhoneTriageError, TriageSession
 
@@ -53,19 +53,34 @@ LABEL = {"untouched": "Untouched", "displaced_sa": "Displaced (in SA)",
          "abnormal": "Abnormal", "triaged": "undecided"}
 ZMAX = 8.0
 STYLE = """
-QWidget { font-size: 17px; }
-QPushButton { min-height: 46px; padding: 4px 8px; }
-QPushButton:checked { background: #007acc; color: white; font-weight: bold; }
-QPushButton#save { background: #2d5016; color: white; font-weight: bold; }
-QPushButton#needs { background: #6b5230; color: white; }
-QPushButton#zoom { min-height: 44px; min-width: 44px; font-size: 22px; font-weight: bold;
+QWidget {{ font-size: {f}px; }}
+QLabel#dim {{ color: #b8bec4; font-size: {f3}px; }}
+QLabel#note {{ color: #c8ced4; font-size: {f2}px; }}
+QPushButton {{ min-height: {b}px; padding: 2px 6px; }}
+QPushButton#earlier {{ min-height: 30px; border: none; background: transparent;
+                      color: #4fb3ff; text-decoration: underline; text-align: left; }}
+QPushButton:checked {{ background: #007acc; color: white; font-weight: bold; }}
+QPushButton#save {{ background: #2d5016; color: white; font-weight: bold; }}
+QPushButton#needs {{ background: #6b5230; color: white; }}
+QPushButton#zoom {{ min-height: 44px; min-width: 44px; font-size: 22px; font-weight: bold;
                    background: rgba(30,30,34,200); color: white; border-radius: 22px;
-                   border: 2px solid rgba(255,255,255,160); }
-QListWidget::item { min-height: 44px; }
-QListWidget::item:selected { background: #007acc; color: white; }
-QTabBar::tab { min-height: 40px; min-width: 120px; font-size: 17px; }
-QPlainTextEdit { background: #1b1d22; border: 1px solid #6a7380; color: #f0f1f2; }
+                   border: 2px solid rgba(255,255,255,160); }}
+QListWidget::item {{ min-height: {r}px; }}
+QScrollBar:vertical {{ width: 26px; }}
+QListWidget::item:selected {{ background: #007acc; color: white; }}
+QTabBar::tab {{ min-height: 40px; min-width: 120px; font-size: {f}px; }}
+QPlainTextEdit {{ background: #1b1d22; border: 1px solid #6a7380; color: #f0f1f2; }}
 """
+
+
+def style(f: int) -> str:
+    """The window's own sizes for a base text size of ``f`` pixels."""
+    return STYLE.format(f=f, f2=f - 2, f3=f - 3, b=round(f * 2.6), r=round(f * 2.5))
+
+
+def text_size(w: int, h: int) -> int:
+    """Text grows with a phone-shaped window so it reads on the phone."""
+    return int(max(17, min(26, min(w, h * 0.5) / 38)))
 
 
 def theme() -> str:
@@ -79,6 +94,12 @@ def theme() -> str:
         return get_stylesheet("dark")
     except Exception:            # napari missing: Qt's default look
         return ""
+
+
+def finger_scroll(area) -> None:
+    """Drag with a finger (or the left mouse, which is what Remote Desktop may
+    deliver) to scroll ``area``, with kinetic flicks; the scrollbar is a spare."""
+    QScroller.grabGesture(area.viewport(), QScroller.LeftMouseButtonGesture)
 
 
 class FrameView(QWidget):
@@ -202,6 +223,13 @@ class TriagePanel(QWidget):
         self.play_timer = QTimer(self)
         self.play_timer.timeout.connect(self._play_step)
         self._build()
+        self.set_text_size(17)
+
+    def set_text_size(self, f: int):
+        """Rows that are sized in code follow the text size."""
+        row = round(f * 2.5)
+        self.reach_list.setFixedHeight(3 * row + 8)     # about three rows
+        self.notes.setFixedHeight(round(f * 2.6))
 
     # --- building ------------------------------------------------------------
     def _button(self, text, slot, name=None):
@@ -224,16 +252,20 @@ class TriagePanel(QWidget):
         inner = QWidget()
         col = QVBoxLayout(inner)
         col.setContentsMargins(4, 4, 4, 4)
+        col.setSpacing(4)
         self.video_label = QLabel("")
-        self.video_label.setStyleSheet("color: #b8bec4; font-size: 14px;")
+        self.video_label.setObjectName("dim")
         col.addWidget(self.video_label)
         self.info = QLabel("")
         self.info.setWordWrap(True)
         col.addWidget(self.info)
         self.sugg = QLabel("")
         self.sugg.setWordWrap(True)
-        self.sugg.setStyleSheet("color: #c8ced4; font-size: 15px;")
+        self.sugg.setObjectName("note")
         col.addWidget(self.sugg)
+        self.earlier_btn = self._button("Earlier answer (tap)", self.show_earlier, "earlier")
+        self.earlier_btn.setVisible(False)
+        col.addWidget(self.earlier_btn)
         self.resume_btn = self._button("Continue triage", self.load)
         self.resume_btn.setVisible(False)
         col.addWidget(self.resume_btn)
@@ -245,36 +277,39 @@ class TriagePanel(QWidget):
         for text, d in (("+1", 1), ("+10", 10)):
             steps.addWidget(self._button(text, lambda _=False, d=d: self.step(d)))
         col.addLayout(steps)
-        col.addWidget(QLabel("<b>Reaches</b>"))
         self.reach_list = QListWidget()
-        self.reach_list.setMinimumHeight(150)
+        self.reach_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.reach_list.itemClicked.connect(self._reach_tapped)
+        finger_scroll(self.reach_list)
         col.addWidget(self.reach_list)
-        self.did_btn = self._button("This one did it", self.mark_did)
-        col.addWidget(self.did_btn)
         edges = QHBoxLayout()
+        self.did_btn = self._button("This one did it", self.mark_did)
         self.start_btn = self._button("Start here", lambda: self.set_edge("start"))
         self.end_btn = self._button("End here", lambda: self.set_edge("end"))
         self.add_btn = self._button("+", self.add_reach)
-        for b in (self.start_btn, self.end_btn, self.add_btn):
-            edges.addWidget(b)
+        edges.addWidget(self.did_btn, 3)
+        for b in (self.start_btn, self.end_btn):
+            edges.addWidget(b, 2)
+        edges.addWidget(self.add_btn, 1)
         col.addLayout(edges)
         self.bounds_label = QLabel("")
-        self.bounds_label.setStyleSheet("color: #c8ced4; font-size: 15px;")
+        self.bounds_label.setObjectName("note")
         col.addWidget(self.bounds_label)
-        col.addWidget(QLabel("<b>Outcome</b>"))
         self.outs = QGridLayout()
+        self.outs.setSpacing(4)
         col.addLayout(self.outs)
         self.out_buttons = {}
-        col.addWidget(QLabel("<b>Notes</b>"))
         self.notes = QPlainTextEdit()
-        self.notes.setPlaceholderText("Optional notes for this pellet")
-        self.notes.setFixedHeight(80)
+        self.notes.setPlaceholderText("Notes (optional)")
         col.addWidget(self.notes)
         col.addStretch(1)
+        self.inner = inner
+        # Everything fits without scrolling on a phone screen; on a very short
+        # window the strip scrolls by finger drag.
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setWidget(inner)
+        finger_scroll(self.scroll)
         side.addWidget(self.scroll, 1)
         final = QHBoxLayout()
         self.needs_btn = self._button("Needs desktop", self.needs_desktop, "needs")
@@ -302,7 +337,9 @@ class TriagePanel(QWidget):
             self.box.setDirection(QBoxLayout.TopToBottom)
             self.side.setMinimumWidth(0)
             self.side.setMaximumWidth(16777215)
-            self.view.setFixedHeight(int(min(h * 0.45, w * 1.12)))
+            # The controls take what they need; the video gets the rest.
+            need = self.inner.sizeHint().height() + self.save_btn.sizeHint().height() + 24
+            self.view.setFixedHeight(int(max(160, min(h - need, w * 1.12))))
             self.box.setStretch(0, 0)
             self.box.setStretch(1, 1)
 
@@ -340,6 +377,7 @@ class TriagePanel(QWidget):
             self.info.setText("")
             self.sugg.setText(st.get("message", ""))
             self.reach_list.clear()
+            self.earlier_btn.setVisible(False)
             self._enable(False)
             return
         self._enable(True)
@@ -354,9 +392,8 @@ class TriagePanel(QWidget):
         text = "Algorithm: outcome %s; %s" % (algo, rs)
         if st.get("flag_reason"):
             text += " - %s" % st["flag_reason"]
-        if st.get("earlier"):
-            text += "\nEarlier: " + " ".join(st["earlier"])
         self.sugg.setText(text)
+        self.earlier_btn.setVisible(bool(st.get("earlier")))
         self.outcome = st.get("outcome_preselected") or None
         d = st.get("default_reach")
         self.causal = None if d is None else {"index": d}
@@ -368,6 +405,11 @@ class TriagePanel(QWidget):
         self._build_outcomes()
         self._render_reaches()
         self.show_frame(st["opening_frame"])
+
+    def show_earlier(self):
+        """The earlier answer's details, only when asked for."""
+        if self.S and self.S.get("earlier"):
+            self._tell("\n\n".join(self.S["earlier"]))
 
     def show_frame(self, n: int):
         if not self.S or self.S.get("done"):
@@ -524,7 +566,7 @@ class TriagePanel(QWidget):
             b.setCheckable(True)
             b.setChecked(o == self.outcome)
             b.clicked.connect(lambda _=False, o=o: self.pick_outcome(o))
-            self.outs.addWidget(b, i // 2, i % 2)
+            self.outs.addWidget(b, i // 3, i % 3)
             self.out_buttons[o] = b
 
     def pick_outcome(self, o):
@@ -589,7 +631,8 @@ class PhoneTriageWindow(QTabWidget):
         super().__init__()
         from .progress import ProgressPanel
         self.setWindowTitle("Phone Triage")
-        self.setStyleSheet(theme() + STYLE)
+        self._theme, self._f = theme(), None
+        self._apply_size()
         self.session = session
         self.triage = TriagePanel(session)
         self.addTab(self.triage, "Triage")
@@ -623,6 +666,32 @@ class PhoneTriageWindow(QTabWidget):
                             % max(1, round((IDLE_CLOSE_S - idle) / 60)))
         else:
             self.setTabText(0, "Triage")
+
+    def _apply_size(self):
+        f = text_size(self.width(), self.height())
+        if f != self._f:
+            self._f = f
+            self.setStyleSheet(self._theme + style(f))
+            if hasattr(self, "triage"):
+                self.triage.set_text_size(f)
+                self.triage.reflow()
+
+    def resizeEvent(self, e):
+        self._apply_size()
+        super().resizeEvent(e)
+
+    def fill_screen(self):
+        """Cover the screen except the taskbar: a frameless window the size of
+        the screen's free area (Windows may draw the taskbar over a
+        full-screen window in a Remote Desktop session, hiding Save + Next).
+        Follows the session when the phone turns."""
+        self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)
+        self.show()
+        screen = self.windowHandle().screen()
+        self.setGeometry(screen.availableGeometry())
+        if not getattr(self, "_follows_screen", False):
+            screen.availableGeometryChanged.connect(self.setGeometry)
+            self._follows_screen = True
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_F11:
@@ -663,7 +732,7 @@ def main(argv=None) -> int:
         win.resize(400, 840)
         win.show()
     else:
-        win.showFullScreen()
+        win.fill_screen()
     return app.exec_()
 
 

@@ -9,8 +9,10 @@ desktop Triage Review window.
 A phone-shaped desktop window for answering triage pellets. It is meant to be
 used from a phone through Remote Desktop: the reviewer connects to the
 machine under their own account (for example with Microsoft's Windows App),
-starts the window like any other MouseReach tool, and it opens full screen,
-so it takes the session's screen, which is the phone's. Answers are saved
+starts the window like any other MouseReach tool, and it fills the screen
+above the taskbar (frameless, the size of the screen's free area), so it takes
+the session's screen, which is the phone's, and the bottom row is never under
+the taskbar. Answers are saved
 under the login that runs the window. Nothing listens on the network; there
 is no server, port or password beyond the Remote Desktop login itself.
 
@@ -33,7 +35,7 @@ mousereach-phone-triage [--pending-dir <triage queue>] [--windowed]
 
 `--pending-dir` defaults to the configured triage queue; the group options are
 the review window's (`queue_groups`). `--windowed` opens a phone-sized window
-instead of full screen (for a desk); F11 switches full screen on and off.
+instead (for a desk); F11 switches true full screen on and off.
 `python -m mousereach.review.phone_triage` takes the same options.
 
 `deploy/MouseReach-Phone-Triage.bat` does the same from a double-click: it
@@ -55,25 +57,34 @@ stylesheet, with larger buttons and text on top of it for a phone screen.
 Triage, portrait: the video on top, then the frame number, "Pellet n of N",
 the segment's frames and the algorithm's suggestion (its outcome call and the
 reach it names, or the reach nearest the interaction when it named none).
-Below that:
+An earlier answer (one given before a re-cut) is not spelled out on screen: an
+"Earlier answer (tap)" line shows its details in a popup.
+In portrait everything needed to answer a pellet fits on one screen without
+scrolling: the controls take the height they need and the video the rest.
+Text and rows grow with the window's width so they read on a phone. Below the
+video:
 
 - step buttons: -10, -1, Play/Pause, +1, +10;
 - the reach list: "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
-  picker. Tapping a reach jumps to its first frame and selects it; "This one
+  picker, about three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
   did it" names it as the causal reach; "Start here" / "End here" set the
   causal reach's first or last frame to the frame on screen; "+" adds a reach
   the detector missed, starting at the frame on screen;
 - the outcome buttons: the window's choices (untouched, displaced in the
   scoring area, displaced outside, retrieved, abnormal). Untouched clears the
   reach, as in the window;
-- notes (stored in the pellet's `notes` field, as the window's Notes box);
+- a one-line notes box (stored in the pellet's `notes` field, as the
+  window's Notes box);
 - "Needs desktop" and "Save + Next" (always visible at the bottom).
 
 Landscape: the video on the left at the window's full height, the same
 controls in a strip on the right. The layout follows the window: resizing it
 or rotating the phone (the Remote Desktop session takes the phone's screen
 size and turns with it) switches between portrait and landscape at once.
+Anything that still scrolls (the reach list, the controls in a very short
+window) scrolls by dragging with a finger or the mouse, with a wide scrollbar
+as a spare.
 
 On the video only: pinch (where the session passes touch gestures) or the
 mouse wheel to zoom, up to 8x; one finger or the mouse drags the picture
