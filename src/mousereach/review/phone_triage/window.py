@@ -24,6 +24,7 @@ right. A second tab, Progress, shows the pipeline dashboard's tab 1.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
@@ -32,10 +33,10 @@ from typing import Optional
 
 from qtpy.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from qtpy.QtGui import QPainter, QPixmap
-from qtpy.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QGridLayout,
+from qtpy.QtWidgets import (QAbstractItemView, QApplication, QGridLayout,
                             QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
                             QPinchGesture, QPlainTextEdit, QPushButton, QScrollArea,
-                            QScroller, QTabWidget, QVBoxLayout, QWidget)
+                            QScroller, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
 from .session import IDLE_RELEASE_S, PhoneTriageError, TriageSession
 
@@ -69,8 +70,32 @@ QListWidget::item {{ min-height: {r}px; }}
 QScrollBar:vertical {{ width: 26px; }}
 QListWidget::item:selected {{ background: #007acc; color: white; }}
 QTabBar::tab {{ min-height: 40px; min-width: 120px; font-size: {f}px; }}
+QSplitter::handle {{ background: #5a626c; border: 1px solid #868e93; }}
+QSplitter::handle:pressed {{ background: #007acc; }}
 QPlainTextEdit {{ background: #1b1d22; border: 1px solid #6a7380; color: #f0f1f2; }}
 """
+
+
+# Where the reviewer left the divider between video and controls: this user's
+# own settings folder, outside the code. {"portrait": share, "landscape": share},
+# the video's share of the window.
+LAYOUT_FILE = Path.home() / ".mousereach" / "phone_triage_layout.json"
+HANDLE_PX = 34          # thick enough to grab with a finger through Remote Desktop
+
+
+def read_layout() -> dict:
+    try:
+        return json.loads(LAYOUT_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_layout(layout: dict) -> None:
+    try:
+        LAYOUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LAYOUT_FILE.write_text(json.dumps(layout), encoding="utf-8")
+    except OSError:
+        logging.getLogger(__name__).warning("Could not save the divider position")
 
 
 def style(f: int) -> str:
@@ -240,11 +265,18 @@ class TriagePanel(QWidget):
         return b
 
     def _build(self):
-        self.box = QBoxLayout(QBoxLayout.TopToBottom, self)
-        self.box.setContentsMargins(0, 0, 0, 0)
-        self.box.setSpacing(0)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        # A divider the reviewer drags (finger or mouse) to shrink the video.
+        self.split = QSplitter(Qt.Vertical)
+        self.split.setHandleWidth(HANDLE_PX)
+        self.split.setChildrenCollapsible(False)
+        self.split.splitterMoved.connect(self._divider_moved)
+        outer.addWidget(self.split)
+        self.layout_saved = read_layout()
         self.view = FrameView()
-        self.box.addWidget(self.view)
+        self.view.setMinimumSize(80, 80)
+        self.split.addWidget(self.view)
 
         self.side = QWidget()
         side = QVBoxLayout(self.side)
@@ -317,31 +349,44 @@ class TriagePanel(QWidget):
         final.addWidget(self.needs_btn, 1)
         final.addWidget(self.save_btn, 2)
         side.addLayout(final)
-        self.box.addWidget(self.side)
+        self.split.addWidget(self.side)
 
     def resizeEvent(self, e):
         self.reflow()
         super().resizeEvent(e)
 
+    def _shape(self):
+        return "landscape" if self.width() > self.height() else "portrait"
+
     def reflow(self):
-        """Portrait: video on top. Landscape: video left, controls right."""
+        """Portrait: video on top. Landscape: video left, controls right. The
+        controls never get less than they need; the video gets the rest, or
+        the share the reviewer left the divider at."""
         w, h = self.width(), self.height()
-        if w > h:
-            self.box.setDirection(QBoxLayout.LeftToRight)
-            self.view.setMaximumHeight(16777215)
-            self.view.setMinimumHeight(0)
-            self.side.setFixedWidth(int(min(max(w * 0.44, 300), 460)))
-            self.box.setStretch(0, 1)
-            self.box.setStretch(1, 0)
+        shape = self._shape()
+        if shape == "landscape":
+            self.split.setOrientation(Qt.Horizontal)
+            self.side.setMinimumSize(300, 0)
+            total = w - HANDLE_PX
+            side = int(min(max(w * 0.44, 300), 460))
         else:
-            self.box.setDirection(QBoxLayout.TopToBottom)
-            self.side.setMinimumWidth(0)
-            self.side.setMaximumWidth(16777215)
-            # The controls take what they need; the video gets the rest.
+            self.split.setOrientation(Qt.Vertical)
             need = self.inner.sizeHint().height() + self.save_btn.sizeHint().height() + 24
-            self.view.setFixedHeight(int(max(160, min(h - need, w * 1.12))))
-            self.box.setStretch(0, 0)
-            self.box.setStretch(1, 1)
+            self.side.setMinimumSize(0, need)
+            total = h - HANDLE_PX
+            side = max(need, total - int(w * 1.12))
+        share = self.layout_saved.get(shape)
+        video = int(total * share) if share else total - side
+        low = self.side.minimumHeight() if shape == "portrait" else self.side.minimumWidth()
+        video = max(80, min(video, total - low))
+        self.split.setSizes([video, total - video])
+
+    def _divider_moved(self, pos, index):
+        """Remember the reviewer's split for this shape, for next time."""
+        sizes = self.split.sizes()
+        if sum(sizes) > 0:
+            self.layout_saved[self._shape()] = round(sizes[0] / sum(sizes), 4)
+            save_layout(self.layout_saved)
 
     # --- the pellet ----------------------------------------------------------
     def _ask(self, text, buttons):
