@@ -143,6 +143,65 @@ def test_the_saved_count_keeps_the_focus_summaries(tmp_path):
     assert empty.total == 0 and all(not r.count for r in empty.rows)
 
 
+def test_saved_and_live_agree_when_focus_sessions_are_only_inside_recordings_to_cut(tmp_path):
+    # Cohort 02's focus animals exist only inside two recordings still to be
+    # cut; cohort 01 has one filed session. Every choice's saved focus
+    # numbers must be the numbers a live count gives.
+    def rec(day):
+        return "209901%02d_%s_P1" % (day, ",".join("PROJA02%02d" % n for n in range(1, 9)))
+    files = {rec(1): _f("raw_collage"), rec(2): _f("raw_collage"), _v(1): _f("analyzed")}
+    focus = sm.Focus(status="ok", label="x", subjects=frozenset({"PROJA0101", "PROJA0203"}))
+    catalog = sm.build_catalog(files)
+    path = sm.counts_path(tmp_path)
+    sm.save_counts(path, time.time(), catalog,
+                   sm.summaries_for_every_choice(files, catalog, focus=focus))
+    saved = sm.load_counts(path)
+    for project, cohort in [(None, None), ("PROJA", None), ("PROJA", "01"), ("PROJA", "02")]:
+        live = sm.summarise_focus(files, focus, project, cohort)
+        kept = saved.summary_for(project, cohort, focus=True)
+        assert (kept.note, _rows(kept)) == (live.note, _rows(live)), (project, cohort)
+    assert _rows(saved.summary_for("PROJA", "02", focus=True))["to_cut"] == (40, 2)
+
+
+# --- the saved count's swap on Windows ----------------------------------------
+
+def _refusing_replace(monkeypatch, refusals):
+    import os
+    real = os.replace
+    calls = []
+
+    def replace(src, dst):
+        calls.append(1)
+        if len(calls) <= refusals:
+            raise PermissionError(5, "Access is denied")
+        return real(src, dst)
+    monkeypatch.setattr(sm._os, "replace", replace)
+    monkeypatch.setattr(sm._time, "sleep", lambda s: None)
+    return calls
+
+
+def test_a_save_refused_for_a_moment_is_tried_again(tmp_path, monkeypatch):
+    path = sm.counts_path(tmp_path)
+    sm.save_counts(path, time.time() - 60, {}, {sm.filter_key(None, None): {}})
+    calls = _refusing_replace(monkeypatch, 3)
+    sm.save_counts(path, time.time(), {"PROJA": {}}, {sm.filter_key(None, None): {}})
+    assert len(calls) == 4
+    assert json.loads(path.read_text())["catalog"] == {"PROJA": {}}   # the new count
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_a_save_refused_too_often_fails_and_leaves_the_old_file(tmp_path, monkeypatch):
+    path = sm.counts_path(tmp_path)
+    sm.save_counts(path, time.time() - 60, {"OLD": {}}, {sm.filter_key(None, None): {}})
+    before = path.read_text()
+    calls = _refusing_replace(monkeypatch, sm.SAVE_TRIES)
+    with pytest.raises(PermissionError):
+        sm.save_counts(path, time.time(), {"NEW": {}}, {sm.filter_key(None, None): {}})
+    assert len(calls) == sm.SAVE_TRIES
+    assert path.read_text() == before                      # the old count is intact
+    assert not list(tmp_path.glob("*.tmp"))
+
+
 # --- the box on tab 1 -----------------------------------------------------------
 
 pytest.importorskip("napari")

@@ -897,6 +897,10 @@ def summaries_for_every_choice(files: Mapping[str, Mapping], catalog: Mapping[st
         # Only the choices that can hold a focus session are counted; any other
         # shows the empty focus summary (SavedCounts.summary_for).
         names = [s for s in mine if "," not in s]
+        # Sessions still inside a recording waiting to be cut count too
+        # (summarise_focus puts them in "waiting to be cut").
+        names += [k for k in _offspring_of_waiting_recordings(mine)
+                  if k not in mine and in_focus(k, focus)]
         names += [k for k in (focus.sessions or ()) if k not in mine]
         if sheet is not None and sheet.usable and focus.sessions is None:
             names += [k for k in sheet.sessions if k not in mine and in_focus(k, focus)]
@@ -909,6 +913,10 @@ def summaries_for_every_choice(files: Mapping[str, Mapping], catalog: Mapping[st
                 out[FOCUS_PREFIX + filter_key(project, cohort)] = summary_to_dict(
                     summarise_focus(mine, focus, project, cohort, sheet, open_pellets))
     return out
+
+
+SAVE_TRIES = 20              # swaps tried before a refused save gives up (about a second)
+SAVE_RETRY_WAIT_S = 0.05
 
 
 def save_counts(path, counted_at: float, catalog: Mapping, summaries: Mapping[str, dict]) -> None:
@@ -926,14 +934,14 @@ def save_counts(path, counted_at: float, catalog: Mapping, summaries: Mapping[st
             _json.dump(data, fh)
         # On Windows the swap is refused while a reader has the file open (the
         # next launch, another login reading it): try again for a moment.
-        for attempt in range(20):
+        for attempt in range(SAVE_TRIES):
             try:
                 _os.replace(str(tmp), str(path))
                 break
             except PermissionError:
-                if attempt == 19:
+                if attempt == SAVE_TRIES - 1:
                     raise
-                _time.sleep(0.05)
+                _time.sleep(SAVE_RETRY_WAIT_S)
     except BaseException:
         # A save that fails (the file belongs to another login, the folder is
         # full) leaves nothing behind.
