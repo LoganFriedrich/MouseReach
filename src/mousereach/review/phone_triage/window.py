@@ -398,7 +398,7 @@ class TriagePanel(QWidget):
         top.addLayout(cols, 1)
         self.reach_list = QListWidget()
         self.reach_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.reach_list.itemClicked.connect(self._reach_tapped)
+        self.reach_list.itemClicked.connect(self._reach_clicked)
         # A double tap arrives as a mouse double-click. Read from the event
         # itself: the first tap rebuilds the list, which makes Qt's own
         # itemDoubleClicked never fire.
@@ -435,9 +435,9 @@ class TriagePanel(QWidget):
 
         # (a) video: Play (always at 0.25x), -100, -1, +1
         g = group("Video", first=True)
-        self.play_btn = cell(g, self._button("Play", self.toggle_play), 0, 0)
+        self.play_btn = cell(g, self._button("Play", self.toggle_play), 0, 1)
         self.play_btn.setToolTip("Play / pause, always at 0.25x")
-        self.back100_btn = cell(g, self._button("-100", lambda: self.step(-100)), 0, 1)
+        self.back100_btn = cell(g, self._button("-100", lambda: self.step(-100)), 0, 0)
         self.back1_btn = cell(g, self._button("-1", lambda: self.step(-1)), 1, 0)
         self.fwd1_btn = cell(g, self._button("+1", lambda: self.step(1)), 1, 1)
         # (b) reach calls
@@ -460,9 +460,9 @@ class TriagePanel(QWidget):
         g = group("Finish")
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Notes (optional)")
-        g.addWidget(self.notes, 0, 0)
+        g.addWidget(self.notes, 0, 1)
         self.reseg_btn = cell(g, self._button("Send for\nresegmentation",
-                                              self.send_for_resegmentation, "needs"), 0, 1)
+                                              self.send_for_resegmentation, "needs"), 0, 0)
         self.reseg_btn.setToolTip(
             "The segment boundaries are wrong: saves what you answered and moves "
             "the whole video to the re-segmentation queue (the desktop's Escalate). "
@@ -701,8 +701,19 @@ class TriagePanel(QWidget):
         self.bounds_label.setText("Causal reach frames: %d to %d%s" % (
             f["start"], f["end"], " (added)" if self.causal.get("typed") else ""))
 
-    def _reach_tapped(self, item):
+    def _reach_clicked(self, item):
+        """A tap from Qt: acted on once the click is over, because the tap
+        rebuilds the list, and deleting the tapped row inside Qt's own click
+        handling can crash the window."""
         key = item.data(Qt.UserRole)
+        QTimer.singleShot(0, lambda: self._tap(key))
+
+    def _reach_tapped(self, item):
+        self._tap(item.data(Qt.UserRole))
+
+    def _tap(self, key):
+        if not self.S or self.S.get("done"):
+            return
         if self._no_reach() and key != "none":
             return
         self.stop()

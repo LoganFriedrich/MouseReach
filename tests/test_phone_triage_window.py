@@ -239,6 +239,8 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     assert low(video) < high(reach) and low(reach) < high(outs) and low(outs) < high(finish)
     assert box(t.save_btn)[1] == max(box(b)[1] for b in video + reach + outs + finish)
     assert t.save_btn.width() > 1.8 * t.reseg_btn.width()      # across both columns
+    assert box(t.back100_btn)[0] < box(t.play_btn)[0]          # -100 left, Play right
+    assert box(t.reseg_btn)[0] < box(t.notes)[0]               # resegment left, notes right
     assert w.height() - low([t.save_btn]) < 60                 # at the very bottom
 
 
