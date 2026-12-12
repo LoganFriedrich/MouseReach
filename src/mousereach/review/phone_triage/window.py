@@ -14,12 +14,15 @@ Frames are the window's reader's frames, by number (frames.FrameSource).
 
 Layout, portrait: the video on top (pinch, the wheel or the + / - buttons to
 zoom; drag with one finger or the mouse while zoomed; double-tap or "1x" to
-reset), then the frame number, pellet n of N and the suggestion; -10, -1,
-Rev, Play, the speed (the desktop window's 0.25x to 8x), +1, +10; -100, the
-segment's first frame, the previous and next reach, its last frame, +100; the
-reach list (tap: jump to it and select it), "This one did it", "Start here" /
-"End here", "+" (add a reach the detector missed); the outcome buttons;
-notes; "Needs desktop" and "Save + Next" always at the bottom. Landscape: the
+reset), then "Segment k" large with its frames and the frame on screen, and
+the suggestion. Below that two columns, for a phone held in the right hand:
+the reach list on the left (tap: jump to it and select it; double tap: "This
+one did it"), and on the right every button in a grid of two columns, grouped
+top to bottom as Video (Play, which always plays at 0.25x, -100, -1, +1),
+Reach ("This one did it", "+" to add a reach the detector missed, "Start
+here", "End here"), Outcome, and Finish (notes, "Send for resegmentation",
+the desktop's Escalate, and "Save + Next" across the bottom), so the most
+used sit lowest, under the thumb. Landscape: the
 video on the left, the controls in a strip on the right. A second tab,
 Progress, shows the pipeline dashboard's tab 1. Beside Close, "Group" picks
 which videos are offered, with the command line's --group choices (asked
@@ -37,9 +40,9 @@ from typing import Optional
 
 from qtpy.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from qtpy.QtGui import QPainter, QPixmap
-from qtpy.QtWidgets import (QAbstractItemView, QApplication, QDialog, QGridLayout,
+from qtpy.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, QGridLayout,
                             QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                            QListWidgetItem, QMessageBox,
+                            QListWidgetItem, QMessageBox, QSizePolicy,
                             QPinchGesture, QPlainTextEdit, QPushButton, QScrollArea,
                             QScroller, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
@@ -62,7 +65,11 @@ STYLE = """
 QWidget {{ font-size: {f}px; }}
 QLabel#dim {{ color: #b8bec4; font-size: {f3}px; }}
 QLabel#note {{ color: #c8ced4; font-size: {f2}px; }}
+QLabel#group {{ color: #8fc8ff; font-size: {f3}px; font-weight: bold; }}
+QFrame#divider {{ color: #6a7380; background: #6a7380; max-height: 2px; border: none; }}
 QPushButton {{ min-height: {b}px; padding: 2px 6px; }}
+QPushButton[grid="true"] {{ min-height: {g}px; }}
+QPushButton#plus {{ font-size: {p}px; font-weight: bold; }}
 QPushButton#earlier {{ min-height: 30px; border: none; background: transparent;
                       color: #4fb3ff; text-decoration: underline; text-align: left; }}
 QPushButton:checked {{ background: #007acc; color: white; font-weight: bold; }}
@@ -90,14 +97,19 @@ HANDLE_PX = 34          # thick enough to grab with a finger through Remote Desk
 # onto the pillar row (where the pellets are; the cameras frame it alike).
 DEFAULT_PORTRAIT_SHARE = 0.21
 DEFAULT_VIEW = {"zoom": 4.7, "fx": 0.35, "fy": 0.82}
-# The desktop review window's play speeds (causal_review_widget, keys 1-6),
-# played by its rule: a picture every 1000 / (fps x speed) ms, int(speed)
-# frames at a time.
-SPEEDS = (0.25, 0.5, 1, 2, 4, 8)
+# Play always runs at the desktop review window's slowest speed, by its rule:
+# one frame every 1000 / (fps x speed) ms.
+PLAY_SPEED = 0.25
 
 
-def speed_label(s) -> str:
-    return "%gx" % s
+def two_lines(text: str) -> str:
+    """A long button label broken at the space nearest its middle, so it fits
+    a half-width button."""
+    if len(text) <= 10 or " " not in text:
+        return text
+    mid = len(text) / 2
+    i = min((k for k, ch in enumerate(text) if ch == " "), key=lambda k: abs(k - mid))
+    return text[:i] + "\n" + text[i + 1:]
 
 
 def read_layout() -> dict:
@@ -117,7 +129,20 @@ def save_layout(layout: dict) -> None:
 
 def style(f: int) -> str:
     """The window's own sizes for a base text size of ``f`` pixels."""
-    return STYLE.format(f=f, f2=f - 2, f3=f - 3, b=round(f * 2.6), r=round(f * 2.5))
+    return STYLE.format(f=f, f2=f - 2, f3=f - 3, b=round(f * 2.6), r=round(f * 2.5),
+                        g=grid_button_px(f), p=2 * f)
+
+
+def grid_cell(b):
+    """A right-hand button: at least grid_button_px tall, sharing spare height."""
+    b.setProperty("grid", True)
+    b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+    return b
+
+
+def grid_button_px(f: int) -> int:
+    """The least height of a right-hand button: tall, near square, for a thumb."""
+    return round(f * 3.6)
 
 
 def text_size(w: int, h: int) -> int:
@@ -300,7 +325,6 @@ class TriagePanel(QWidget):
         self.causal = None       # {"index": i} | {"typed": [s, e]} | None
         self.bounds = None       # {"start", "end"} for the causal reach
         self.outcome = None
-        self.speed, self.direction = 1, 1
         self.play_timer = QTimer(self)
         self.play_timer.timeout.connect(self._play_step)
         self._build()
@@ -308,9 +332,11 @@ class TriagePanel(QWidget):
 
     def set_text_size(self, f: int):
         """Rows that are sized in code follow the text size."""
+        self._f = f
         row = round(f * 2.5)
         self.reach_list.setMinimumHeight(3 * row + 8)   # at least three rows
-        self.notes.setFixedHeight(round(f * 2.6))
+        self.notes.setFixedHeight(grid_button_px(f))
+        self.reseg_btn.setFixedHeight(grid_button_px(f))
 
     # --- building ------------------------------------------------------------
     def _button(self, text, slot, name=None):
@@ -340,9 +366,14 @@ class TriagePanel(QWidget):
         side = QVBoxLayout(self.side)
         side.setContentsMargins(6, 4, 6, 4)
         inner = QWidget()
-        col = QVBoxLayout(inner)
-        col.setContentsMargins(4, 4, 4, 4)
+        top = QVBoxLayout(inner)
+        top.setContentsMargins(4, 4, 4, 4)
+        top.setSpacing(4)
+        self.header = QWidget()
+        col = QVBoxLayout(self.header)
+        col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(4)
+        top.addWidget(self.header)
         self.video_label = QLabel("")
         self.video_label.setObjectName("dim")
         col.addWidget(self.video_label)
@@ -359,31 +390,12 @@ class TriagePanel(QWidget):
         self.resume_btn = self._button("Continue triage", self.load)
         self.resume_btn.setVisible(False)
         col.addWidget(self.resume_btn)
-        steps = QHBoxLayout()
-        for text, d in (("-10", -10), ("-1", -1)):
-            steps.addWidget(self._button(text, lambda _=False, d=d: self.step(d)))
-        self.rev_btn = self._button("Rev", lambda: self.toggle_play(-1))
-        self.play_btn = self._button("Play", lambda: self.toggle_play(1))
-        self.speed_btn = self._button(speed_label(self.speed), self.cycle_speed)
-        self.speed_btn.setToolTip("Play speed: tap for the next one")
-        for b in (self.rev_btn, self.play_btn, self.speed_btn):
-            steps.addWidget(b)
-        for text, d in (("+1", 1), ("+10", 10)):
-            steps.addWidget(self._button(text, lambda _=False, d=d: self.step(d)))
-        col.addLayout(steps)
-        jumps = QHBoxLayout()
-        jumps.addWidget(self._button("-100", lambda: self.step(-100)))
-        self.seg_start_btn = self._button("|<", lambda: self.jump_edge("start"))
-        self.seg_start_btn.setToolTip("First frame of this pellet's segment")
-        self.prev_reach_btn = self._button("< Reach", lambda: self.jump_reach(-1))
-        self.next_reach_btn = self._button("Reach >", lambda: self.jump_reach(1))
-        self.seg_end_btn = self._button(">|", lambda: self.jump_edge("end"))
-        self.seg_end_btn.setToolTip("Last frame of this pellet's segment")
-        for b in (self.seg_start_btn, self.prev_reach_btn, self.next_reach_btn,
-                  self.seg_end_btn):
-            jumps.addWidget(b)
-        jumps.addWidget(self._button("+100", lambda: self.step(100)))
-        col.addLayout(jumps)
+        # Below the header two columns, for a phone held in the right hand:
+        # the reach list on the left, every button on the right in a grid of
+        # two columns, grouped by kind, the most used lowest (under the thumb).
+        cols = QHBoxLayout()
+        cols.setSpacing(8)
+        top.addLayout(cols, 1)
         self.reach_list = QListWidget()
         self.reach_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.reach_list.itemClicked.connect(self._reach_tapped)
@@ -392,27 +404,71 @@ class TriagePanel(QWidget):
         # itemDoubleClicked never fire.
         self.reach_list.viewport().installEventFilter(self)
         finger_scroll(self.reach_list)
-        col.addWidget(self.reach_list, 1)            # takes the spare height
-        edges = QHBoxLayout()
-        self.did_btn = self._button("This one did it", self.mark_did)
-        self.start_btn = self._button("Start here", lambda: self.set_edge("start"))
-        self.end_btn = self._button("End here", lambda: self.set_edge("end"))
-        self.add_btn = self._button("+", self.add_reach)
-        edges.addWidget(self.did_btn, 3)
-        for b in (self.start_btn, self.end_btn):
-            edges.addWidget(b, 2)
-        edges.addWidget(self.add_btn, 1)
-        col.addLayout(edges)
+        self.reach_list.setWordWrap(True)
+        cols.addWidget(self.reach_list, 9)
+        self.right = QWidget()
+        rcol = QVBoxLayout(self.right)
+        rcol.setContentsMargins(0, 0, 0, 0)
+        rcol.setSpacing(4)
+        cols.addWidget(self.right, 11)
+
+        def group(title, first=False):
+            if not first:
+                line = QFrame()
+                line.setFrameShape(QFrame.HLine)
+                line.setObjectName("divider")
+                rcol.addSpacing(6)
+                rcol.addWidget(line)
+            head = QLabel(title)
+            head.setObjectName("group")
+            rcol.addWidget(head)
+            g = QGridLayout()
+            g.setSpacing(6)
+            g.setColumnStretch(0, 1)
+            g.setColumnStretch(1, 1)
+            rcol.addLayout(g, 1)
+            return g
+
+        def cell(g, b, r, c, span=1):
+            g.addWidget(grid_cell(b), r, c, 1, span)
+            return b
+
+        # (a) video: Play (always at 0.25x), -100, -1, +1
+        g = group("Video", first=True)
+        self.play_btn = cell(g, self._button("Play", self.toggle_play), 0, 0)
+        self.play_btn.setToolTip("Play / pause, always at 0.25x")
+        self.back100_btn = cell(g, self._button("-100", lambda: self.step(-100)), 0, 1)
+        self.back1_btn = cell(g, self._button("-1", lambda: self.step(-1)), 1, 0)
+        self.fwd1_btn = cell(g, self._button("+1", lambda: self.step(1)), 1, 1)
+        # (b) reach calls
+        g = group("Reach")
+        self.did_btn = cell(g, self._button("This one\ndid it", self.mark_did), 0, 0)
+        self.add_btn = cell(g, self._button("+", self.add_reach, "plus"), 0, 1)
+        self.add_btn.setToolTip("Add a reach the detector missed, from this frame")
+        self.start_btn = cell(g, self._button("Start\nhere",
+                                              lambda: self.set_edge("start")), 1, 0)
+        self.end_btn = cell(g, self._button("End\nhere",
+                                            lambda: self.set_edge("end")), 1, 1)
         self.bounds_label = QLabel("")
         self.bounds_label.setObjectName("note")
-        col.addWidget(self.bounds_label)
-        self.outs = QGridLayout()
-        self.outs.setSpacing(4)
-        col.addLayout(self.outs)
+        self.bounds_label.setWordWrap(True)
+        rcol.addWidget(self.bounds_label)
+        # (c) outcomes
+        self.outs = group("Outcome")
         self.out_buttons = {}
+        # (d) notes, send for resegmentation, save + next lowest
+        g = group("Finish")
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Notes (optional)")
-        col.addWidget(self.notes)
+        g.addWidget(self.notes, 0, 0)
+        self.reseg_btn = cell(g, self._button("Send for\nresegmentation",
+                                              self.send_for_resegmentation, "needs"), 0, 1)
+        self.reseg_btn.setToolTip(
+            "The segment boundaries are wrong: saves what you answered and moves "
+            "the whole video to the re-segmentation queue (the desktop's Escalate). "
+            "Put what you saw in the notes first: it becomes the routing reason.")
+        self.save_btn = cell(g, self._button("Save + Next", lambda: self.save(False),
+                                             "save"), 1, 0, 2)
         self.inner = inner
         # Everything fits without scrolling on a phone screen; on a very short
         # window the strip scrolls by finger drag.
@@ -421,12 +477,6 @@ class TriagePanel(QWidget):
         self.scroll.setWidget(inner)
         finger_scroll(self.scroll)
         side.addWidget(self.scroll, 1)
-        final = QHBoxLayout()
-        self.needs_btn = self._button("Needs desktop", self.needs_desktop, "needs")
-        self.save_btn = self._button("Save + Next", lambda: self.save(False), "save")
-        final.addWidget(self.needs_btn, 1)
-        final.addWidget(self.save_btn, 2)
-        side.addLayout(final)
         self.split.addWidget(self.side)
 
     def resizeEvent(self, e):
@@ -449,8 +499,9 @@ class TriagePanel(QWidget):
             side = int(min(max(w * 0.44, 300), 460))
         else:
             self.split.setOrientation(Qt.Vertical)
-            need = (self.inner.sizeHint().height() - self.reach_list.sizeHint().height()
-                    + self.reach_list.minimumHeight() + self.save_btn.sizeHint().height() + 24)
+            need = (self.header.sizeHint().height()
+                    + max(self.right.sizeHint().height(), self.reach_list.minimumHeight())
+                    + 32)
             self.side.setMinimumSize(0, need)
             total = h - HANDLE_PX
             side = max(need, total - int(w * 1.12))
@@ -561,77 +612,39 @@ class TriagePanel(QWidget):
             self._let_go()
             return
         self.cur = n
-        self.info.setText("Frame <b>%d</b> &nbsp; Pellet <b>%d of %d</b> &nbsp; seg #%d (%d-%d)"
-                          % (n, self.S["pellet_index"], self.S["pellet_count"],
-                             self.S["segment_num"], self.S["start_frame"],
-                             self.S["end_frame"]))
+        # The segment is the one number to read (the tray position to look at
+        # for a segmentation problem); the desktop window's word, "Segment".
+        self.info.setText(
+            "<span style='font-size:%dpx; font-weight:bold'>Segment %d</span>"
+            " &nbsp; frames %d-%d &nbsp; on screen <b>%d</b>"
+            % (round(self._f * 1.7), self.S["segment_num"], self.S["start_frame"],
+               self.S["end_frame"], n))
         self._render_bounds()
 
     def step(self, d: int):
         self.stop()
         self.show_frame(self.cur + d)
 
-    def toggle_play(self, direction: int = 1):
-        """Play forward (1) or backward (-1) at the chosen speed; either button
-        stops a play, as in the desktop window."""
+    def toggle_play(self):
+        """Play forward at 0.25x, or pause a play."""
         if self.play_timer.isActive():
             self.stop()
             return
         if not self.S or self.S.get("done"):
             return
-        self.direction = direction
-        (self.play_btn if direction > 0 else self.rev_btn).setText("Pause")
-        self._start_timer()
-
-    def _start_timer(self):
+        self.play_btn.setText("Pause")
         fps = self.S.get("fps") or 60.0
-        self.play_timer.start(max(1, int(1000 / (fps * self.speed))))
-
-    def cycle_speed(self):
-        self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
-        self.speed_btn.setText(speed_label(self.speed))
-        if self.play_timer.isActive():
-            self._start_timer()
+        self.play_timer.start(max(1, int(1000 / (fps * PLAY_SPEED))))
 
     def stop(self):
         self.play_timer.stop()
         self.play_btn.setText("Play")
-        self.rev_btn.setText("Rev")
 
     def _play_step(self):
-        S = self.S
-        if not S or (self.direction > 0 and self.cur >= S["end_frame"]) or (
-                self.direction < 0 and self.cur <= S["start_frame"]):
+        if not self.S or self.cur >= self.S["end_frame"]:
             self.stop()
             return
-        self.show_frame(self.cur + self.direction * max(1, int(self.speed)))
-
-    def jump_edge(self, which: str):
-        """To the first or the last frame of the pellet's segment."""
-        if self.S and not self.S.get("done"):
-            self.step(self.S["start_frame" if which == "start" else "end_frame"] - self.cur)
-
-    def jump_reach(self, d: int):
-        """To the first frame of the reach starting before (-1) or after (1)
-        the frame on screen, in time order (never backwards on "next"),
-        selecting it as a tap would. No such reach: nothing moves."""
-        if not self.S or self.S.get("done") or not self.S["reaches"]:
-            return
-        reaches = sorted(self.S["reaches"], key=lambda r: (r["start"], r["index"]))
-        if d > 0:
-            later = [r for r in reaches if r["start"] > self.cur]
-            r = later[0] if later else None
-        else:
-            earlier = [r for r in reaches if r["start"] < self.cur]
-            r = earlier[-1] if earlier else None
-        if r is None:
-            return
-        key = r["index"]
-        self.stop()
-        if not self._no_reach():             # untouched: reaches are not chosen
-            self.selected = key
-        self.show_frame(r["start"])
-        self._render_reaches()
+        self.show_frame(self.cur + 1)
 
     # --- reaches -------------------------------------------------------------
     def _reach_frames(self, c):
@@ -776,11 +789,12 @@ class TriagePanel(QWidget):
                 w.deleteLater()
         self.out_buttons = {}
         for i, o in enumerate(self.S["outcome_choices"]):
-            b = QPushButton(LABEL.get(o, o))
+            b = QPushButton(two_lines(LABEL.get(o, o)))
             b.setCheckable(True)
             b.setChecked(o == self.outcome)
+            grid_cell(b)
             b.clicked.connect(lambda _=False, o=o: self.pick_outcome(o))
-            self.outs.addWidget(b, i // 3, i % 3)
+            self.outs.addWidget(b, i // 2, i % 2)
             self.out_buttons[o] = b
 
     def pick_outcome(self, o):
@@ -800,6 +814,12 @@ class TriagePanel(QWidget):
                              "stays in the queue.",
                              [("Pick one", False), ("Save as open", True)]):
                 return
+        if self._record(keep, advance=True):
+            self.load()
+
+    def _record(self, keep: bool, advance: bool) -> bool:
+        """Save the pellet on screen as picked; False when nothing was saved
+        (refused, or "Take another look")."""
         no = self._no_reach() or not self.causal
         reach = None if no else ({"typed": list(self.causal["typed"])}
                                  if self.causal.get("typed")
@@ -807,25 +827,37 @@ class TriagePanel(QWidget):
         bounds = None if no else (self.bounds or self._reach_frames(self.causal))
         try:
             r = self.session.answer(self.S["segment_num"], self.outcome, reach, bounds,
-                                    self.notes.toPlainText(), keep)
+                                    self.notes.toPlainText(), keep, advance=advance)
         except PhoneTriageError as e:
             self._tell(str(e))
-            return
+            return False
         if r.get("ask"):
             if self._ask(r["ask"], [("Take another look", False), ("Keep my answer", True)]):
-                self.save(True)
-            return
+                return self._record(True, advance)
+            return False
         for w in r.get("warnings") or []:
             self._tell(w)
-        self.load()
+        return True
 
-    def needs_desktop(self):
+    def send_for_resegmentation(self):
+        """The desktop's "Escalate: bad segmentation": what is answered on
+        screen is saved first, as the desktop saves before it moves (and a
+        "Take another look" stops it, nothing moved); then the whole video
+        goes to the re-segmentation queue with the notes as the reason, and
+        the next video opens. No extra question: the desktop asks none."""
         if not self.S or self.S.get("done"):
             return
+        self.stop()
+        note = self.notes.toPlainText().strip()
+        if (self.outcome or note) and not self._record(False, advance=False):
+            return
         try:
-            self.session.needs_desktop(self.S["segment_num"])
+            r = self.session.send_for_resegmentation(note)
         except PhoneTriageError as e:
             self._tell(str(e))
+            self.load()
+            return
+        self._tell(r["message"])
         self.load()
 
     def _let_go(self):

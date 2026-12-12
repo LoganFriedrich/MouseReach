@@ -43,9 +43,8 @@ CLAIM_TOUCH_EVERY_S = 60
 NOT_RECORDED_TEXT = (
     "Nothing was recorded for this pellet.\n\nIf what you see really happens "
     "to a different pellet than the one shown, the cuts are wrong here: do not "
-    "answer -- write what you saw in the notes and press \"Needs desktop\", "
-    "then escalate it from the desktop. Otherwise choose a reach inside this "
-    "pellet's frames.")
+    "answer -- write what you saw in the notes and press \"Send for "
+    "resegmentation\". Otherwise choose a reach inside this pellet's frames.")
 
 
 class PhoneTriageError(Exception):
@@ -330,7 +329,8 @@ class TriageSession:
 
     def answer(self, segment_num: int, outcome: Optional[str],
                reach: Optional[Dict[str, Any]], bounds: Optional[Dict[str, int]],
-               notes: str = "", keep: bool = False) -> Dict[str, Any]:
+               notes: str = "", keep: bool = False,
+               advance: bool = True) -> Dict[str, Any]:
         """Record the answer to the pellet on screen and save the review.
 
         ``outcome`` one of OUTCOME_CHOICES or None (nothing picked);
@@ -352,14 +352,14 @@ class TriageSession:
             if not review_claims.claim(self.bundle):
                 raise PhoneTriageError(
                     "%s is now open in a review window (%s); nothing was saved. "
-                    "Press Needs desktop to go on." % (
+                    "Close the window to let it go." % (
                         self.stem, review_claims.holder(self.bundle) or "unknown"))
             if self._review_signature() != self.review_seen:
                 # Someone else saved this video's review since the phone read
                 # it: saving now would write over their answers.
                 raise PhoneTriageError(
                     "%s was saved elsewhere since the phone opened it; nothing was "
-                    "saved. Press Needs desktop to go on." % self.stem)
+                    "saved. Close the window to let it go." % self.stem)
             cand_ids = self._cand_ids(seg)
             kind, cands = ta.segment_triage(seg, cand_ids)
             choices = ta.reach_choices(seg, cand_ids)
@@ -428,7 +428,8 @@ class TriageSession:
                                 "next save." % saved.index_error)
             from mousereach.review.causal_review_io import is_answered
             answered = is_answered(rec)
-            self._advance()
+            if advance:
+                self._advance()
             return {"saved": True, "answered": answered,
                     "segment_num": rec["segment_num"], "warnings": warnings,
                     "file": saved.path.name}
@@ -443,6 +444,51 @@ class TriageSession:
                 raise PhoneTriageError("The pellet on screen is out of date; nothing was saved.")
             self._advance()
             return {"skipped": True, "segment_num": seg["segment_num"]}
+
+    def send_for_resegmentation(self, note: str = "") -> Dict[str, Any]:
+        """The desktop triage window's "Escalate: bad segmentation ->
+        re-segmentation" (causal_review_widget._escalate_to_deep_review), by
+        its own functions: the watcher database opened as it opens it, the
+        notes text after its reason, the video file let go, then
+        review_gate.escalate_to_deep_review moves the whole video to the
+        re-segmentation queue. Answers already saved travel with the bundle.
+        Returns {"message": the desktop's words}; raises PhoneTriageError when
+        nothing moved."""
+        from mousereach.review.causal_review_widget import (CausalReviewWidget,
+                                                            _record_note)
+        from mousereach.watcher.review_gate import (ESCALATED_FOR_SEGMENTATION,
+                                                    escalate_to_deep_review)
+        with self.lock:
+            self.last_used = time.time()
+            if self.bundle is None:
+                raise PhoneTriageError("No video is open.")
+            if not review_claims.claim(self.bundle):
+                raise PhoneTriageError(
+                    "%s is now open in a review window (%s); nothing was moved."
+                    % (self.stem, review_claims.holder(self.bundle) or "unknown"))
+            note = (note or "").strip()
+            reason = ESCALATED_FOR_SEGMENTATION + (" -- %s" % note if note else "")
+            db, db_note = CausalReviewWidget._watcher_db_for_move()
+            if self.frames is not None:        # the open mp4 cannot be moved
+                try:
+                    self.frames.close()
+                except Exception:
+                    pass
+                self.frames = None
+            stem, bundle = self.stem, self.bundle
+            report: Dict[str, Any] = {}
+            try:
+                escalate_to_deep_review(stem, Path(bundle), reason, db=db, report=report)
+            except Exception as e:
+                logger.exception("Phone triage: escalate to re-segmentation failed")
+                raise PhoneTriageError("Could not escalate %s: %s" % (stem, e))
+            logger.info("Phone triage: %s escalated to re-segmentation", stem)
+            self.seen.add(str(bundle))
+            review_claims.release(bundle)
+            self.bundle = None
+            self._clear_video()
+            return {"message": "%s moved to the re-segmentation queue (re-segmentation)."
+                               % stem + (db_note or _record_note(report))}
 
     def _advance(self) -> None:
         self.pos += 1

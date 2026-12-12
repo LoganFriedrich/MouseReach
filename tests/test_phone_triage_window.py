@@ -12,6 +12,7 @@ tmp_path with invented ids; no count reads a real pipeline folder.
 """
 import json
 import threading
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -48,6 +49,12 @@ def win(app, tmp_path, monkeypatch):
     w.close()
 
 
+def _next_pellet(w):
+    """Leave the pellet open and show the next (the session's skip)."""
+    w.session.needs_desktop(w.triage.S["segment_num"])
+    w.triage.load()
+
+
 def _shown_value(view):
     img = view.pix.toImage().convertToFormat(24)      # QImage.Format_Grayscale8
     ptr = img.constBits()
@@ -61,7 +68,7 @@ def test_the_window_claims_the_video_and_shows_the_frame_it_names(win, app):
     t = w.triage
     assert review_claims.holder(b) == review_claims.who()
     assert t.S["segment_num"] == 1 and t.cur == t.S["opening_frame"]
-    assert "Pellet <b>1 of 2</b>" in t.info.text()
+    assert "Segment 1</span>" in t.info.text() and "Pellet" not in t.info.text()
     for d in (1, 10, -1):
         before = t.cur
         t.step(d)
@@ -191,7 +198,7 @@ def test_the_next_pellet_leaves_only_its_own_outcome_buttons(win):
     w, _ = win
     t = w.triage
     old = list(t.out_buttons.values())
-    t.needs_btn.click()                          # next pellet: buttons rebuilt
+    _next_pellet(w)                              # next pellet: buttons rebuilt
     inner = t.scroll.widget()
     assert all(b.isHidden() for b in old)        # none left drawn over the controls
     assert not set(old) & set(inner.findChildren(QPushButton))
@@ -204,19 +211,35 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     app.processEvents()
     assert t.scroll.verticalScrollBar().maximum() == 0          # nothing to scroll to
     bottom = w.height()
-    needed = [t.play_btn, t.rev_btn, t.speed_btn, t.seg_start_btn, t.prev_reach_btn,
-              t.next_reach_btn, t.seg_end_btn, t.did_btn, t.start_btn, t.end_btn, t.add_btn,
-              t.needs_btn, t.save_btn, *t.out_buttons.values()]
-    for b in needed:
+    video = [t.play_btn, t.back100_btn, t.back1_btn, t.fwd1_btn]
+    reach = [t.did_btn, t.add_btn, t.start_btn, t.end_btn]
+    outs = list(t.out_buttons.values())
+    finish = [t.reseg_btn, t.save_btn]
+    for b in video + reach + outs + finish:
         y = b.mapTo(w, b.rect().bottomLeft()).y()
         assert 0 < y <= bottom, b.text()
     assert w._f > 17                             # text grows to read on the phone
     row = round(w._f * 2.5)
     assert t.reach_list.height() > 4 * row       # the reach list takes the spare room
-    gap = t.save_btn.mapTo(w, t.save_btn.rect().topLeft()).y() - \
-        t.notes.mapTo(w, t.notes.rect().bottomLeft()).y()
-    assert gap < 60                              # no empty area below the notes
     assert abs(t.view.height() - 0.21 * w.height()) < 60     # the default video share
+
+    def box(b):
+        p = b.mapTo(w, b.rect().topLeft())
+        return p.x(), p.y(), b.width(), b.height()
+
+    # Right hand: the reach list on the left, every button right of it.
+    lst_x, lst_y, lst_w, _ = box(t.reach_list)
+    for b in video + reach + outs + finish:
+        x, y, bw, bh = box(b)
+        assert x >= lst_x + lst_w, b.text()
+        assert bh >= 0.35 * bw or b is t.save_btn, b.text()  # tall for a thumb
+    # Grouped by kind, top to bottom; the most used lowest, under the thumb.
+    low = lambda bs: max(box(b)[1] + box(b)[3] for b in bs)
+    high = lambda bs: min(box(b)[1] for b in bs)
+    assert low(video) < high(reach) and low(reach) < high(outs) and low(outs) < high(finish)
+    assert box(t.save_btn)[1] == max(box(b)[1] for b in video + reach + outs + finish)
+    assert t.save_btn.width() > 1.8 * t.reseg_btn.width()      # across both columns
+    assert w.height() - low([t.save_btn]) < 60                 # at the very bottom
 
 
 def test_an_earlier_answer_is_one_tap_away_not_on_screen(win, monkeypatch):
@@ -284,41 +307,40 @@ def test_the_view_opens_zoomed_on_the_pillar_row_and_keeps_his_zoom(win, app, tm
     v.zout.click()                               # he zooms out a step
     saved = json.loads((tmp_path / "phone_triage_layout.json").read_text())
     assert saved["view_portrait"]["zoom"] == pytest.approx(4.7 / 1.5, abs=0.01)
-    t.needs_btn.click()                          # next pellet: his zoom again
+    _next_pellet(w)                              # next pellet: his zoom again
     assert v.s == pytest.approx(4.7 / 1.5, abs=0.01)
 
 
-def test_hundred_steps_segment_ends_and_reach_jumps(win):
-    w, _ = win
+def test_send_for_resegmentation_is_the_desktops_escalate(win, monkeypatch):
+    w, b = win
     t = w.triage
-    S = t.S
-    t.jump_edge("start")
-    assert t.cur == S["start_frame"]
-    t.step(100)
-    assert t.cur == min(S["end_frame"], S["start_frame"] + 100)
-    t.seg_end_btn.click()
-    assert t.cur == S["end_frame"]
-    t.step(-100)
-    assert t.cur == max(S["start_frame"], S["end_frame"] - 100)
-    t.outcome, t.selected = None, None           # no outcome yet: reaches can be chosen
-    # In time order, whatever the list's order: never backwards on "next".
-    S["reaches"] = list(reversed(S["reaches"]))  # a list not in time order
-    by_time = sorted(S["reaches"], key=lambda r: r["start"])
-    t.jump_edge("start")
-    seen = []
-    for _ in by_time:
-        before = t.cur
-        t.next_reach_btn.click()
-        start = {r["index"]: r["start"] for r in S["reaches"]}[t.selected]
-        assert t.cur > before and t.cur == start
-        seen.append(t.selected)
-    assert seen == [r["index"] for r in by_time]
-    last = t.cur
-    t.next_reach_btn.click()                     # none later: stays
-    assert t.cur == last
-    if len(by_time) > 1:
-        t.prev_reach_btn.click()
-        assert t.selected == by_time[-2]["index"] and t.cur == by_time[-2]["start"]
+    from mousereach.review import causal_review_widget as desk
+    from mousereach.watcher import review_gate
+    from mousereach.review.phone_triage import session as session_mod
+    assert not hasattr(t, "needs_btn")
+    assert t.reseg_btn.text().replace("\n", " ") == "Send for resegmentation"
+    # The desktop's own database opener and move, recorded (no live database).
+    monkeypatch.setattr(desk.CausalReviewWidget, "_watcher_db_for_move",
+                        staticmethod(lambda: ("DB", "")))
+    moved = []
+    monkeypatch.setattr(review_gate, "escalate_to_deep_review",
+                        lambda vid, bundle, reason, db=None, report=None:
+                        moved.append((vid, Path(bundle), reason, db)))
+    told = []
+    monkeypatch.setattr(t, "_tell", told.append)
+    t.notes.setPlainText("cut 3 is a tray late")
+    t.reseg_btn.click()
+    stem = b.name
+    assert moved == [(stem, b, review_gate.ESCALATED_FOR_SEGMENTATION
+                      + " -- cut 3 is a tray late", "DB")]
+    assert told and "moved to the re-segmentation queue" in told[0]
+    # saved first, as the desktop saves before it moves: the note on the pellet
+    review = json.loads((b / ("%s_causal_review.json" % stem)).read_text(encoding="utf-8"))
+    assert "cut 3 is a tray late" in json.dumps(review)
+    assert review_claims.holder(b) is None       # let go
+    assert w.session.bundle is None or w.session.bundle != b
+    src = __import__("inspect").getsource(session_mod.TriageSession.send_for_resegmentation)
+    assert "escalate_to_deep_review(" in src and "_watcher_db_for_move()" in src
 
 
 def test_double_tap_marks_and_unmarks_the_reach_that_did_it(win, app):
@@ -360,34 +382,34 @@ def test_double_tap_marks_and_unmarks_the_reach_that_did_it(win, app):
     assert t.causal is None
 
 
-def test_play_speeds_and_reverse_are_the_desktop_windows(win):
-    from pathlib import Path
+def test_video_has_four_buttons_and_plays_at_a_quarter_speed(win):
     w, _ = win
     t = w.triage
-    desktop = (Path(window_mod.__file__).parents[1] / "causal_review_widget.py").read_text(
-        encoding="utf-8")
-    assert "for speed in [0.25, 0.5, 1, 2, 4, 8]" in desktop
-    assert window_mod.SPEEDS == (0.25, 0.5, 1, 2, 4, 8)
-    labels = []
-    for _ in window_mod.SPEEDS:
-        labels.append(t.speed_btn.text())
-        t.speed_btn.click()
-    assert labels == ["1x", "2x", "4x", "8x", "0.25x", "0.5x"] and t.speed == 1
-    t.speed_btn.click()                          # 2x
-    fps = t.S["fps"]
-    mid = (t.S["start_frame"] + t.S["end_frame"]) // 2
+    video = [t.play_btn, t.back100_btn, t.back1_btn, t.fwd1_btn]
+    assert [b.text() for b in video] == ["Play", "-100", "-1", "+1"]
+    for gone in ("rev_btn", "speed_btn", "seg_start_btn", "seg_end_btn",
+                 "prev_reach_btn", "next_reach_btn", "SPEEDS"):
+        assert not hasattr(t, gone) and not hasattr(window_mod, gone)
+    S = t.S
+    mid = (S["start_frame"] + S["end_frame"]) // 2
     t.show_frame(mid)
-    t.rev_btn.click()
-    assert t.play_timer.isActive() and t.rev_btn.text() == "Pause"
-    assert t.play_timer.interval() == int(1000 / (fps * 2))
+    t.fwd1_btn.click()
+    assert t.cur == mid + 1
+    t.back1_btn.click()
+    t.back100_btn.click()
+    assert t.cur == max(S["start_frame"], mid - 100)
+    t.show_frame(mid)
+    t.play_btn.click()
+    assert t.play_timer.isActive() and t.play_btn.text() == "Pause"
+    assert t.play_timer.interval() == int(1000 / (S["fps"] * 0.25))
     t._play_step()
-    assert t.cur == mid - 2                      # backwards, int(speed) frames a picture
-    t.play_btn.click()                           # either button stops a play
-    assert not t.play_timer.isActive() and t.rev_btn.text() == "Rev"
-    t.jump_edge("start")
-    t.toggle_play(-1)
-    t._play_step()                               # stops at the segment's first frame
-    assert not t.play_timer.isActive() and t.cur == t.S["start_frame"]
+    assert t.cur == mid + 1                      # one frame a picture, forward
+    t.play_btn.click()                           # the same button pauses
+    assert not t.play_timer.isActive() and t.play_btn.text() == "Play"
+    t.show_frame(S["end_frame"])
+    t.toggle_play()
+    t._play_step()                               # stops at the segment's last frame
+    assert not t.play_timer.isActive() and t.cur == S["end_frame"]
 
 
 def test_the_group_picker_offers_the_command_lines_groups(win, monkeypatch):

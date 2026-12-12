@@ -61,8 +61,10 @@ on the phone, raise the Remote Desktop client's display scaling.
 Two tabs, **Triage** and **Progress**, and the Group and Close buttons. The look is the review tools' own: napari's dark
 stylesheet, with larger buttons and text on top of it for a phone screen.
 
-Triage, portrait: the video on top, then the frame number, "Pellet n of N",
-the segment's frames and the algorithm's suggestion (its outcome call and the
+Triage, portrait: the video on top, then "Segment k" in large type (the
+desktop window's word for the tray position, the number to look at for a
+segmentation problem), its frames and the frame on screen in smaller type,
+and the algorithm's suggestion (its outcome call and the
 reach it names, or the reach nearest the interaction when it named none).
 An earlier answer (one given before a re-cut) is not spelled out on screen: an
 "Earlier answer (tap)" line shows its details in a popup.
@@ -76,19 +78,20 @@ login that runs the window, so the next session opens the same way. With
 nothing saved, the video takes about a fifth of a portrait window. The zoom
 and pan last used are kept the same way (per shape, as zoom plus the picture
 point at the centre) and applied to every new pellet and video; with nothing
-saved the view opens at 4.7x on the pillar row low in the frame. The reach
-list takes whatever height is left, so there is no empty area. Below the
-video:
+saved the view opens at 4.7x on the pillar row low in the frame.
 
-- step buttons: -10, -1, Rev, Play (each shows Pause while playing; either
-  stops), the speed (tap for the next: 0.25x, 0.5x, 1x, 2x, 4x, 8x, the
-  desktop window's speeds, played by its rule: a picture every
-  1000 / (fps x speed) ms, int(speed) frames at a time), +1, +10; under them
-  -100, |< (the segment's first frame), < Reach / Reach > (the first frame of
-  the reach starting before or after the frame on screen, in time order, not
-  the list's order; selected as a tap would select it),
-  >| (the segment's last frame), +100;
-- the reach list: "No reach" and every detected reach in the pellet's frames,
+Below the video and the segment line, two columns, laid out for a phone held
+in the right hand: the reach list on the left, and every button on the right
+in a grid of two columns of tall buttons, grouped under small headings and
+divider lines, top to bottom from least to most used, so the outcome buttons
+and "Save + Next" sit lowest, under the thumb. The buttons share the height
+left over, so there is no empty area.
+
+- Video: Play (shows Pause while playing; tap again to pause; always plays
+  at 0.25x, the desktop window's slowest speed, by its rule: one frame every
+  1000 / (fps x 0.25) ms), -100, -1, +1;
+- Reach: "This one did it", "+", "Start here", "End here" (below);
+- the reach list (left column): "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
   picker, at least three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
   did it" names it as the causal reach; double-tapping a reach (a mouse
@@ -97,12 +100,12 @@ video:
   (nothing on the "No reach" row or while the outcome takes no reach); "Start here" / "End here" set the
   causal reach's first or last frame to the frame on screen; "+" adds a reach
   the detector missed, starting at the frame on screen;
-- the outcome buttons: the window's choices (untouched, displaced in the
-  scoring area, displaced outside, retrieved, abnormal). Untouched clears the
-  reach, as in the window;
-- a one-line notes box (stored in the pellet's `notes` field, as the
-  window's Notes box);
-- "Needs desktop" and "Save + Next" (always visible at the bottom).
+- Outcome: the window's choices (untouched, displaced in the
+  scoring area, displaced outside, retrieved, abnormal), two to a row.
+  Untouched clears the reach, as in the window;
+- Finish: a small notes box (stored in the pellet's `notes` field, as the
+  window's Notes box) beside "Send for resegmentation", and "Save + Next"
+  across both columns at the very bottom.
 
 Landscape: the video on the left at the window's full height, the same
 controls in a strip on the right. The layout follows the window: resizing it
@@ -126,9 +129,17 @@ sheet both disagree) asks the same question with "Take another look" and
 "Keep my answer". An answer the window refuses (a reach outside the pellet) is
 refused with the window's words and nothing is saved.
 
-"Needs desktop" saves nothing for the pellet and goes to the next one: the
-pellet stays open and the video stays in the triage queue for a desktop
-reviewer.
+"Send for resegmentation" is the desktop triage window's "Escalate: bad
+segmentation -> re-segmentation", by the desktop's own functions: what is
+picked on screen (an outcome, or a note) is saved first, as the desktop saves
+before it moves, and "Take another look" stops it with nothing moved; the
+watcher database is opened as the desktop opens it
+(`CausalReviewWidget._watcher_db_for_move`), the video file is let go, and
+`review_gate.escalate_to_deep_review` moves the whole video to the
+re-segmentation queue with the reason "reviewer escalated from triage: bad
+segmentation -- <notes>". Answers already saved travel with the video. It
+asks no extra question, as the desktop asks none; the desktop's message is
+shown and the next video opens.
 
 ---
 
@@ -186,7 +197,7 @@ Each frame is decoded by number with the desktop window's own reader
 while the video is open, so the frame number on screen names exactly the
 picture shown: stepping, jumping to a reach and "Start here" land on that
 frame. The pellet's frames are decoded in the background as soon as it opens;
-Play (and Rev, backwards) shows them in order at the chosen speed. Only frames inside the
+Play shows them in order, one frame at a time at 0.25x. Only frames inside the
 pellet on screen are shown.
 
 ---
@@ -199,7 +210,7 @@ created exclusively, with this process's identity). A desktop window skips a
 video the phone window has open, and the phone window skips one a desktop
 window has open. Before every save it claims again; if a desktop window took
 the video meanwhile (after the phone sat idle past the claim's idle limit),
-the answer is refused, nothing is saved, and "Needs desktop" moves on. While
+the answer is refused and nothing is saved (closing the window lets it go). While
 the reviewer looks at a pellet the claim is kept in use, at most once a
 minute, so a long look without a save does not let it go idle. And if the
 bundle's review file changed since the window read or last wrote it, the
