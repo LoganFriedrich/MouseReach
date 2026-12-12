@@ -34,7 +34,14 @@ mousereach-phone-triage [--pending-dir <triage queue>] [--windowed]
 ```
 
 `--pending-dir` defaults to the configured triage queue; the group options are
-the review window's (`queue_groups`). `--windowed` opens a phone-sized window
+the review window's (`queue_groups`). Started without one (as from the
+desktop shortcut), the window first asks which videos: "All videos" (every
+video in the lab's order, as without the option; also what Cancel gives), one
+of the group shortcuts the command line offers, or any other name `--group`
+takes, typed; a name with no video in the queue is refused with the command
+line's message. The "Group: ..." button beside Close, on both tabs, switches
+later: the open video is let go and the next comes from the new group.
+`--windowed` opens a phone-sized window
 instead (for a desk); F11 switches true full screen on and off.
 `python -m mousereach.review.phone_triage` takes the same options.
 
@@ -51,7 +58,7 @@ on the phone, raise the Remote Desktop client's display scaling.
 
 ## What the reviewer sees
 
-Two tabs, **Triage** and **Progress**, and a Close button. The look is the review tools' own: napari's dark
+Two tabs, **Triage** and **Progress**, and the Group and Close buttons. The look is the review tools' own: napari's dark
 stylesheet, with larger buttons and text on top of it for a phone screen.
 
 Triage, portrait: the video on top, then the frame number, "Pellet n of N",
@@ -73,7 +80,14 @@ saved the view opens at 4.7x on the pillar row low in the frame. The reach
 list takes whatever height is left, so there is no empty area. Below the
 video:
 
-- step buttons: -10, -1, Play/Pause, +1, +10;
+- step buttons: -10, -1, Rev, Play (each shows Pause while playing; either
+  stops), the speed (tap for the next: 0.25x, 0.5x, 1x, 2x, 4x, 8x, the
+  desktop window's speeds, played by its rule: a picture every
+  1000 / (fps x speed) ms, int(speed) frames at a time), +1, +10; under them
+  -100, |< (the segment's first frame), < Reach / Reach > (the first frame of
+  the reach starting before or after the frame on screen, in time order, not
+  the list's order; selected as a tap would select it),
+  >| (the segment's last frame), +100;
 - the reach list: "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
   picker, at least three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
@@ -169,7 +183,7 @@ Each frame is decoded by number with the desktop window's own reader
 while the video is open, so the frame number on screen names exactly the
 picture shown: stepping, jumping to a reach and "Start here" land on that
 frame. The pellet's frames are decoded in the background as soon as it opens;
-Play shows them in order at the video's frame rate. Only frames inside the
+Play (and Rev, backwards) shows them in order at the chosen speed. Only frames inside the
 pellet on screen are shown.
 
 ---

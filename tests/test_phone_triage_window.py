@@ -204,7 +204,8 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     app.processEvents()
     assert t.scroll.verticalScrollBar().maximum() == 0          # nothing to scroll to
     bottom = w.height()
-    needed = [t.play_btn, t.did_btn, t.start_btn, t.end_btn, t.add_btn,
+    needed = [t.play_btn, t.rev_btn, t.speed_btn, t.seg_start_btn, t.prev_reach_btn,
+              t.next_reach_btn, t.seg_end_btn, t.did_btn, t.start_btn, t.end_btn, t.add_btn,
               t.needs_btn, t.save_btn, *t.out_buttons.values()]
     for b in needed:
         y = b.mapTo(w, b.rect().bottomLeft()).y()
@@ -285,3 +286,105 @@ def test_the_view_opens_zoomed_on_the_pillar_row_and_keeps_his_zoom(win, app, tm
     assert saved["view_portrait"]["zoom"] == pytest.approx(4.7 / 1.5, abs=0.01)
     t.needs_btn.click()                          # next pellet: his zoom again
     assert v.s == pytest.approx(4.7 / 1.5, abs=0.01)
+
+
+def test_hundred_steps_segment_ends_and_reach_jumps(win):
+    w, _ = win
+    t = w.triage
+    S = t.S
+    t.jump_edge("start")
+    assert t.cur == S["start_frame"]
+    t.step(100)
+    assert t.cur == min(S["end_frame"], S["start_frame"] + 100)
+    t.seg_end_btn.click()
+    assert t.cur == S["end_frame"]
+    t.step(-100)
+    assert t.cur == max(S["start_frame"], S["end_frame"] - 100)
+    t.outcome, t.selected = None, None           # no outcome yet: reaches can be chosen
+    # In time order, whatever the list's order: never backwards on "next".
+    S["reaches"] = list(reversed(S["reaches"]))  # a list not in time order
+    by_time = sorted(S["reaches"], key=lambda r: r["start"])
+    t.jump_edge("start")
+    seen = []
+    for _ in by_time:
+        before = t.cur
+        t.next_reach_btn.click()
+        start = {r["index"]: r["start"] for r in S["reaches"]}[t.selected]
+        assert t.cur > before and t.cur == start
+        seen.append(t.selected)
+    assert seen == [r["index"] for r in by_time]
+    last = t.cur
+    t.next_reach_btn.click()                     # none later: stays
+    assert t.cur == last
+    if len(by_time) > 1:
+        t.prev_reach_btn.click()
+        assert t.selected == by_time[-2]["index"] and t.cur == by_time[-2]["start"]
+
+
+def test_play_speeds_and_reverse_are_the_desktop_windows(win):
+    from pathlib import Path
+    w, _ = win
+    t = w.triage
+    desktop = (Path(window_mod.__file__).parents[1] / "causal_review_widget.py").read_text(
+        encoding="utf-8")
+    assert "for speed in [0.25, 0.5, 1, 2, 4, 8]" in desktop
+    assert window_mod.SPEEDS == (0.25, 0.5, 1, 2, 4, 8)
+    labels = []
+    for _ in window_mod.SPEEDS:
+        labels.append(t.speed_btn.text())
+        t.speed_btn.click()
+    assert labels == ["1x", "2x", "4x", "8x", "0.25x", "0.5x"] and t.speed == 1
+    t.speed_btn.click()                          # 2x
+    fps = t.S["fps"]
+    mid = (t.S["start_frame"] + t.S["end_frame"]) // 2
+    t.show_frame(mid)
+    t.rev_btn.click()
+    assert t.play_timer.isActive() and t.rev_btn.text() == "Pause"
+    assert t.play_timer.interval() == int(1000 / (fps * 2))
+    t._play_step()
+    assert t.cur == mid - 2                      # backwards, int(speed) frames a picture
+    t.play_btn.click()                           # either button stops a play
+    assert not t.play_timer.isActive() and t.rev_btn.text() == "Rev"
+    t.jump_edge("start")
+    t.toggle_play(-1)
+    t._play_step()                               # stops at the segment's first frame
+    assert not t.play_timer.isActive() and t.cur == t.S["start_frame"]
+
+
+def test_the_group_picker_offers_the_command_lines_groups(win, monkeypatch):
+    w, b = win
+    from mousereach.review import queue_groups
+    monkeypatch.setattr(queue_groups, "shortcut_groups", lambda: ["ABC", "XYZ"])
+    choices = window_mod.group_choices()
+    assert choices[0][1] is None and [v for _, v in choices[1:]] == ["ABC", "XYZ"]
+    own = sorted(queue_groups.group_labels(b.name))[0]     # a group this video is in
+    p = window_mod.GroupPicker(choices, None, w.session.pending_dir, w)
+    p.choose("XYZ")                              # no XYZ video here: refused
+    assert not p.picked and "no XYZ videos" in p.why.text()
+    p.choose(own)
+    assert p.picked and p.chosen == own
+    w.set_group("XYZ")
+    assert review_claims.holder(b) is None       # the open video was let go
+    assert w.triage.S["done"] and "XYZ" in w.triage.sugg.text()
+    assert w.group_btn.text() == "Group: XYZ"
+    w.set_group(own)
+    assert w.triage.S["segment_num"] == 1 and review_claims.holder(b) == review_claims.who()
+    w.set_group(None)
+    assert w.group_btn.text() == "Group: all" and w.session.group is None
+
+
+def test_started_without_a_group_it_asks_first(app, tmp_path, monkeypatch):
+    queue = point_roots_at(tmp_path, monkeypatch)
+    freeze_clock_and_name(monkeypatch)
+    monkeypatch.setattr(window_mod, "LAYOUT_FILE", tmp_path / "phone_triage_layout.json")
+    make_bundle(queue)
+    asked = []
+    monkeypatch.setattr(PhoneTriageWindow, "choose_group", lambda self: asked.append(1))
+    w = PhoneTriageWindow(TriageSession(queue), counts_path=tmp_path / "c.json",
+                          ask_group=True)
+    for _ in range(3):
+        app.processEvents()
+    assert asked and w.triage.S is None          # nothing opened before he chose
+    w.close()
+    src = __import__("inspect").getsource(window_mod.main)
+    assert "ask_group=group is None" in src      # only a start without --group asks

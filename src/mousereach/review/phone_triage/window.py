@@ -15,11 +15,15 @@ Frames are the window's reader's frames, by number (frames.FrameSource).
 Layout, portrait: the video on top (pinch, the wheel or the + / - buttons to
 zoom; drag with one finger or the mouse while zoomed; double-tap or "1x" to
 reset), then the frame number, pellet n of N and the suggestion; -10, -1,
-Play, +1, +10; the reach list (tap: jump to it and select it), "This one did
-it", "Start here" / "End here", "+" (add a reach the detector missed); the
-outcome buttons; notes; "Needs desktop" and "Save + Next" always at the
-bottom. Landscape: the video on the left, the controls in a strip on the
-right. A second tab, Progress, shows the pipeline dashboard's tab 1.
+Rev, Play, the speed (the desktop window's 0.25x to 8x), +1, +10; -100, the
+segment's first frame, the previous and next reach, its last frame, +100; the
+reach list (tap: jump to it and select it), "This one did it", "Start here" /
+"End here", "+" (add a reach the detector missed); the outcome buttons;
+notes; "Needs desktop" and "Save + Next" always at the bottom. Landscape: the
+video on the left, the controls in a strip on the right. A second tab,
+Progress, shows the pipeline dashboard's tab 1. Beside Close, "Group" picks
+which videos are offered, with the command line's --group choices (asked
+first when the window is started without one).
 """
 from __future__ import annotations
 
@@ -33,8 +37,9 @@ from typing import Optional
 
 from qtpy.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from qtpy.QtGui import QPainter, QPixmap
-from qtpy.QtWidgets import (QAbstractItemView, QApplication, QGridLayout,
-                            QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+from qtpy.QtWidgets import (QAbstractItemView, QApplication, QDialog, QGridLayout,
+                            QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                            QListWidgetItem, QMessageBox,
                             QPinchGesture, QPlainTextEdit, QPushButton, QScrollArea,
                             QScroller, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
@@ -85,6 +90,14 @@ HANDLE_PX = 34          # thick enough to grab with a finger through Remote Desk
 # onto the pillar row (where the pellets are; the cameras frame it alike).
 DEFAULT_PORTRAIT_SHARE = 0.21
 DEFAULT_VIEW = {"zoom": 4.7, "fx": 0.35, "fy": 0.82}
+# The desktop review window's play speeds (causal_review_widget, keys 1-6),
+# played by its rule: a picture every 1000 / (fps x speed) ms, int(speed)
+# frames at a time.
+SPEEDS = (0.25, 0.5, 1, 2, 4, 8)
+
+
+def speed_label(s) -> str:
+    return "%gx" % s
 
 
 def read_layout() -> dict:
@@ -287,6 +300,7 @@ class TriagePanel(QWidget):
         self.causal = None       # {"index": i} | {"typed": [s, e]} | None
         self.bounds = None       # {"start", "end"} for the causal reach
         self.outcome = None
+        self.speed, self.direction = 1, 1
         self.play_timer = QTimer(self)
         self.play_timer.timeout.connect(self._play_step)
         self._build()
@@ -348,11 +362,28 @@ class TriagePanel(QWidget):
         steps = QHBoxLayout()
         for text, d in (("-10", -10), ("-1", -1)):
             steps.addWidget(self._button(text, lambda _=False, d=d: self.step(d)))
-        self.play_btn = self._button("Play", self.toggle_play)
-        steps.addWidget(self.play_btn)
+        self.rev_btn = self._button("Rev", lambda: self.toggle_play(-1))
+        self.play_btn = self._button("Play", lambda: self.toggle_play(1))
+        self.speed_btn = self._button(speed_label(self.speed), self.cycle_speed)
+        self.speed_btn.setToolTip("Play speed: tap for the next one")
+        for b in (self.rev_btn, self.play_btn, self.speed_btn):
+            steps.addWidget(b)
         for text, d in (("+1", 1), ("+10", 10)):
             steps.addWidget(self._button(text, lambda _=False, d=d: self.step(d)))
         col.addLayout(steps)
+        jumps = QHBoxLayout()
+        jumps.addWidget(self._button("-100", lambda: self.step(-100)))
+        self.seg_start_btn = self._button("|<", lambda: self.jump_edge("start"))
+        self.seg_start_btn.setToolTip("First frame of this pellet's segment")
+        self.prev_reach_btn = self._button("< Reach", lambda: self.jump_reach(-1))
+        self.next_reach_btn = self._button("Reach >", lambda: self.jump_reach(1))
+        self.seg_end_btn = self._button(">|", lambda: self.jump_edge("end"))
+        self.seg_end_btn.setToolTip("Last frame of this pellet's segment")
+        for b in (self.seg_start_btn, self.prev_reach_btn, self.next_reach_btn,
+                  self.seg_end_btn):
+            jumps.addWidget(b)
+        jumps.addWidget(self._button("+100", lambda: self.step(100)))
+        col.addLayout(jumps)
         self.reach_list = QListWidget()
         self.reach_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.reach_list.itemClicked.connect(self._reach_tapped)
@@ -536,22 +567,67 @@ class TriagePanel(QWidget):
         self.stop()
         self.show_frame(self.cur + d)
 
-    def toggle_play(self):
+    def toggle_play(self, direction: int = 1):
+        """Play forward (1) or backward (-1) at the chosen speed; either button
+        stops a play, as in the desktop window."""
         if self.play_timer.isActive():
             self.stop()
             return
-        self.play_btn.setText("Pause")
-        self.play_timer.start(int(1000 / (self.S.get("fps") or 60.0)))
+        if not self.S or self.S.get("done"):
+            return
+        self.direction = direction
+        (self.play_btn if direction > 0 else self.rev_btn).setText("Pause")
+        self._start_timer()
+
+    def _start_timer(self):
+        fps = self.S.get("fps") or 60.0
+        self.play_timer.start(max(1, int(1000 / (fps * self.speed))))
+
+    def cycle_speed(self):
+        self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
+        self.speed_btn.setText(speed_label(self.speed))
+        if self.play_timer.isActive():
+            self._start_timer()
 
     def stop(self):
         self.play_timer.stop()
         self.play_btn.setText("Play")
+        self.rev_btn.setText("Rev")
 
     def _play_step(self):
-        if not self.S or self.cur >= self.S["end_frame"]:
+        S = self.S
+        if not S or (self.direction > 0 and self.cur >= S["end_frame"]) or (
+                self.direction < 0 and self.cur <= S["start_frame"]):
             self.stop()
             return
-        self.show_frame(self.cur + 1)
+        self.show_frame(self.cur + self.direction * max(1, int(self.speed)))
+
+    def jump_edge(self, which: str):
+        """To the first or the last frame of the pellet's segment."""
+        if self.S and not self.S.get("done"):
+            self.step(self.S["start_frame" if which == "start" else "end_frame"] - self.cur)
+
+    def jump_reach(self, d: int):
+        """To the first frame of the reach starting before (-1) or after (1)
+        the frame on screen, in time order (never backwards on "next"),
+        selecting it as a tap would. No such reach: nothing moves."""
+        if not self.S or self.S.get("done") or not self.S["reaches"]:
+            return
+        reaches = sorted(self.S["reaches"], key=lambda r: (r["start"], r["index"]))
+        if d > 0:
+            later = [r for r in reaches if r["start"] > self.cur]
+            r = later[0] if later else None
+        else:
+            earlier = [r for r in reaches if r["start"] < self.cur]
+            r = earlier[-1] if earlier else None
+        if r is None:
+            return
+        key = r["index"]
+        self.stop()
+        if not self._no_reach():             # untouched: reaches are not chosen
+            self.selected = key
+        self.show_frame(r["start"])
+        self._render_reaches()
 
     # --- reaches -------------------------------------------------------------
     def _reach_frames(self, c):
@@ -594,6 +670,7 @@ class TriagePanel(QWidget):
             lst.addItem(item)
             if self.selected == key:
                 item.setSelected(True)
+                lst.scrollToItem(item)
         self.did_btn.setEnabled(not off and self.selected not in (None, "none"))
         for b in (self.start_btn, self.end_btn, self.add_btn):
             b.setEnabled(not off)
@@ -728,10 +805,67 @@ class TriagePanel(QWidget):
         self.resume_btn.setEnabled(True)
 
 
-class PhoneTriageWindow(QTabWidget):
-    """The window: Triage | Progress."""
+def group_choices():
+    """The command line's choices: no group (every video, in the lab's order)
+    and the group shortcuts it offers (queue_groups.shortcut_groups). Any other
+    name --group takes is typed into the picker."""
+    from mousereach.review.queue_groups import shortcut_groups
+    return [("All videos (the lab's order)", None)] + [(n, n) for n in shortcut_groups()]
 
-    def __init__(self, session: TriageSession, counts_path=None):
+
+class GroupPicker(QDialog):
+    """Which videos to triage: tap a group, or type any name --group takes.
+    A name with no video in the queue is refused, as on the command line."""
+
+    def __init__(self, choices, current, queue, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Which videos?")
+        self.queue = Path(queue)
+        self.picked, self.chosen = False, None
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Triage which videos?"))
+        self.list = QListWidget()
+        finger_scroll(self.list)
+        for label, value in choices:
+            item = QListWidgetItem(label)
+            item.setData(Qt.UserRole, value)
+            self.list.addItem(item)
+            if (value or "").upper() == (current or "").upper():
+                item.setSelected(True)
+        self.list.itemClicked.connect(lambda it: self.choose(it.data(Qt.UserRole)))
+        lay.addWidget(self.list, 1)
+        typed = QHBoxLayout()
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Other group: project or cohort name")
+        typed.addWidget(self.name, 1)
+        go = QPushButton("Open")
+        go.clicked.connect(lambda: self.choose(self.name.text()))
+        typed.addWidget(go)
+        lay.addLayout(typed)
+        self.why = QLabel("")
+        self.why.setObjectName("note")
+        self.why.setWordWrap(True)
+        lay.addWidget(self.why)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        lay.addWidget(cancel)
+
+    def choose(self, name):
+        name = (name or "").strip() or None
+        if name is not None:
+            from mousereach.review.queue_groups import (count_in_group,
+                                                        no_group_videos_message)
+            if count_in_group(self.queue, name) == 0:
+                self.why.setText(no_group_videos_message(name, self.queue))
+                return
+        self.picked, self.chosen = True, name
+        self.accept()
+
+
+class PhoneTriageWindow(QTabWidget):
+    """The window: Triage | Progress, with Group and Close beside the tabs."""
+
+    def __init__(self, session: TriageSession, counts_path=None, ask_group=False):
         super().__init__()
         from .progress import ProgressPanel
         self.setWindowTitle("Phone Triage")
@@ -742,16 +876,45 @@ class PhoneTriageWindow(QTabWidget):
         self.addTab(self.triage, "Triage")
         self.progress = ProgressPanel(counts_path)
         self.addTab(self.progress, "Progress")
+        corner = QWidget()
+        row = QHBoxLayout(corner)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.group_btn = QPushButton(self._group_text())
+        self.group_btn.clicked.connect(self.choose_group)
         close = QPushButton("Close")
-        close.setStyleSheet("min-height: 32px;")
         close.clicked.connect(self.close)
-        self.setCornerWidget(close, Qt.TopRightCorner)
+        for b in (self.group_btn, close):
+            b.setStyleSheet("min-height: 32px;")
+            row.addWidget(b)
+        self.setCornerWidget(corner, Qt.TopRightCorner)
         self.last_input = time.time()
         QApplication.instance().installEventFilter(self)
         self.idle_timer = QTimer(self)
         self.idle_timer.timeout.connect(self.idle_check)
         self.idle_timer.start(30 * 1000)
-        QTimer.singleShot(0, self.triage.load)
+        # Started without a group (a desktop shortcut passes none): ask first.
+        QTimer.singleShot(0, self.choose_group if ask_group else self.triage.load)
+
+    def _group_text(self):
+        return "Group: %s" % (self.session.group or "all")
+
+    def choose_group(self):
+        """The group picker; cancelled at the start, every video is offered."""
+        dlg = GroupPicker(group_choices(), self.session.group,
+                          self.session.pending_dir, self)
+        dlg.resize(int(self.width() * 0.9), int(self.height() * 0.6))
+        if dlg.exec_() and dlg.picked:
+            self.set_group(dlg.chosen)
+        elif self.triage.S is None and self.triage.resume_btn.isHidden():
+            self.triage.load()
+
+    def set_group(self, group):
+        """Offer only ``group``'s videos (None: all); the open video is let go."""
+        self.triage.stop()
+        self.session.set_group(group)
+        self.group_btn.setText(self._group_text())
+        self.setCurrentIndex(0)
+        self.triage.load()
 
     def eventFilter(self, obj, e):
         if e.type() in _INPUT:
@@ -830,8 +993,9 @@ def main(argv=None) -> int:
         print("Triage queue folder not found: %s" % args.pending_dir)
         return 1
     app = QApplication.instance() or QApplication(sys.argv)
-    win = PhoneTriageWindow(TriageSession(Path(args.pending_dir),
-                                          group=getattr(args, "group", None)))
+    group = getattr(args, "group", None)
+    win = PhoneTriageWindow(TriageSession(Path(args.pending_dir), group=group),
+                            ask_group=group is None)
     if args.windowed:
         win.resize(400, 840)
         win.show()

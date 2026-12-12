@@ -114,6 +114,13 @@ class TriageSession:
                 return True
         return False
 
+    def set_group(self, group: Optional[str]) -> None:
+        """Offer only ``group``'s videos from now on (None: all of them, in the
+        lab's order). The open video is let go like any other video left."""
+        with self.lock:
+            self.release()
+            self.group = (group or "").strip() or None
+
     def _pool(self) -> List[Path]:
         """The queue folder's bundles by name (the window lists the folder the
         same way: _review_pool_paths_unfiltered), narrowed to the group."""
@@ -254,7 +261,9 @@ class TriageSession:
         with self.lock:
             if not self.ensure_video():
                 return {"done": True,
-                        "message": "Nothing left to triage in this queue."}
+                        "message": ("No %s videos left to triage in this queue." % self.group
+                                    if self.group else
+                                    "Nothing left to triage in this queue.")}
             self._keep_claim()
             seg = self.current_segment()
             cand_ids = self._cand_ids(seg)
