@@ -398,7 +398,7 @@ class TriagePanel(QWidget):
         top.addLayout(cols, 1)
         self.reach_list = QListWidget()
         self.reach_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.reach_list.itemClicked.connect(self._reach_clicked)
+        self.reach_list.itemClicked.connect(self._reach_tapped)
         # A double tap arrives as a mouse double-click. Read from the event
         # itself: the first tap rebuilds the list, which makes Qt's own
         # itemDoubleClicked never fire.
@@ -701,19 +701,8 @@ class TriagePanel(QWidget):
         self.bounds_label.setText("Causal reach frames: %d to %d%s" % (
             f["start"], f["end"], " (added)" if self.causal.get("typed") else ""))
 
-    def _reach_clicked(self, item):
-        """A tap from Qt: acted on once the click is over, because the tap
-        rebuilds the list, and deleting the tapped row inside Qt's own click
-        handling can crash the window."""
-        key = item.data(Qt.UserRole)
-        QTimer.singleShot(0, lambda: self._tap(key))
-
     def _reach_tapped(self, item):
-        self._tap(item.data(Qt.UserRole))
-
-    def _tap(self, key):
-        if not self.S or self.S.get("done"):
-            return
+        key = item.data(Qt.UserRole)
         if self._no_reach() and key != "none":
             return
         self.stop()
