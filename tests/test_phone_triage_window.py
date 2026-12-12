@@ -232,7 +232,7 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     for b in video + reach + outs + finish:
         x, y, bw, bh = box(b)
         assert x >= lst_x + lst_w, b.text()
-        assert bh >= 0.35 * bw or b is t.save_btn, b.text()  # tall for a thumb
+        assert bh >= 70, b.text()                            # a touch minimum
     # Grouped by kind, top to bottom; the most used lowest, under the thumb.
     low = lambda bs: max(box(b)[1] + box(b)[3] for b in bs)
     high = lambda bs: min(box(b)[1] for b in bs)
@@ -242,6 +242,42 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     assert box(t.back100_btn)[0] < box(t.play_btn)[0]          # -100 left, Play right
     assert box(t.reseg_btn)[0] < box(t.notes)[0]               # resegment left, notes right
     assert w.height() - low([t.save_btn]) < 60                 # at the very bottom
+
+
+def test_his_phone_fits_without_scrolling_the_controls(win, app, monkeypatch):
+    """His phone: 923 x 1950 free above the taskbar, his saved split 0.237, a
+    pellet whose algorithm line wraps. Nothing scrolls but the reach list; if
+    the controls need more, the video gives way, never the controls."""
+    w, _ = win
+    t = w.triage
+    real = w.session.state
+
+    def long_reason():
+        st = real()
+        if not st.get("done"):
+            st["flag_reason"] = ("pellet track lost for 40 frames near the pillar; "
+                                 "outcome step could not settle it; bench score disagrees")
+            st["earlier"] = st.get("earlier") or {"note": "an earlier answer"}
+        return st
+
+    monkeypatch.setattr(w.session, "state", long_reason)
+    t.layout_saved["portrait"] = 0.237
+    w.resize(923, 1950)
+    t.load()                                     # the split is fitted after a load too
+    for _ in range(5):
+        app.processEvents()
+    assert t.scroll.verticalScrollBar().maximum() == 0
+    bottom = t.save_btn.mapTo(w, t.save_btn.rect().bottomLeft()).y()
+    assert bottom <= w.height()
+    assert t.info.mapTo(w, t.info.rect().topLeft()).y() > t.view.mapTo(w, t.view.rect().bottomLeft()).y()
+    assert abs(t.view.height() / (w.height() - window_mod.HANDLE_PX) - 0.237) < 0.03
+    assert t.save_btn.height() > t.reseg_btn.height()          # Save + Next the tall one
+    assert t.reseg_btn.height() >= 70 and t.notes.height() >= 70
+    w.resize(923, 1100)                          # far too short for his split
+    for _ in range(5):
+        app.processEvents()
+    assert t.scroll.verticalScrollBar().maximum() == 0          # the video gave way
+    assert t.view.height() < 0.237 * 1100
 
 
 def test_an_earlier_answer_is_one_tap_away_not_on_screen(win, monkeypatch):
@@ -272,7 +308,7 @@ def test_the_divider_shrinks_the_video_never_the_controls_and_is_remembered(win,
     t = w.triage
     w.resize(923, 2000)
     app.processEvents()
-    assert t.split.handleWidth() >= 30
+    assert t.split.handleWidth() >= 20        # thin, still a finger-wide grip
     full = t.view.height()
     handle = t.split.handle(1)                   # dragged as a mouse, as Remote Desktop sends it
     from qtpy.QtCore import QEvent, QPointF

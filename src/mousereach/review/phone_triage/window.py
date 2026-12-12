@@ -14,7 +14,8 @@ Frames are the window's reader's frames, by number (frames.FrameSource).
 
 Layout, portrait: the video on top (pinch, the wheel or the + / - buttons to
 zoom; drag with one finger or the mouse while zoomed; double-tap or "1x" to
-reset), then "Segment k" large with its frames and the frame on screen, and
+reset), then "Segment k" large with its frames, the frame on screen and the
+video's name, and
 the suggestion. Below that two columns, for a phone held in the right hand:
 the reach list on the left (tap: jump to it and select it; double tap: "This
 one did it"), and on the right every button in a grid of two columns, grouped
@@ -73,7 +74,8 @@ QPushButton#plus {{ font-size: {p}px; font-weight: bold; }}
 QPushButton#earlier {{ min-height: 30px; border: none; background: transparent;
                       color: #4fb3ff; text-decoration: underline; text-align: left; }}
 QPushButton:checked {{ background: #007acc; color: white; font-weight: bold; }}
-QPushButton#save {{ background: #2d5016; color: white; font-weight: bold; }}
+QPushButton#save {{ background: #2d5016; color: white; font-weight: bold;
+                   min-height: {s}px; }}
 QPushButton#needs {{ background: #6b5230; color: white; }}
 QPushButton#zoom {{ min-height: 44px; min-width: 44px; font-size: 22px; font-weight: bold;
                    background: rgba(30,30,34,200); color: white; border-radius: 22px;
@@ -92,7 +94,7 @@ QPlainTextEdit {{ background: #1b1d22; border: 1px solid #6a7380; color: #f0f1f2
 # own settings folder, outside the code. {"portrait": share, "landscape": share},
 # the video's share of the window.
 LAYOUT_FILE = Path.home() / ".mousereach" / "phone_triage_layout.json"
-HANDLE_PX = 34          # thick enough to grab with a finger through Remote Desktop
+HANDLE_PX = 24          # thin, still wide enough to grab with a finger
 # With nothing saved: the video takes this share of a portrait window, zoomed
 # onto the pillar row (where the pellets are; the cameras frame it alike).
 DEFAULT_PORTRAIT_SHARE = 0.21
@@ -130,7 +132,8 @@ def save_layout(layout: dict) -> None:
 def style(f: int) -> str:
     """The window's own sizes for a base text size of ``f`` pixels."""
     return STYLE.format(f=f, f2=f - 2, f3=f - 3, b=round(f * 2.6), r=round(f * 2.5),
-                        g=grid_button_px(f), p=2 * f)
+                        g=grid_button_px(f), p=2 * f,
+                        s=round(grid_button_px(f) * 1.6))   # Save + Next: the tall one
 
 
 def grid_cell(b):
@@ -141,8 +144,9 @@ def grid_cell(b):
 
 
 def grid_button_px(f: int) -> int:
-    """The least height of a right-hand button: tall, near square, for a thumb."""
-    return round(f * 3.6)
+    """The least height of a right-hand button, a touch minimum; the buttons
+    grow into whatever height the screen has left."""
+    return max(70, round(f * 2.9))
 
 
 def text_size(w: int, h: int) -> int:
@@ -374,12 +378,17 @@ class TriagePanel(QWidget):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(4)
         top.addWidget(self.header)
-        self.video_label = QLabel("")
-        self.video_label.setObjectName("dim")
-        col.addWidget(self.video_label)
+        # One line: "Segment k" and its frames, the video's name small at the right.
+        line = QHBoxLayout()
+        line.setSpacing(8)
         self.info = QLabel("")
         self.info.setWordWrap(True)
-        col.addWidget(self.info)
+        line.addWidget(self.info, 1)
+        self.video_label = QLabel("")
+        self.video_label.setObjectName("dim")
+        self.video_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        line.addWidget(self.video_label)
+        col.addLayout(line)
         self.sugg = QLabel("")
         self.sugg.setWordWrap(True)
         self.sugg.setObjectName("note")
@@ -476,8 +485,20 @@ class TriagePanel(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setWidget(inner)
         finger_scroll(self.scroll)
+        self.scroll.verticalScrollBar().rangeChanged.connect(self._overflow)
         side.addWidget(self.scroll, 1)
         self.split.addWidget(self.side)
+
+    def _overflow(self, _low, high):
+        """Portrait: the controls never scroll while the video can give way.
+        Whatever they overflow by comes off the video (down to 80 px)."""
+        if high <= 0 or self._shape() != "portrait":
+            return
+        video, side = self.split.sizes()
+        give = min(high, video - 80)
+        if give > 0:
+            self.side.setMinimumHeight(side + give)
+            self.split.setSizes([video - give, side + give])
 
     def resizeEvent(self, e):
         self.reflow()
@@ -499,9 +520,14 @@ class TriagePanel(QWidget):
             side = int(min(max(w * 0.44, 300), 460))
         else:
             self.split.setOrientation(Qt.Vertical)
-            need = (self.header.sizeHint().height()
-                    + max(self.right.sizeHint().height(), self.reach_list.minimumHeight())
-                    + 32)
+            # Wrapped text is measured at the real width, the buttons at their
+            # least height (they share whatever is left above that).
+            head = (self.header.heightForWidth(max(100, w - 24))
+                    if self.header.hasHeightForWidth() else -1)
+            if head < 0:
+                head = self.header.sizeHint().height()
+            need = (head + max(self.right.minimumSizeHint().height(),
+                               self.reach_list.minimumHeight()) + 28)
             self.side.setMinimumSize(0, need)
             total = h - HANDLE_PX
             side = max(need, total - int(w * 1.12))
@@ -595,6 +621,8 @@ class TriagePanel(QWidget):
         self._render_reaches()
         self.show_frame(st["opening_frame"])
         self.apply_view()
+        # A pellet brings its own outcome rows and text: fit again once laid out.
+        QTimer.singleShot(0, self.reflow)
 
     def show_earlier(self):
         """The earlier answer's details, only when asked for."""

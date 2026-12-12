@@ -64,13 +64,19 @@ stylesheet, with larger buttons and text on top of it for a phone screen.
 Triage, portrait: the video on top, then "Segment k" in large type (the
 desktop window's word for the tray position, the number to look at for a
 segmentation problem), its frames and the frame on screen in smaller type,
-and the algorithm's suggestion (its outcome call and the
+the video's name small at the right of that line, and below it the
+algorithm's suggestion (its outcome call and the
 reach it names, or the reach nearest the interaction when it named none).
 An earlier answer (one given before a re-cut) is not spelled out on screen: an
 "Earlier answer (tap)" line shows its details in a popup.
 In portrait everything needed to answer a pellet fits on one screen without
-scrolling: the controls take the height they need and the video the rest.
-Text and rows grow with the window's width so they read on a phone. A thick divider
+scrolling; only the reach list scrolls. The buttons shrink to a touch minimum
+(70 px tall) before anything else gives, and grow into any height left over.
+The split is fitted again whenever a pellet opens (its outcome rows and the
+algorithm line differ), and if the controls would still not fit, the video
+gets smaller, never the controls (the saved split is kept whenever it fits).
+Text and rows grow with the window's width so they read on a phone. A thin,
+finger-wide divider
 between the video and the controls is dragged (finger or mouse) to shrink the
 video; the controls never get less room than they need. The split is kept per
 shape (portrait, landscape) in `~/.mousereach/phone_triage_layout.json` of the
