@@ -78,19 +78,20 @@ login that runs the window, so the next session opens the same way. With
 nothing saved, the video takes about a fifth of a portrait window. The zoom
 and pan last used are kept the same way (per shape, as zoom plus the picture
 point at the centre) and applied to every new pellet and video; with nothing
-saved the view opens at 4.7x on the pillar row low in the frame. The reach
-list takes whatever height is left, so there is no empty area. Below the
-video:
+saved the view opens at 4.7x on the pillar row low in the frame.
 
-- step buttons: -10, -1, Rev, Play (each shows Pause while playing; either
-  stops), the speed (tap for the next: 0.25x, 0.5x, 1x, 2x, 4x, 8x, the
-  desktop window's speeds, played by its rule: a picture every
-  1000 / (fps x speed) ms, int(speed) frames at a time), +1, +10; under them
-  -100, |< (the segment's first frame), < Reach / Reach > (the first frame of
-  the reach starting before or after the frame on screen, in time order, not
-  the list's order; selected as a tap would select it),
-  >| (the segment's last frame), +100;
-- the reach list: "No reach" and every detected reach in the pellet's frames,
+Below the video and the segment line, two columns, laid out for a phone held
+in the right hand: the reach list on the left, and every button on the right
+in a grid of two columns of tall buttons, grouped under small headings and
+divider lines, top to bottom from least to most used, so the outcome buttons
+and "Save + Next" sit lowest, under the thumb. The buttons share the height
+left over, so there is no empty area.
+
+- Video: Play (shows Pause while playing; tap again to pause; always plays
+  at 0.25x, the desktop window's slowest speed, by its rule: one frame every
+  1000 / (fps x 0.25) ms), -100, -1, +1;
+- Reach: "This one did it", "+", "Start here", "End here" (below);
+- the reach list (left column): "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
   picker, at least three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
   did it" names it as the causal reach; double-tapping a reach (a mouse
@@ -99,12 +100,12 @@ video:
   (nothing on the "No reach" row or while the outcome takes no reach); "Start here" / "End here" set the
   causal reach's first or last frame to the frame on screen; "+" adds a reach
   the detector missed, starting at the frame on screen;
-- the outcome buttons: the window's choices (untouched, displaced in the
-  scoring area, displaced outside, retrieved, abnormal). Untouched clears the
-  reach, as in the window;
-- a one-line notes box (stored in the pellet's `notes` field, as the
-  window's Notes box);
-- "Send for resegmentation" and "Save + Next" (always visible at the bottom).
+- Outcome: the window's choices (untouched, displaced in the
+  scoring area, displaced outside, retrieved, abnormal), two to a row.
+  Untouched clears the reach, as in the window;
+- Finish: a small notes box (stored in the pellet's `notes` field, as the
+  window's Notes box) beside "Send for resegmentation", and "Save + Next"
+  across both columns at the very bottom.
 
 Landscape: the video on the left at the window's full height, the same
 controls in a strip on the right. The layout follows the window: resizing it
@@ -196,7 +197,7 @@ Each frame is decoded by number with the desktop window's own reader
 while the video is open, so the frame number on screen names exactly the
 picture shown: stepping, jumping to a reach and "Start here" land on that
 frame. The pellet's frames are decoded in the background as soon as it opens;
-Play (and Rev, backwards) shows them in order at the chosen speed. Only frames inside the
+Play shows them in order, one frame at a time at 0.25x. Only frames inside the
 pellet on screen are shown.
 
 ---
