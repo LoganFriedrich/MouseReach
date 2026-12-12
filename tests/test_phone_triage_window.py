@@ -356,7 +356,7 @@ def test_send_for_resegmentation_is_the_desktops_escalate(win, monkeypatch):
     from mousereach.watcher import review_gate
     from mousereach.review.phone_triage import session as session_mod
     assert not hasattr(t, "needs_btn")
-    assert t.reseg_btn.text().replace("\n", " ") == "Send for resegmentation"
+    assert t.reseg_btn.text() == "Resegment"
     # The desktop's own database opener and move, recorded (no live database).
     monkeypatch.setattr(desk.CausalReviewWidget, "_watcher_db_for_move",
                         staticmethod(lambda: ("DB", "")))

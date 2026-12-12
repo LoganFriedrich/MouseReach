@@ -21,7 +21,7 @@ the reach list on the left (tap: jump to it and select it; double tap: "This
 one did it"), and on the right every button in a grid of two columns, grouped
 top to bottom as Video (Play, which always plays at 0.25x, -100, -1, +1),
 Reach ("This one did it", "+" to add a reach the detector missed, "Start
-here", "End here"), Outcome, and Finish (notes, "Send for resegmentation",
+here", "End here"), Outcome, and Finish (notes, "Resegment",
 the desktop's Escalate, and "Save + Next" across the bottom), so the most
 used sit lowest, under the thumb. Landscape: the
 video on the left, the controls in a strip on the right. A second tab,
@@ -465,12 +465,12 @@ class TriagePanel(QWidget):
         # (c) outcomes
         self.outs = group("Outcome")
         self.out_buttons = {}
-        # (d) notes, send for resegmentation, save + next lowest
+        # (d) notes, Resegment, save + next lowest
         g = group("Finish")
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Notes (optional)")
         g.addWidget(self.notes, 0, 1)
-        self.reseg_btn = cell(g, self._button("Send for\nresegmentation",
+        self.reseg_btn = cell(g, self._button("Resegment",
                                               self.send_for_resegmentation, "needs"), 0, 0)
         self.reseg_btn.setToolTip(
             "The segment boundaries are wrong: saves what you answered and moves "
