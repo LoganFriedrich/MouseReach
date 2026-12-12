@@ -608,22 +608,25 @@ class TriagePanel(QWidget):
             self.step(self.S["start_frame" if which == "start" else "end_frame"] - self.cur)
 
     def jump_reach(self, d: int):
-        """To the first frame of the previous (-1) or next (1) reach in the
-        list, selecting it as a tap would."""
+        """To the first frame of the reach starting before (-1) or after (1)
+        the frame on screen, in time order (never backwards on "next"),
+        selecting it as a tap would. No such reach: nothing moves."""
         if not self.S or self.S.get("done") or not self.S["reaches"]:
             return
-        reaches = self.S["reaches"]
-        keys = [r["index"] for r in reaches]
-        if self.selected in keys:
-            i = keys.index(self.selected) + d
+        reaches = sorted(self.S["reaches"], key=lambda r: (r["start"], r["index"]))
+        if d > 0:
+            later = [r for r in reaches if r["start"] > self.cur]
+            r = later[0] if later else None
         else:
-            here = [k for k in keys if reaches[k]["start"] == self.cur]
-            i = keys.index(here[0]) + d if here else (0 if d > 0 else len(keys) - 1)
-        key = keys[max(0, min(len(keys) - 1, i))]
+            earlier = [r for r in reaches if r["start"] < self.cur]
+            r = earlier[-1] if earlier else None
+        if r is None:
+            return
+        key = r["index"]
         self.stop()
         if not self._no_reach():             # untouched: reaches are not chosen
             self.selected = key
-        self.show_frame(reaches[key]["start"])
+        self.show_frame(r["start"])
         self._render_reaches()
 
     # --- reaches -------------------------------------------------------------

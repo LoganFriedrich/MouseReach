@@ -301,16 +301,24 @@ def test_hundred_steps_segment_ends_and_reach_jumps(win):
     t.step(-100)
     assert t.cur == max(S["start_frame"], S["end_frame"] - 100)
     t.outcome, t.selected = None, None           # no outcome yet: reaches can be chosen
-    keys = [r["index"] for r in S["reaches"]]
-    t.next_reach_btn.click()                     # nothing selected: the first in the list
-    assert t.selected == keys[0] and t.cur == S["reaches"][keys[0]]["start"]
-    if len(keys) > 1:
+    # In time order, whatever the list's order: never backwards on "next".
+    S["reaches"] = list(reversed(S["reaches"]))  # a list not in time order
+    by_time = sorted(S["reaches"], key=lambda r: r["start"])
+    t.jump_edge("start")
+    seen = []
+    for _ in by_time:
+        before = t.cur
         t.next_reach_btn.click()
-        assert t.selected == keys[1] and t.cur == S["reaches"][keys[1]]["start"]
+        start = {r["index"]: r["start"] for r in S["reaches"]}[t.selected]
+        assert t.cur > before and t.cur == start
+        seen.append(t.selected)
+    assert seen == [r["index"] for r in by_time]
+    last = t.cur
+    t.next_reach_btn.click()                     # none later: stays
+    assert t.cur == last
+    if len(by_time) > 1:
         t.prev_reach_btn.click()
-        assert t.selected == keys[0]
-    t.prev_reach_btn.click()                     # the first stays the first
-    assert t.selected == keys[0]
+        assert t.selected == by_time[-2]["index"] and t.cur == by_time[-2]["start"]
 
 
 def test_play_speeds_and_reverse_are_the_desktop_windows(win):

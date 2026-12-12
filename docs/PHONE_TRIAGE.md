@@ -85,7 +85,8 @@ video:
   desktop window's speeds, played by its rule: a picture every
   1000 / (fps x speed) ms, int(speed) frames at a time), +1, +10; under them
   -100, |< (the segment's first frame), < Reach / Reach > (the first frame of
-  the previous or next reach in the list, selected as a tap would select it),
+  the reach starting before or after the frame on screen, in time order, not
+  the list's order; selected as a tap would select it),
   >| (the segment's last frame), +100;
 - the reach list: "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
