@@ -321,6 +321,45 @@ def test_hundred_steps_segment_ends_and_reach_jumps(win):
         assert t.selected == by_time[-2]["index"] and t.cur == by_time[-2]["start"]
 
 
+def test_double_tap_marks_and_unmarks_the_reach_that_did_it(win, app):
+    from qtpy.QtTest import QTest
+    w, _ = win
+    t = w.triage
+    w.resize(923, 2000)
+    app.processEvents()
+    t.outcome, t.causal, t.bounds, t.selected = None, None, None, None
+    t._render_reaches()
+
+    def row(key):
+        lst = t.reach_list
+        return next(lst.item(i) for i in range(lst.count())
+                    if lst.item(i).data(Qt.UserRole) == key)
+
+    def double_tap(key):                         # as Remote Desktop sends it: a double-click
+        lst = t.reach_list
+        lst.scrollToItem(row(key))
+        app.processEvents()
+        at = lst.visualItemRect(row(key)).center()
+        QTest.mouseClick(lst.viewport(), Qt.LeftButton, Qt.NoModifier, at)   # first tap:
+        app.processEvents()                                                  # list rebuilt
+        QTest.mouseDClick(lst.viewport(), Qt.LeftButton, Qt.NoModifier, at)
+        app.processEvents()
+
+    double_tap(0)
+    assert t.causal == {"index": 0} and t.selected == 0
+    assert t.bounds == {"start": t.S["reaches"][0]["start"], "end": t.S["reaches"][0]["end"]}
+    assert "DID IT" in row(0).text()
+    double_tap(0)                                # the marked one again: unmarked
+    assert t.causal is None and t.bounds is None
+    assert t.bounds_label.text() == "No reach named."
+    assert "DID IT" not in row(0).text()
+    double_tap("none")                           # the "No reach" row: no change
+    assert t.causal is None
+    t.pick_outcome("untouched")                  # an outcome with no reach: nothing
+    t._reach_double_tapped(row(0))
+    assert t.causal is None
+
+
 def test_play_speeds_and_reverse_are_the_desktop_windows(win):
     from pathlib import Path
     w, _ = win
