@@ -110,7 +110,7 @@ left over, so there is no empty area.
   scoring area, displaced outside, retrieved, abnormal), two to a row.
   Untouched clears the reach, as in the window;
 - Finish: a small notes box (stored in the pellet's `notes` field, as the
-  window's Notes box) beside "Send for resegmentation", and "Save + Next"
+  window's Notes box) beside "Resegment", and "Save + Next"
   across both columns at the very bottom.
 
 Landscape: the video on the left at the window's full height, the same
@@ -135,7 +135,7 @@ sheet both disagree) asks the same question with "Take another look" and
 "Keep my answer". An answer the window refuses (a reach outside the pellet) is
 refused with the window's words and nothing is saved.
 
-"Send for resegmentation" is the desktop triage window's "Escalate: bad
+"Resegment" is the desktop triage window's "Escalate: bad
 segmentation -> re-segmentation", by the desktop's own functions: what is
 picked on screen (an outcome, or a note) is saved first, as the desktop saves
 before it moves, and "Take another look" stops it with nothing moved; the

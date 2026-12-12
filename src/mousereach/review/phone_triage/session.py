@@ -43,8 +43,8 @@ CLAIM_TOUCH_EVERY_S = 60
 NOT_RECORDED_TEXT = (
     "Nothing was recorded for this pellet.\n\nIf what you see really happens "
     "to a different pellet than the one shown, the cuts are wrong here: do not "
-    "answer -- write what you saw in the notes and press \"Send for "
-    "resegmentation\". Otherwise choose a reach inside this pellet's frames.")
+    "answer -- write what you saw in the notes and press \"Resegment\". "
+    "Otherwise choose a reach inside this pellet's frames.")
 
 
 class PhoneTriageError(Exception):
