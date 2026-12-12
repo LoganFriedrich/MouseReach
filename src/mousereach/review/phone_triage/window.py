@@ -14,12 +14,14 @@ Frames are the window's reader's frames, by number (frames.FrameSource).
 
 Layout, portrait: the video on top (pinch, the wheel or the + / - buttons to
 zoom; drag with one finger or the mouse while zoomed; double-tap or "1x" to
-reset), then the frame number, pellet n of N and the suggestion; -10, -1,
+reset), then "Segment k" large with its frames and the frame on screen, and
+the suggestion; -10, -1,
 Rev, Play, the speed (the desktop window's 0.25x to 8x), +1, +10; -100, the
 segment's first frame, the previous and next reach, its last frame, +100; the
 reach list (tap: jump to it and select it), "This one did it", "Start here" /
 "End here", "+" (add a reach the detector missed); the outcome buttons;
-notes; "Needs desktop" and "Save + Next" always at the bottom. Landscape: the
+notes; "Send for resegmentation" (the desktop's Escalate) and "Save + Next"
+always at the bottom. Landscape: the
 video on the left, the controls in a strip on the right. A second tab,
 Progress, shows the pipeline dashboard's tab 1. Beside Close, "Group" picks
 which videos are offered, with the command line's --group choices (asked
@@ -308,6 +310,7 @@ class TriagePanel(QWidget):
 
     def set_text_size(self, f: int):
         """Rows that are sized in code follow the text size."""
+        self._f = f
         row = round(f * 2.5)
         self.reach_list.setMinimumHeight(3 * row + 8)   # at least three rows
         self.notes.setFixedHeight(round(f * 2.6))
@@ -422,9 +425,14 @@ class TriagePanel(QWidget):
         finger_scroll(self.scroll)
         side.addWidget(self.scroll, 1)
         final = QHBoxLayout()
-        self.needs_btn = self._button("Needs desktop", self.needs_desktop, "needs")
+        self.reseg_btn = self._button("Send for resegmentation",
+                                      self.send_for_resegmentation, "needs")
+        self.reseg_btn.setToolTip(
+            "The segment boundaries are wrong: saves what you answered and moves "
+            "the whole video to the re-segmentation queue (the desktop's Escalate). "
+            "Put what you saw in the notes first: it becomes the routing reason.")
         self.save_btn = self._button("Save + Next", lambda: self.save(False), "save")
-        final.addWidget(self.needs_btn, 1)
+        final.addWidget(self.reseg_btn, 1)
         final.addWidget(self.save_btn, 2)
         side.addLayout(final)
         self.split.addWidget(self.side)
@@ -561,10 +569,13 @@ class TriagePanel(QWidget):
             self._let_go()
             return
         self.cur = n
-        self.info.setText("Frame <b>%d</b> &nbsp; Pellet <b>%d of %d</b> &nbsp; seg #%d (%d-%d)"
-                          % (n, self.S["pellet_index"], self.S["pellet_count"],
-                             self.S["segment_num"], self.S["start_frame"],
-                             self.S["end_frame"]))
+        # The segment is the one number to read (the tray position to look at
+        # for a segmentation problem); the desktop window's word, "Segment".
+        self.info.setText(
+            "<span style='font-size:%dpx; font-weight:bold'>Segment %d</span>"
+            " &nbsp; frames %d-%d &nbsp; on screen <b>%d</b>"
+            % (round(self._f * 1.7), self.S["segment_num"], self.S["start_frame"],
+               self.S["end_frame"], n))
         self._render_bounds()
 
     def step(self, d: int):
@@ -800,6 +811,12 @@ class TriagePanel(QWidget):
                              "stays in the queue.",
                              [("Pick one", False), ("Save as open", True)]):
                 return
+        if self._record(keep, advance=True):
+            self.load()
+
+    def _record(self, keep: bool, advance: bool) -> bool:
+        """Save the pellet on screen as picked; False when nothing was saved
+        (refused, or "Take another look")."""
         no = self._no_reach() or not self.causal
         reach = None if no else ({"typed": list(self.causal["typed"])}
                                  if self.causal.get("typed")
@@ -807,25 +824,37 @@ class TriagePanel(QWidget):
         bounds = None if no else (self.bounds or self._reach_frames(self.causal))
         try:
             r = self.session.answer(self.S["segment_num"], self.outcome, reach, bounds,
-                                    self.notes.toPlainText(), keep)
+                                    self.notes.toPlainText(), keep, advance=advance)
         except PhoneTriageError as e:
             self._tell(str(e))
-            return
+            return False
         if r.get("ask"):
             if self._ask(r["ask"], [("Take another look", False), ("Keep my answer", True)]):
-                self.save(True)
-            return
+                return self._record(True, advance)
+            return False
         for w in r.get("warnings") or []:
             self._tell(w)
-        self.load()
+        return True
 
-    def needs_desktop(self):
+    def send_for_resegmentation(self):
+        """The desktop's "Escalate: bad segmentation": what is answered on
+        screen is saved first, as the desktop saves before it moves (and a
+        "Take another look" stops it, nothing moved); then the whole video
+        goes to the re-segmentation queue with the notes as the reason, and
+        the next video opens. No extra question: the desktop asks none."""
         if not self.S or self.S.get("done"):
             return
+        self.stop()
+        note = self.notes.toPlainText().strip()
+        if (self.outcome or note) and not self._record(False, advance=False):
+            return
         try:
-            self.session.needs_desktop(self.S["segment_num"])
+            r = self.session.send_for_resegmentation(note)
         except PhoneTriageError as e:
             self._tell(str(e))
+            self.load()
+            return
+        self._tell(r["message"])
         self.load()
 
     def _let_go(self):

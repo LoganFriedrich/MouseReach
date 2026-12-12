@@ -12,6 +12,7 @@ tmp_path with invented ids; no count reads a real pipeline folder.
 """
 import json
 import threading
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -48,6 +49,12 @@ def win(app, tmp_path, monkeypatch):
     w.close()
 
 
+def _next_pellet(w):
+    """Leave the pellet open and show the next (the session's skip)."""
+    w.session.needs_desktop(w.triage.S["segment_num"])
+    w.triage.load()
+
+
 def _shown_value(view):
     img = view.pix.toImage().convertToFormat(24)      # QImage.Format_Grayscale8
     ptr = img.constBits()
@@ -61,7 +68,7 @@ def test_the_window_claims_the_video_and_shows_the_frame_it_names(win, app):
     t = w.triage
     assert review_claims.holder(b) == review_claims.who()
     assert t.S["segment_num"] == 1 and t.cur == t.S["opening_frame"]
-    assert "Pellet <b>1 of 2</b>" in t.info.text()
+    assert "Segment 1</span>" in t.info.text() and "Pellet" not in t.info.text()
     for d in (1, 10, -1):
         before = t.cur
         t.step(d)
@@ -191,7 +198,7 @@ def test_the_next_pellet_leaves_only_its_own_outcome_buttons(win):
     w, _ = win
     t = w.triage
     old = list(t.out_buttons.values())
-    t.needs_btn.click()                          # next pellet: buttons rebuilt
+    _next_pellet(w)                              # next pellet: buttons rebuilt
     inner = t.scroll.widget()
     assert all(b.isHidden() for b in old)        # none left drawn over the controls
     assert not set(old) & set(inner.findChildren(QPushButton))
@@ -206,7 +213,7 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     bottom = w.height()
     needed = [t.play_btn, t.rev_btn, t.speed_btn, t.seg_start_btn, t.prev_reach_btn,
               t.next_reach_btn, t.seg_end_btn, t.did_btn, t.start_btn, t.end_btn, t.add_btn,
-              t.needs_btn, t.save_btn, *t.out_buttons.values()]
+              t.reseg_btn, t.save_btn, *t.out_buttons.values()]
     for b in needed:
         y = b.mapTo(w, b.rect().bottomLeft()).y()
         assert 0 < y <= bottom, b.text()
@@ -284,7 +291,7 @@ def test_the_view_opens_zoomed_on_the_pillar_row_and_keeps_his_zoom(win, app, tm
     v.zout.click()                               # he zooms out a step
     saved = json.loads((tmp_path / "phone_triage_layout.json").read_text())
     assert saved["view_portrait"]["zoom"] == pytest.approx(4.7 / 1.5, abs=0.01)
-    t.needs_btn.click()                          # next pellet: his zoom again
+    _next_pellet(w)                              # next pellet: his zoom again
     assert v.s == pytest.approx(4.7 / 1.5, abs=0.01)
 
 
@@ -319,6 +326,37 @@ def test_hundred_steps_segment_ends_and_reach_jumps(win):
     if len(by_time) > 1:
         t.prev_reach_btn.click()
         assert t.selected == by_time[-2]["index"] and t.cur == by_time[-2]["start"]
+
+
+def test_send_for_resegmentation_is_the_desktops_escalate(win, monkeypatch):
+    w, b = win
+    t = w.triage
+    from mousereach.review import causal_review_widget as desk
+    from mousereach.watcher import review_gate
+    from mousereach.review.phone_triage import session as session_mod
+    assert not hasattr(t, "needs_btn") and t.reseg_btn.text() == "Send for resegmentation"
+    # The desktop's own database opener and move, recorded (no live database).
+    monkeypatch.setattr(desk.CausalReviewWidget, "_watcher_db_for_move",
+                        staticmethod(lambda: ("DB", "")))
+    moved = []
+    monkeypatch.setattr(review_gate, "escalate_to_deep_review",
+                        lambda vid, bundle, reason, db=None, report=None:
+                        moved.append((vid, Path(bundle), reason, db)))
+    told = []
+    monkeypatch.setattr(t, "_tell", told.append)
+    t.notes.setPlainText("cut 3 is a tray late")
+    t.reseg_btn.click()
+    stem = b.name
+    assert moved == [(stem, b, review_gate.ESCALATED_FOR_SEGMENTATION
+                      + " -- cut 3 is a tray late", "DB")]
+    assert told and "moved to the re-segmentation queue" in told[0]
+    # saved first, as the desktop saves before it moves: the note on the pellet
+    review = json.loads((b / ("%s_causal_review.json" % stem)).read_text(encoding="utf-8"))
+    assert "cut 3 is a tray late" in json.dumps(review)
+    assert review_claims.holder(b) is None       # let go
+    assert w.session.bundle is None or w.session.bundle != b
+    src = __import__("inspect").getsource(session_mod.TriageSession.send_for_resegmentation)
+    assert "escalate_to_deep_review(" in src and "_watcher_db_for_move()" in src
 
 
 def test_double_tap_marks_and_unmarks_the_reach_that_did_it(win, app):

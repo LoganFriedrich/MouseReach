@@ -61,8 +61,10 @@ on the phone, raise the Remote Desktop client's display scaling.
 Two tabs, **Triage** and **Progress**, and the Group and Close buttons. The look is the review tools' own: napari's dark
 stylesheet, with larger buttons and text on top of it for a phone screen.
 
-Triage, portrait: the video on top, then the frame number, "Pellet n of N",
-the segment's frames and the algorithm's suggestion (its outcome call and the
+Triage, portrait: the video on top, then "Segment k" in large type (the
+desktop window's word for the tray position, the number to look at for a
+segmentation problem), its frames and the frame on screen in smaller type,
+and the algorithm's suggestion (its outcome call and the
 reach it names, or the reach nearest the interaction when it named none).
 An earlier answer (one given before a re-cut) is not spelled out on screen: an
 "Earlier answer (tap)" line shows its details in a popup.
@@ -102,7 +104,7 @@ video:
   reach, as in the window;
 - a one-line notes box (stored in the pellet's `notes` field, as the
   window's Notes box);
-- "Needs desktop" and "Save + Next" (always visible at the bottom).
+- "Send for resegmentation" and "Save + Next" (always visible at the bottom).
 
 Landscape: the video on the left at the window's full height, the same
 controls in a strip on the right. The layout follows the window: resizing it
@@ -126,9 +128,17 @@ sheet both disagree) asks the same question with "Take another look" and
 "Keep my answer". An answer the window refuses (a reach outside the pellet) is
 refused with the window's words and nothing is saved.
 
-"Needs desktop" saves nothing for the pellet and goes to the next one: the
-pellet stays open and the video stays in the triage queue for a desktop
-reviewer.
+"Send for resegmentation" is the desktop triage window's "Escalate: bad
+segmentation -> re-segmentation", by the desktop's own functions: what is
+picked on screen (an outcome, or a note) is saved first, as the desktop saves
+before it moves, and "Take another look" stops it with nothing moved; the
+watcher database is opened as the desktop opens it
+(`CausalReviewWidget._watcher_db_for_move`), the video file is let go, and
+`review_gate.escalate_to_deep_review` moves the whole video to the
+re-segmentation queue with the reason "reviewer escalated from triage: bad
+segmentation -- <notes>". Answers already saved travel with the video. It
+asks no extra question, as the desktop asks none; the desktop's message is
+shown and the next video opens.
 
 ---
 
@@ -199,7 +209,7 @@ created exclusively, with this process's identity). A desktop window skips a
 video the phone window has open, and the phone window skips one a desktop
 window has open. Before every save it claims again; if a desktop window took
 the video meanwhile (after the phone sat idle past the claim's idle limit),
-the answer is refused, nothing is saved, and "Needs desktop" moves on. While
+the answer is refused and nothing is saved (closing the window lets it go). While
 the reviewer looks at a pellet the claim is kept in use, at most once a
 minute, so a long look without a save does not let it go idle. And if the
 bundle's review file changed since the window read or last wrote it, the
