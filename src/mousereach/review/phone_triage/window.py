@@ -387,6 +387,10 @@ class TriagePanel(QWidget):
         self.reach_list = QListWidget()
         self.reach_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.reach_list.itemClicked.connect(self._reach_tapped)
+        # A double tap arrives as a mouse double-click. Read from the event
+        # itself: the first tap rebuilds the list, which makes Qt's own
+        # itemDoubleClicked never fire.
+        self.reach_list.viewport().installEventFilter(self)
         finger_scroll(self.reach_list)
         col.addWidget(self.reach_list, 1)            # takes the spare height
         edges = QHBoxLayout()
@@ -710,6 +714,35 @@ class TriagePanel(QWidget):
             return
         self._make_causal(self.selected)
         self._render_reaches()
+
+    def _is_causal(self, key) -> bool:
+        c = self.causal
+        return bool(c) and ((key == "typed" and bool(c.get("typed"))) or
+                            (key != "typed" and not c.get("typed") and c["index"] == key))
+
+    def eventFilter(self, obj, e):
+        if (e.type() == QEvent.MouseButtonDblClick
+                and obj is self.reach_list.viewport()):
+            item = self.reach_list.itemAt(e.pos())
+            if item is not None:
+                self._reach_double_tapped(item)
+            return True
+        return super().eventFilter(obj, e)
+
+    def _reach_double_tapped(self, item):
+        """Double tap (a double-click through Remote Desktop): "This one did
+        it" on that reach, or, on the reach already marked, unmark it (no
+        reach named). Same rules as the button: nothing while the outcome
+        takes no reach, nothing on the "No reach" row."""
+        key = item.data(Qt.UserRole)
+        if key in (None, "none") or self._no_reach():
+            return
+        self.selected = key
+        if self._is_causal(key):
+            self.causal, self.bounds = None, None
+            self._render_reaches()
+        else:
+            self.mark_did()
 
     def set_edge(self, which):
         if (self.selected not in (None, "none", "typed")

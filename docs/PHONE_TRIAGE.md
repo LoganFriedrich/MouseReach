@@ -91,7 +91,10 @@ video:
 - the reach list: "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
   picker, at least three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
-  did it" names it as the causal reach; "Start here" / "End here" set the
+  did it" names it as the causal reach; double-tapping a reach (a mouse
+  double-click through Remote Desktop) does the same, and double-tapping the
+  reach marked "DID IT" unmarks it (no reach named), with the button's rules
+  (nothing on the "No reach" row or while the outcome takes no reach); "Start here" / "End here" set the
   causal reach's first or last frame to the frame on screen; "+" adds a reach
   the detector missed, starting at the frame on screen;
 - the outcome buttons: the window's choices (untouched, displaced in the
