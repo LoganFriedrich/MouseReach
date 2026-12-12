@@ -21,9 +21,10 @@ the reach list on the left (tap: jump to it and select it; double tap: "This
 one did it"), and on the right every button in a grid of two columns, grouped
 top to bottom as Video (Play, which always plays at 0.25x, -100, -1, +1),
 Reach ("This one did it", "+" to add a reach the detector missed, "Start
-here", "End here"), Outcome, and Finish (notes, "Resegment",
-the desktop's Escalate, and "Save + Next" across the bottom), so the most
-used sit lowest, under the thumb. Landscape: the
+here", "End here"), Outcome (with "Resegment", the desktop's Escalate, in
+the cell the five outcomes leave free), and last the notes box beside "Save +
+Next", so the most used sit lowest, under the thumb. The buttons stay at
+their touch minimum and the video takes the rest of the height. Landscape: the
 video on the left, the controls in a strip on the right. A second tab,
 Progress, shows the pipeline dashboard's tab 1. Beside Close, "Group" picks
 which videos are offered, with the command line's --group choices (asked
@@ -66,7 +67,6 @@ STYLE = """
 QWidget {{ font-size: {f}px; }}
 QLabel#dim {{ color: #b8bec4; font-size: {f3}px; }}
 QLabel#note {{ color: #c8ced4; font-size: {f2}px; }}
-QLabel#group {{ color: #8fc8ff; font-size: {f3}px; font-weight: bold; }}
 QFrame#divider {{ color: #6a7380; background: #6a7380; max-height: 2px; border: none; }}
 QPushButton {{ min-height: {b}px; padding: 2px 6px; }}
 QPushButton[grid="true"] {{ min-height: {g}px; }}
@@ -91,14 +91,22 @@ QPlainTextEdit {{ background: #1b1d22; border: 1px solid #6a7380; color: #f0f1f2
 
 
 # Where the reviewer left the divider between video and controls: this user's
-# own settings folder, outside the code. {"portrait": share, "landscape": share},
-# the video's share of the window.
+# own settings folder, outside the code. {"portrait_video": share,
+# "landscape": share}, the video's share of the window, and per shape the zoom
+# and pan ("view_portrait_video", "view_landscape"). In portrait the video
+# takes all the controls leave at their touch minimum; a saved share only
+# shrinks it.
 LAYOUT_FILE = Path.home() / ".mousereach" / "phone_triage_layout.json"
 HANDLE_PX = 24          # thin, still wide enough to grab with a finger
-# With nothing saved: the video takes this share of a portrait window, zoomed
-# onto the pillar row (where the pellets are; the cameras frame it alike).
-DEFAULT_PORTRAIT_SHARE = 0.21
-DEFAULT_VIEW = {"zoom": 4.7, "fx": 0.35, "fy": 0.82}
+PORTRAIT_KEY = "portrait_video"
+# The keys from when the portrait buttons shared the spare height and the
+# video was a thin strip: the split is not used, the zoom is carried over at
+# the same picture size (old_portrait_zoom).
+OLD_PORTRAIT_KEY, OLD_PORTRAIT_SHARE = "portrait", 0.21
+SIDE_MARGINS = (6, 2, 6, 2)     # around the controls: left, top, right, bottom
+# The video opens a little zoomed, centred towards the pillar row (where the
+# pellets are; the cameras frame it alike), with the mouse in view above it.
+DEFAULT_VIEW = {"zoom": 1.2, "fx": 0.35, "fy": 0.82}
 # Play always runs at the desktop review window's slowest speed, by its rule:
 # one frame every 1000 / (fps x speed) ms.
 PLAY_SPEED = 0.25
@@ -133,7 +141,7 @@ def style(f: int) -> str:
     """The window's own sizes for a base text size of ``f`` pixels."""
     return STYLE.format(f=f, f2=f - 2, f3=f - 3, b=round(f * 2.6), r=round(f * 2.5),
                         g=grid_button_px(f), p=2 * f,
-                        s=round(grid_button_px(f) * 1.6))   # Save + Next: the tall one
+                        s=save_button_px(f))                # Save + Next: the tall one
 
 
 def grid_cell(b):
@@ -144,9 +152,14 @@ def grid_cell(b):
 
 
 def grid_button_px(f: int) -> int:
-    """The least height of a right-hand button, a touch minimum; the buttons
-    grow into whatever height the screen has left."""
+    """The least height of a right-hand button, a touch minimum. In portrait
+    the buttons stay at it and the video takes the rest."""
     return max(70, round(f * 2.9))
+
+
+def save_button_px(f: int) -> int:
+    """Save + Next, the tall button (the notes box beside it matches)."""
+    return round(grid_button_px(f) * 1.6)
 
 
 def text_size(w: int, h: int) -> int:
@@ -200,6 +213,13 @@ class FrameView(QWidget):
         k = min(w / self.pix.width(), h / self.pix.height())
         pw, ph = self.pix.width() * k, self.pix.height() * k
         return (w - pw) / 2, (h - ph) / 2, pw, ph
+
+    def fit_scale(self, w=None, h=None) -> float:
+        """Screen pixels per picture pixel at 1x, for a view w x h (default
+        this view's own size)."""
+        w = self.width() if w is None else w
+        h = self.height() if h is None else h
+        return min(w / self.pix.width(), h / self.pix.height())
 
     def view_state(self) -> dict:
         """The zoom and the picture point (as fractions) at the view's centre."""
@@ -339,8 +359,7 @@ class TriagePanel(QWidget):
         self._f = f
         row = round(f * 2.5)
         self.reach_list.setMinimumHeight(3 * row + 8)   # at least three rows
-        self.notes.setFixedHeight(grid_button_px(f))
-        self.reseg_btn.setFixedHeight(grid_button_px(f))
+        self.notes.setFixedHeight(save_button_px(f))     # as tall as Save + Next
 
     # --- building ------------------------------------------------------------
     def _button(self, text, slot, name=None):
@@ -368,10 +387,10 @@ class TriagePanel(QWidget):
 
         self.side = QWidget()
         side = QVBoxLayout(self.side)
-        side.setContentsMargins(6, 4, 6, 4)
+        side.setContentsMargins(*SIDE_MARGINS)
         inner = QWidget()
         top = QVBoxLayout(inner)
-        top.setContentsMargins(4, 4, 4, 4)
+        top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(4)
         self.header = QWidget()
         col = QVBoxLayout(self.header)
@@ -401,7 +420,8 @@ class TriagePanel(QWidget):
         col.addWidget(self.resume_btn)
         # Below the header two columns, for a phone held in the right hand:
         # the reach list on the left, every button on the right in a grid of
-        # two columns, grouped by kind, the most used lowest (under the thumb).
+        # two columns, grouped by kind (a line between groups, no headings:
+        # the height goes to the video), the most used lowest (under the thumb).
         cols = QHBoxLayout()
         cols.setSpacing(8)
         top.addLayout(cols, 1)
@@ -421,16 +441,14 @@ class TriagePanel(QWidget):
         rcol.setSpacing(4)
         cols.addWidget(self.right, 11)
 
-        def group(title, first=False):
+        def group(first=False):
             if not first:
                 line = QFrame()
                 line.setFrameShape(QFrame.HLine)
                 line.setObjectName("divider")
-                rcol.addSpacing(6)
+                rcol.addSpacing(2)
                 rcol.addWidget(line)
-            head = QLabel(title)
-            head.setObjectName("group")
-            rcol.addWidget(head)
+                rcol.addSpacing(2)
             g = QGridLayout()
             g.setSpacing(6)
             g.setColumnStretch(0, 1)
@@ -443,14 +461,14 @@ class TriagePanel(QWidget):
             return b
 
         # (a) video: Play (always at 0.25x), -100, -1, +1
-        g = group("Video", first=True)
+        g = group(first=True)
         self.play_btn = cell(g, self._button("Play", self.toggle_play), 0, 1)
         self.play_btn.setToolTip("Play / pause, always at 0.25x")
         self.back100_btn = cell(g, self._button("-100", lambda: self.step(-100)), 0, 0)
         self.back1_btn = cell(g, self._button("-1", lambda: self.step(-1)), 1, 0)
         self.fwd1_btn = cell(g, self._button("+1", lambda: self.step(1)), 1, 1)
         # (b) reach calls
-        g = group("Reach")
+        g = group()
         self.did_btn = cell(g, self._button("This one\ndid it", self.mark_did), 0, 0)
         self.add_btn = cell(g, self._button("+", self.add_reach, "plus"), 0, 1)
         self.add_btn.setToolTip("Add a reach the detector missed, from this frame")
@@ -462,22 +480,23 @@ class TriagePanel(QWidget):
         self.bounds_label.setObjectName("note")
         self.bounds_label.setWordWrap(True)
         rcol.addWidget(self.bounds_label)
-        # (c) outcomes
-        self.outs = group("Outcome")
+        # (c) outcomes, and Resegment in the cell the five outcomes leave free
+        self.outs = group()
         self.out_buttons = {}
-        # (d) notes, Resegment, save + next lowest
-        g = group("Finish")
-        self.notes = QPlainTextEdit()
-        self.notes.setPlaceholderText("Notes (optional)")
-        g.addWidget(self.notes, 0, 1)
-        self.reseg_btn = cell(g, self._button("Resegment",
-                                              self.send_for_resegmentation, "needs"), 0, 0)
+        self.reseg_btn = cell(self.outs, self._button("Resegment",
+                                                      self.send_for_resegmentation,
+                                                      "needs"), 2, 1)
         self.reseg_btn.setToolTip(
             "The segment boundaries are wrong: saves what you answered and moves "
             "the whole video to the re-segmentation queue (the desktop's Escalate). "
             "Put what you saw in the notes first: it becomes the routing reason.")
+        # (d) notes beside save + next, lowest (Save + Next under the thumb)
+        g = group()
+        self.notes = QPlainTextEdit()
+        self.notes.setPlaceholderText("Notes (optional)")
+        g.addWidget(self.notes, 0, 0)
         self.save_btn = cell(g, self._button("Save + Next", lambda: self.save(False),
-                                             "save"), 1, 0, 2)
+                                             "save"), 0, 1)
         self.inner = inner
         # Everything fits without scrolling on a phone screen; on a very short
         # window the strip scrolls by finger drag.
@@ -527,12 +546,12 @@ class TriagePanel(QWidget):
             if head < 0:
                 head = self.header.sizeHint().height()
             need = (head + max(self.right.minimumSizeHint().height(),
-                               self.reach_list.minimumHeight()) + 28)
+                               self.reach_list.minimumHeight())
+                    + SIDE_MARGINS[1] + SIDE_MARGINS[3] + 4 + 4)   # + header gap, frame
             self.side.setMinimumSize(0, need)
             total = h - HANDLE_PX
-            side = max(need, total - int(w * 1.12))
-        share = self.layout_saved.get(shape) or (
-            DEFAULT_PORTRAIT_SHARE if shape == "portrait" else None)
+            side = need               # the video takes everything the controls leave
+        share = self.layout_saved.get(self._key())
         video = int(total * share) if share else total - side
         low = self.side.minimumHeight() if shape == "portrait" else self.side.minimumWidth()
         video = max(80, min(video, total - low))
@@ -541,21 +560,40 @@ class TriagePanel(QWidget):
             self._view_shape = shape
             self.apply_view()
 
+    def _key(self):
+        """This shape's key in the layout file."""
+        return PORTRAIT_KEY if self._shape() == "portrait" else self._shape()
+
     def apply_view(self):
         """The zoom and pan last used in this shape, else the default."""
-        self.view.set_view(self.layout_saved.get("view_" + self._shape(), DEFAULT_VIEW))
+        st = self.layout_saved.get("view_" + self._key())
+        if st is None and self._shape() == "portrait":
+            st = self.old_portrait_zoom()
+        self.view.set_view(st or DEFAULT_VIEW)
+
+    def old_portrait_zoom(self):
+        """A zoom saved when the portrait video was a thin strip, as the zoom
+        that shows the picture at the same size in today's taller video."""
+        old = self.layout_saved.get("view_" + OLD_PORTRAIT_KEY)
+        v = self.view
+        if not old or v.pix.isNull() or v.height() < 1:
+            return None
+        strip = (self.layout_saved.get(OLD_PORTRAIT_KEY) or OLD_PORTRAIT_SHARE) * (
+            self.height() - HANDLE_PX)
+        zoom = float(old.get("zoom", 1.0)) * v.fit_scale(h=strip) / v.fit_scale()
+        return dict(old, zoom=round(max(1.0, zoom), 3))
 
     def _view_changed(self):
         st = self.view.view_state()
         if st:
-            self.layout_saved["view_" + self._shape()] = st
+            self.layout_saved["view_" + self._key()] = st
             save_layout(self.layout_saved)
 
     def _divider_moved(self, pos, index):
         """Remember the reviewer's split for this shape, for next time."""
         sizes = self.split.sizes()
         if sum(sizes) > 0:
-            self.layout_saved[self._shape()] = round(sizes[0] / sum(sizes), 4)
+            self.layout_saved[self._key()] = round(sizes[0] / sum(sizes), 4)
             save_layout(self.layout_saved)
 
     # --- the pellet ----------------------------------------------------------
@@ -811,12 +849,13 @@ class TriagePanel(QWidget):
     def _build_outcomes(self):
         while self.outs.count():
             w = self.outs.takeAt(0).widget()
-            if w is not None:
+            if w is not None and w is not self.reseg_btn:
                 w.hide()                 # gone at once, deleted when Qt is idle
                 w.setParent(None)
                 w.deleteLater()
         self.out_buttons = {}
-        for i, o in enumerate(self.S["outcome_choices"]):
+        choices = self.S["outcome_choices"]
+        for i, o in enumerate(choices):
             b = QPushButton(two_lines(LABEL.get(o, o)))
             b.setCheckable(True)
             b.setChecked(o == self.outcome)
@@ -824,6 +863,9 @@ class TriagePanel(QWidget):
             b.clicked.connect(lambda _=False, o=o: self.pick_outcome(o))
             self.outs.addWidget(b, i // 2, i % 2)
             self.out_buttons[o] = b
+        n = len(choices)                 # Resegment: the next free cell
+        self.outs.addWidget(self.reseg_btn, n // 2, n % 2)
+        self.reseg_btn.show()
 
     def pick_outcome(self, o):
         self.outcome = None if (self.outcome == o and self.S["outcome_required"]) else o

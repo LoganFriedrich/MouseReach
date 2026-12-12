@@ -70,28 +70,29 @@ reach it names, or the reach nearest the interaction when it named none).
 An earlier answer (one given before a re-cut) is not spelled out on screen: an
 "Earlier answer (tap)" line shows its details in a popup.
 In portrait everything needed to answer a pellet fits on one screen without
-scrolling; only the reach list scrolls. The buttons shrink to a touch minimum
-(70 px tall) before anything else gives, and grow into any height left over.
-The split is fitted again whenever a pellet opens (its outcome rows and the
-algorithm line differ), and if the controls would still not fit, the video
-gets smaller, never the controls (the saved split is kept whenever it fits).
+scrolling; only the reach list scrolls. The buttons stay at a touch minimum
+(70 px tall; Save + Next 1.6 times that) and the video takes all the height
+the controls leave. The split is fitted again whenever a pellet opens (the
+algorithm line differs), and if the controls would still not fit, the video
+gets smaller, never the controls.
 Text and rows grow with the window's width so they read on a phone. A thin,
 finger-wide divider
 between the video and the controls is dragged (finger or mouse) to shrink the
 video; the controls never get less room than they need. The split is kept per
 shape (portrait, landscape) in `~/.mousereach/phone_triage_layout.json` of the
-login that runs the window, so the next session opens the same way. With
-nothing saved, the video takes about a fifth of a portrait window. The zoom
+login that runs the window, so the next session opens the same way; in
+portrait a saved split can only make the video smaller than the full fit.
+With nothing saved, the video takes everything the controls leave. The zoom
 and pan last used are kept the same way (per shape, as zoom plus the picture
 point at the centre) and applied to every new pellet and video; with nothing
 saved the view opens at 4.7x on the pillar row low in the frame.
 
 Below the video and the segment line, two columns, laid out for a phone held
 in the right hand: the reach list on the left, and every button on the right
-in a grid of two columns of tall buttons, grouped under small headings and
-divider lines, top to bottom from least to most used, so the outcome buttons
-and "Save + Next" sit lowest, under the thumb. The buttons share the height
-left over, so there is no empty area.
+in a grid of two columns of buttons, grouped by kind with a divider line
+between groups (no headings, so the height goes to the video), top to bottom
+from least to most used, so the outcome buttons and "Save + Next" sit lowest,
+under the thumb.
 
 - Video: Play (shows Pause while playing; tap again to pause; always plays
   at 0.25x, the desktop window's slowest speed, by its rule: one frame every
@@ -107,11 +108,12 @@ left over, so there is no empty area.
   causal reach's first or last frame to the frame on screen; "+" adds a reach
   the detector missed, starting at the frame on screen;
 - Outcome: the window's choices (untouched, displaced in the
-  scoring area, displaced outside, retrieved, abnormal), two to a row.
-  Untouched clears the reach, as in the window;
-- Finish: a small notes box (stored in the pellet's `notes` field, as the
-  window's Notes box) beside "Resegment", and "Save + Next"
-  across both columns at the very bottom.
+  scoring area, displaced outside, retrieved, abnormal), two to a row, with
+  "Resegment" in the free cell beside abnormal. Untouched clears the reach,
+  as in the window;
+- last row: a notes box (stored in the pellet's `notes` field, as the
+  window's Notes box) on the left and "Save + Next", the tall button, on the
+  right at the very bottom.
 
 Landscape: the video on the left at the window's full height, the same
 controls in a strip on the right. The layout follows the window: resizing it
