@@ -213,15 +213,18 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     bottom = w.height()
     video = [t.play_btn, t.back100_btn, t.back1_btn, t.fwd1_btn]
     reach = [t.did_btn, t.add_btn, t.start_btn, t.end_btn]
-    outs = list(t.out_buttons.values())
-    finish = [t.reseg_btn, t.save_btn]
+    outs = list(t.out_buttons.values()) + [t.reseg_btn]
+    finish = [t.save_btn]
     for b in video + reach + outs + finish:
         y = b.mapTo(w, b.rect().bottomLeft()).y()
         assert 0 < y <= bottom, b.text()
     assert w._f > 17                             # text grows to read on the phone
     row = round(w._f * 2.5)
     assert t.reach_list.height() > 4 * row       # the reach list takes the spare room
-    assert abs(t.view.height() - 0.21 * w.height()) < 60     # the default video share
+    assert t.view.height() > 0.5 * w.height()    # the video takes what the buttons leave
+    touch = window_mod.grid_button_px(w._f)
+    for b in video + reach + outs:
+        assert b.height() <= touch + 4, b.text()             # buttons at the touch minimum
 
     def box(b):
         p = b.mapTo(w, b.rect().topLeft())
@@ -238,16 +241,21 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     high = lambda bs: min(box(b)[1] for b in bs)
     assert low(video) < high(reach) and low(reach) < high(outs) and low(outs) < high(finish)
     assert box(t.save_btn)[1] == max(box(b)[1] for b in video + reach + outs + finish)
-    assert t.save_btn.width() > 1.8 * t.reseg_btn.width()      # across both columns
     assert box(t.back100_btn)[0] < box(t.play_btn)[0]          # -100 left, Play right
-    assert box(t.reseg_btn)[0] < box(t.notes)[0]               # resegment left, notes right
-    assert w.height() - low([t.save_btn]) < 60                 # at the very bottom
+    abnormal = t.out_buttons["abnormal"]
+    assert box(t.reseg_btn)[1] == box(abnormal)[1]             # Resegment beside Abnormal,
+    assert box(t.reseg_btn)[0] > box(abnormal)[0]              # in the free outcome cell
+    assert abs(box(t.notes)[1] - box(t.save_btn)[1]) <= 8      # notes beside Save + Next,
+    assert box(t.notes)[0] < box(t.save_btn)[0]                # Save + Next on the right
+    assert t.save_btn.height() > 1.4 * t.reseg_btn.height()    # the tall one
+    assert w.height() - low([t.save_btn]) < 30                 # at the very bottom
 
 
 def test_his_phone_fits_without_scrolling_the_controls(win, app, monkeypatch):
-    """His phone: 923 x 1950 free above the taskbar, his saved split 0.237, a
-    pellet whose algorithm line wraps. Nothing scrolls but the reach list; if
-    the controls need more, the video gives way, never the controls."""
+    """His phone: 923 x 1950 free above the taskbar, a split saved under the
+    old key (the thin strip, not used now), a pellet whose algorithm line
+    wraps. Nothing scrolls but the reach list; the video takes all the height
+    the controls leave; if they need more, the video gives way, never them."""
     w, _ = win
     t = w.triage
     real = w.session.state
@@ -270,7 +278,8 @@ def test_his_phone_fits_without_scrolling_the_controls(win, app, monkeypatch):
     bottom = t.save_btn.mapTo(w, t.save_btn.rect().bottomLeft()).y()
     assert bottom <= w.height()
     assert t.info.mapTo(w, t.info.rect().topLeft()).y() > t.view.mapTo(w, t.view.rect().bottomLeft()).y()
-    assert abs(t.view.height() / (w.height() - window_mod.HANDLE_PX) - 0.237) < 0.03
+    assert t.view.height() > 0.45 * w.height()                 # not the old 0.237
+    assert t.side.height() <= t.side.minimumHeight() + 2        # controls get just their need
     assert t.save_btn.height() > t.reseg_btn.height()          # Save + Next the tall one
     assert t.reseg_btn.height() >= 70 and t.notes.height() >= 70
     w.resize(923, 1100)                          # far too short for his split
@@ -324,7 +333,7 @@ def test_the_divider_shrinks_the_video_never_the_controls_and_is_remembered(win,
     t.split.moveSplitter(1000, 1)
     t._divider_moved(1000, 1)
     saved = json.loads((tmp_path / "phone_triage_layout.json").read_text())
-    assert 0 < saved["portrait"] < 1
+    assert 0 < saved["portrait_video"] < 1
     again = PhoneTriageWindow(w.session, counts_path=tmp_path / "c.json")   # next session
     again.resize(923, 2000)
     again.show()
@@ -342,11 +351,29 @@ def test_the_view_opens_zoomed_on_the_pillar_row_and_keeps_his_zoom(win, app, tm
     assert v.s == pytest.approx(window_mod.DEFAULT_VIEW["zoom"])
     st = v.view_state()
     assert st["fy"] > 0.6                        # the pillar row, low in the frame
-    v.zout.click()                               # he zooms out a step
+    z = window_mod.DEFAULT_VIEW["zoom"] * 1.5
+    v.zin.click()                                # he zooms in a step
     saved = json.loads((tmp_path / "phone_triage_layout.json").read_text())
-    assert saved["view_portrait"]["zoom"] == pytest.approx(4.7 / 1.5, abs=0.01)
+    assert saved["view_portrait_video"]["zoom"] == pytest.approx(z, abs=0.01)
     _next_pellet(w)                              # next pellet: his zoom again
-    assert v.s == pytest.approx(4.7 / 1.5, abs=0.01)
+    assert v.s == pytest.approx(z, abs=0.01)
+
+
+def test_a_zoom_saved_for_the_old_thin_strip_keeps_its_picture_size(win, app):
+    """A zoom saved when the portrait video was a thin strip (the old keys)
+    opens at the same picture size in the taller video, so he sees more of the
+    mouse, not a closer crop; the old split is not used."""
+    w, _ = win
+    t, v = w.triage, w.triage.view
+    t.layout_saved.update({"portrait": 0.1135,
+                           "view_portrait": {"zoom": 5.395, "fx": 0.32, "fy": 0.81}})
+    w.resize(923, 1950)
+    app.processEvents()
+    t.load()
+    app.processEvents()
+    strip = 0.1135 * (t.height() - window_mod.HANDLE_PX)
+    assert v.s * v.fit_scale() == pytest.approx(5.395 * v.fit_scale(h=strip), rel=0.02)
+    assert t.view.height() > 0.45 * w.height()
 
 
 def test_send_for_resegmentation_is_the_desktops_escalate(win, monkeypatch):
