@@ -435,9 +435,9 @@ class TriagePanel(QWidget):
 
         # (a) video: Play (always at 0.25x), -100, -1, +1
         g = group("Video", first=True)
-        self.play_btn = cell(g, self._button("Play", self.toggle_play), 0, 0)
+        self.play_btn = cell(g, self._button("Play", self.toggle_play), 0, 1)
         self.play_btn.setToolTip("Play / pause, always at 0.25x")
-        self.back100_btn = cell(g, self._button("-100", lambda: self.step(-100)), 0, 1)
+        self.back100_btn = cell(g, self._button("-100", lambda: self.step(-100)), 0, 0)
         self.back1_btn = cell(g, self._button("-1", lambda: self.step(-1)), 1, 0)
         self.fwd1_btn = cell(g, self._button("+1", lambda: self.step(1)), 1, 1)
         # (b) reach calls
@@ -460,9 +460,9 @@ class TriagePanel(QWidget):
         g = group("Finish")
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Notes (optional)")
-        g.addWidget(self.notes, 0, 0)
+        g.addWidget(self.notes, 0, 1)
         self.reseg_btn = cell(g, self._button("Send for\nresegmentation",
-                                              self.send_for_resegmentation, "needs"), 0, 1)
+                                              self.send_for_resegmentation, "needs"), 0, 0)
         self.reseg_btn.setToolTip(
             "The segment boundaries are wrong: saves what you answered and moves "
             "the whole video to the re-segmentation queue (the desktop's Escalate). "
