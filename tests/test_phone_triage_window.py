@@ -213,8 +213,8 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     bottom = w.height()
     video = [t.play_btn, t.back100_btn, t.back1_btn, t.fwd1_btn]
     reach = [t.did_btn, t.add_btn, t.start_btn, t.end_btn]
-    outs = list(t.out_buttons.values()) + [t.reseg_btn]
-    finish = [t.save_btn]
+    outs = list(t.out_buttons.values())
+    finish = [t.reseg_btn, t.save_btn]
     for b in video + reach + outs + finish:
         y = b.mapTo(w, b.rect().bottomLeft()).y()
         assert 0 < y <= bottom, b.text()
@@ -225,6 +225,7 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     touch = window_mod.grid_button_px(w._f)
     for b in video + reach + outs:
         assert b.height() <= touch + 4, b.text()             # buttons at the touch minimum
+    assert t.notes.height() <= touch + 4
 
     def box(b):
         p = b.mapTo(w, b.rect().topLeft())
@@ -243,11 +244,11 @@ def test_one_phone_screen_holds_everything_needed_to_answer(win, app):
     assert box(t.save_btn)[1] == max(box(b)[1] for b in video + reach + outs + finish)
     assert box(t.back100_btn)[0] < box(t.play_btn)[0]          # -100 left, Play right
     abnormal = t.out_buttons["abnormal"]
-    assert box(t.reseg_btn)[1] == box(abnormal)[1]             # Resegment beside Abnormal,
-    assert box(t.reseg_btn)[0] > box(abnormal)[0]              # in the free outcome cell
-    assert abs(box(t.notes)[1] - box(t.save_btn)[1]) <= 8      # notes beside Save + Next,
-    assert box(t.notes)[0] < box(t.save_btn)[0]                # Save + Next on the right
-    assert t.save_btn.height() > 1.4 * t.reseg_btn.height()    # the tall one
+    assert abs(box(t.notes)[1] - box(abnormal)[1]) <= 8        # notes beside Abnormal,
+    assert box(t.notes)[0] > box(abnormal)[0]                  # in the free outcome cell
+    assert box(t.reseg_btn)[1] == box(t.save_btn)[1]           # Resegment beside Save + Next,
+    assert box(t.reseg_btn)[0] < box(t.save_btn)[0]            # Save + Next on the right
+    assert t.save_btn.height() > 1.4 * touch                   # the tall one
     assert w.height() - low([t.save_btn]) < 30                 # at the very bottom
 
 
@@ -280,7 +281,7 @@ def test_his_phone_fits_without_scrolling_the_controls(win, app, monkeypatch):
     assert t.info.mapTo(w, t.info.rect().topLeft()).y() > t.view.mapTo(w, t.view.rect().bottomLeft()).y()
     assert t.view.height() > 0.45 * w.height()                 # not the old 0.237
     assert t.side.height() <= t.side.minimumHeight() + 2        # controls get just their need
-    assert t.save_btn.height() > t.reseg_btn.height()          # Save + Next the tall one
+    assert t.save_btn.height() > t.notes.height()              # Save + Next the tall one
     assert t.reseg_btn.height() >= 70 and t.notes.height() >= 70
     w.resize(923, 1100)                          # far too short for his split
     for _ in range(5):
@@ -393,6 +394,7 @@ def test_send_for_resegmentation_is_the_desktops_escalate(win, monkeypatch):
                         moved.append((vid, Path(bundle), reason, db)))
     told = []
     monkeypatch.setattr(t, "_tell", told.append)
+    monkeypatch.setattr(t, "_confirm", lambda text: True)
     t.notes.setPlainText("cut 3 is a tray late")
     t.reseg_btn.click()
     stem = b.name
@@ -514,3 +516,45 @@ def test_started_without_a_group_it_asks_first(app, tmp_path, monkeypatch):
     w.close()
     src = __import__("inspect").getsource(window_mod.main)
     assert "ask_group=group is None" in src      # only a start without --group asks
+
+
+def test_resegment_asks_are_you_sure_and_only_yes_escalates(win, monkeypatch):
+    """Resegment opens "Are you sure?" with big Yes / Cancel buttons; Cancel
+    (or closing the question) leaves the video where it is, Yes escalates."""
+    w, b = win
+    t = w.triage
+    from qtpy.QtWidgets import QMessageBox
+    from mousereach.review import causal_review_widget as desk
+    from mousereach.watcher import review_gate
+    monkeypatch.setattr(desk.CausalReviewWidget, "_watcher_db_for_move",
+                        staticmethod(lambda: ("DB", "")))
+    moved = []
+    monkeypatch.setattr(review_gate, "escalate_to_deep_review",
+                        lambda vid, bundle, reason, db=None, report=None:
+                        moved.append(vid))
+    monkeypatch.setattr(t, "_tell", lambda text: None)
+    seen = []
+
+    def answer(label):
+        def exec_(box):
+            btns = {x.text(): x for x in box.buttons()}
+            seen.append((box.text(), {k: (v.width() >= 70 or v.minimumWidth() >= 70,
+                                          v.minimumHeight() >= 70)
+                                      for k, v in btns.items()}))
+            if label:
+                btns[label].click()
+            return 0
+        monkeypatch.setattr(QMessageBox, "exec_", exec_)
+
+    answer("Cancel")
+    t.reseg_btn.click()
+    assert moved == [] and t.S and not t.S.get("done")        # Cancel: nothing moved
+    text, btns = seen[-1]
+    assert "Are you sure" in text and set(btns) == {"Yes", "Cancel"}
+    assert all(wide and tall for wide, tall in btns.values())  # big enough to tap
+    answer(None)                                               # closed unanswered
+    t.reseg_btn.click()
+    assert moved == []
+    answer("Yes")
+    t.reseg_btn.click()
+    assert moved == [b.name]                                    # Yes: escalated
