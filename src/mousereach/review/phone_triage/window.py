@@ -21,8 +21,9 @@ the reach list on the left (tap: jump to it and select it; double tap: "This
 one did it"), and on the right every button in a grid of two columns, grouped
 top to bottom as Video (Play, which always plays at 0.25x, -100, -1, +1),
 Reach ("This one did it", "+" to add a reach the detector missed, "Start
-here", "End here"), Outcome (with "Resegment", the desktop's Escalate, in
-the cell the five outcomes leave free), and last the notes box beside "Save +
+here", "End here"), Outcome (with the notes box in the cell the five
+outcomes leave free), and last "Resegment" (the desktop's Escalate, asked
+"Are you sure?" first) beside "Save +
 Next", so the most used sit lowest, under the thumb. The buttons stay at
 their touch minimum and the video takes the rest of the height. Landscape: the
 video on the left, the controls in a strip on the right. A second tab,
@@ -158,7 +159,7 @@ def grid_button_px(f: int) -> int:
 
 
 def save_button_px(f: int) -> int:
-    """Save + Next, the tall button (the notes box beside it matches)."""
+    """Save + Next, the tall button."""
     return round(grid_button_px(f) * 1.6)
 
 
@@ -359,7 +360,7 @@ class TriagePanel(QWidget):
         self._f = f
         row = round(f * 2.5)
         self.reach_list.setMinimumHeight(3 * row + 8)   # at least three rows
-        self.notes.setFixedHeight(save_button_px(f))     # as tall as Save + Next
+        self.notes.setFixedHeight(grid_button_px(f))     # one grid cell
 
     # --- building ------------------------------------------------------------
     def _button(self, text, slot, name=None):
@@ -480,21 +481,21 @@ class TriagePanel(QWidget):
         self.bounds_label.setObjectName("note")
         self.bounds_label.setWordWrap(True)
         rcol.addWidget(self.bounds_label)
-        # (c) outcomes, and Resegment in the cell the five outcomes leave free
+        # (c) outcomes, and the notes box in the cell the five outcomes leave free
         self.outs = group()
         self.out_buttons = {}
-        self.reseg_btn = cell(self.outs, self._button("Resegment",
-                                                      self.send_for_resegmentation,
-                                                      "needs"), 2, 1)
+        self.notes = QPlainTextEdit()
+        self.notes.setPlaceholderText("Notes (optional)")
+        self.outs.addWidget(self.notes, 2, 1)
+        # (d) Resegment beside save + next, lowest (Save + Next under the thumb);
+        # Resegment asks "Are you sure?" first, away from the outcome buttons.
+        g = group()
+        self.reseg_btn = cell(g, self._button("Resegment", self.send_for_resegmentation,
+                                              "needs"), 0, 0)
         self.reseg_btn.setToolTip(
             "The segment boundaries are wrong: saves what you answered and moves "
             "the whole video to the re-segmentation queue (the desktop's Escalate). "
             "Put what you saw in the notes first: it becomes the routing reason.")
-        # (d) notes beside save + next, lowest (Save + Next under the thumb)
-        g = group()
-        self.notes = QPlainTextEdit()
-        self.notes.setPlaceholderText("Notes (optional)")
-        g.addWidget(self.notes, 0, 0)
         self.save_btn = cell(g, self._button("Save + Next", lambda: self.save(False),
                                              "save"), 0, 1)
         self.inner = inner
@@ -598,15 +599,22 @@ class TriagePanel(QWidget):
 
     # --- the pellet ----------------------------------------------------------
     def _ask(self, text, buttons):
-        """A question with the given (label, value) buttons; the chosen value."""
+        """A question with the given (label, value) buttons, each big enough
+        to tap on a phone; the chosen value (None if closed unanswered)."""
         box = QMessageBox(self)
         box.setText(text)
         chosen = {}
+        f = getattr(self, "_f", 17)
         for label, value in buttons:
             b = box.addButton(label, QMessageBox.AcceptRole)
+            b.setMinimumSize(round(f * 7), grid_button_px(f))
             chosen[b] = value
         box.exec_()
         return chosen.get(box.clickedButton())
+
+    def _confirm(self, text):
+        """Yes / Cancel; only Yes is True."""
+        return self._ask(text, [("Yes", True), ("Cancel", False)]) is True
 
     def _tell(self, text):
         self._ask(text, [("OK", True)])
@@ -849,7 +857,7 @@ class TriagePanel(QWidget):
     def _build_outcomes(self):
         while self.outs.count():
             w = self.outs.takeAt(0).widget()
-            if w is not None and w is not self.reseg_btn:
+            if w is not None and w is not self.notes:
                 w.hide()                 # gone at once, deleted when Qt is idle
                 w.setParent(None)
                 w.deleteLater()
@@ -863,9 +871,9 @@ class TriagePanel(QWidget):
             b.clicked.connect(lambda _=False, o=o: self.pick_outcome(o))
             self.outs.addWidget(b, i // 2, i % 2)
             self.out_buttons[o] = b
-        n = len(choices)                 # Resegment: the next free cell
-        self.outs.addWidget(self.reseg_btn, n // 2, n % 2)
-        self.reseg_btn.show()
+        n = len(choices)                 # the notes box: the next free cell
+        self.outs.addWidget(self.notes, n // 2, n % 2)
+        self.notes.show()
 
     def pick_outcome(self, o):
         self.outcome = None if (self.outcome == o and self.S["outcome_required"]) else o
@@ -914,10 +922,15 @@ class TriagePanel(QWidget):
         screen is saved first, as the desktop saves before it moves (and a
         "Take another look" stops it, nothing moved); then the whole video
         goes to the re-segmentation queue with the notes as the reason, and
-        the next video opens. No extra question: the desktop asks none."""
+        the next video opens. On the phone it asks "Are you sure?" first (a
+        touch beside Save + Next is easy to make by accident); Cancel does
+        nothing."""
         if not self.S or self.S.get("done"):
             return
         self.stop()
+        if not self._confirm("Are you sure? This sends the whole video to "
+                             "re-segmentation."):
+            return
         note = self.notes.toPlainText().strip()
         if (self.outcome or note) and not self._record(False, advance=False):
             return

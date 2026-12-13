@@ -109,11 +109,11 @@ under the thumb.
   the detector missed, starting at the frame on screen;
 - Outcome: the window's choices (untouched, displaced in the
   scoring area, displaced outside, retrieved, abnormal), two to a row, with
-  "Resegment" in the free cell beside abnormal. Untouched clears the reach,
-  as in the window;
-- last row: a notes box (stored in the pellet's `notes` field, as the
-  window's Notes box) on the left and "Save + Next", the tall button, on the
-  right at the very bottom.
+  the notes box (stored in the pellet's `notes` field, as the window's Notes
+  box) in the free cell beside abnormal. Untouched clears the reach, as in
+  the window;
+- last row: "Resegment" on the left and "Save + Next", the tall button, on
+  the right at the very bottom.
 
 Landscape: the video on the left at the window's full height, the same
 controls in a strip on the right. The layout follows the window: resizing it
@@ -138,7 +138,10 @@ sheet both disagree) asks the same question with "Take another look" and
 refused with the window's words and nothing is saved.
 
 "Resegment" is the desktop triage window's "Escalate: bad
-segmentation -> re-segmentation", by the desktop's own functions: what is
+segmentation -> re-segmentation", by the desktop's own functions. It first
+asks "Are you sure?" with large Yes and Cancel buttons (it sits beside Save +
+Next, where a stray tap is easy); Cancel, or closing the question, does
+nothing. On Yes, what is
 picked on screen (an outcome, or a note) is saved first, as the desktop saves
 before it moves, and "Take another look" stops it with nothing moved; the
 watcher database is opened as the desktop opens it
