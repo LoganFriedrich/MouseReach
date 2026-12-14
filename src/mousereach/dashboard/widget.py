@@ -1167,6 +1167,15 @@ class PipelineDashboard(QWidget):
         self.focus_check.setVisible(False)
         self.focus_check.toggled.connect(lambda *_: self._update_summary())
         main_layout.addWidget(self.focus_check)
+        # What of the focus list waits for a person, always on show (no tick)
+        # whenever the lab's settings name a focus list (summary.remaining_text).
+        self.focus_box = QLabel("")
+        self.focus_box.setObjectName("focus_box")
+        self.focus_box.setStyleSheet("QLabel#focus_box { border: 1px solid #6a7380; "
+                                     "padding: 4px 6px; font-weight: bold; }")
+        self.focus_box.setToolTip(summary_mod.REMAINING_TOOLTIP)
+        self.focus_box.setVisible(False)
+        main_layout.addWidget(self.focus_box)
 
         self.run_pipeline_btn = QPushButton("Run pipeline")
         self.run_pipeline_btn.setStyleSheet("font-weight: bold; padding: 6px;")
@@ -1329,11 +1338,31 @@ class PipelineDashboard(QWidget):
         if not label:
             check.setChecked(False)
         check.setEnabled(bool(label))
-        check.setText("Only %s: what is left to do" % label if label else "")
+        check.setText("Table below: only %s" % label if label else "")
         check.setToolTip(
             "Count only the sessions of the lab's focus list (%s): the same places, "
             "in pellets and videos, and how much is left to do." % (label or "none"))
         check.setVisible(bool(label))
+        self._sync_focus_box()
+
+    def _sync_focus_box(self):
+        """The focus box for the whole list: from this count once the folders
+        are counted, before that from the saved count; hidden with no list."""
+        box = getattr(self, "focus_box", None)
+        if box is None:
+            return
+        text = ""
+        focus = self._focus
+        if getattr(self, "_scan_finished", False):
+            if focus is not None and focus.usable:
+                text = summary_mod.remaining_text(summary_mod.summarise_focus(
+                    self.all_files, focus, None, None,
+                    sheet=getattr(self, "_sheet_info", None),
+                    open_pellets=self._open_pellets))
+        elif self._saved is not None:
+            text = self._saved.remaining_text()
+        box.setText(text)
+        box.setVisible(bool(text))
 
     def _focus_on(self) -> bool:
         check = getattr(self, "focus_check", None)

@@ -158,9 +158,10 @@ shown and the next video opens.
 
 What tab 1 of the pipeline dashboard shows, laid out for the phone: the
 project and cohort choices, the table of where the videos are, its note line,
-and the focus box ("Only <label>: what is left to do") when the lab's settings
-name a focus list; ticked, the table shows pellets and videos for the listed
-sessions, as on tab 1.
+and, when the lab's settings name a focus list, tab 1's always-visible focus
+box (what of the list waits for triage and for resegmentation, in pellets and
+videos) and its tick box "Table below: only <label>"; ticked, the table shows
+pellets and videos for the listed sessions, as on tab 1.
 
 Nothing is counted here. The tab opens with the dashboard's saved count (the
 same `dashboard_counts.json` tab 1 reads, through `summary.load_counts`), so

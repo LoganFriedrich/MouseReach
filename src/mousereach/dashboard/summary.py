@@ -817,6 +817,29 @@ def summarise_focus(files: Mapping[str, Mapping], focus: Focus,
                    videos_left=videos_left, pellets_done=done)
 
 
+def remaining_text(s: Optional[Summary]) -> str:
+    """The always-visible focus box (tab 1 and the phone Progress tab): what of
+    the focus list still waits for a person, pellets first and then videos,
+    for triage and for re-segmentation. "" when ``s`` is not a focus summary."""
+    if s is None or not s.focus_label:
+        return ""
+
+    def part(key, words):
+        r = s._row(key)
+        p, v = (int(r.pellets or 0), int(r.count or 0)) if r is not None else (0, 0)
+        return "Waiting for %s: %s pellets, %s videos" % (words, format(p, ","),
+                                                        format(v, ","))
+    return "%s\n%s\n%s" % (s.focus_label, part(TRIAGE, "triage"),
+                           part(RESEG, "resegmentation"))
+
+
+REMAINING_TOOLTIP = (
+    "The sessions of the lab's focus list that wait for a person. Triage: the "
+    "pellets still waiting for an answer (every pellet of a bundle the watcher has "
+    "not checked yet). Resegmentation: every pellet of the video. A video's pellets "
+    "are those the tracking sheets score, or %d when it has none." % FULL_TRAY_PELLETS)
+
+
 # --------------------------------------------------------------------------
 # The last count, kept on disk
 # --------------------------------------------------------------------------
@@ -1000,6 +1023,10 @@ class SavedCounts:
 
     def has_focus(self) -> bool:
         return (FOCUS_PREFIX + filter_key(None, None)) in self.summaries
+
+    def remaining_text(self) -> str:
+        """The focus box for the whole list (every project and cohort)."""
+        return remaining_text(self.summaries.get(FOCUS_PREFIX + filter_key(None, None)))
 
     def focus_label(self) -> str:
         s = self.summaries.get(FOCUS_PREFIX + filter_key(None, None))
