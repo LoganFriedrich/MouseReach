@@ -137,11 +137,16 @@ def test_progress_opens_with_the_dashboards_saved_count(app, tmp_path):
     path = tmp_path / "dashboard_counts.json"
     p = ProgressPanel(path)
     assert p.saved is None and "No saved count" in p.status.text()
+    assert p.focus_box.isHidden()                     # no focus list: no box
     _saved_count(path)
     p.load()
     assert p.table.rowCount() > 0 and "Saved count, as of" in p.status.text()
     assert not p.focus_check.isHidden()
     assert "CNT sessions" in p.focus_check.text()
+    assert not p.focus_box.isHidden()                 # on show without the tick
+    assert p.focus_box.text().splitlines()[0] == "CNT sessions"
+    assert "Waiting for triage: 20 pellets, 1 videos" in p.focus_box.text()
+    assert "Waiting for resegmentation: 0 pellets, 0 videos" in p.focus_box.text()
     p.focus_check.setChecked(True)
     assert p.table.columnCount() == 3          # Where / Pellets / Videos, as tab 1
 

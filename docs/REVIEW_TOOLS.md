@@ -1987,10 +1987,15 @@ keeps; it is never part of the tool. A subjects file is read as
 `mousereach-aspa-feed --subjects-file` reads it (either spelling of an id). A
 sessions file is found and read as the lab work order reads a `session_list`.
 When a sessions file is named, the focus is those sessions; otherwise it is
-every session of the listed animals. With a list set up, tab 1 shows one box,
-"Only <label>: what is left to do". Unticked, tab 1 is exactly as without it;
-with no list set up there is no box; a list that cannot be read shows a
-greyed-out box that says so, with the reason as its tooltip. Ticked, the table
+every session of the listed animals. With a list set up, tab 1 always shows a
+small framed box, with no tick needed: the label, then "Waiting for triage: N
+pellets, M videos" and "Waiting for resegmentation: N pellets, M videos" for
+the whole list (every project and cohort; triage pellets are those still
+waiting for an answer, resegmentation pellets every pellet of the video). Under
+it is a tick box, "Table below: only <label>". Unticked, the table is exactly
+as without a list; with no list set up there is neither box; a list that
+cannot be read shows a greyed-out tick box that says so, with the reason as its
+tooltip. Ticked, the table
 shows the same places for the focus sessions only, as Where / Pellets / Videos.
 Under the table is one bold line: "Left to do: N pellets in M videos (K pellets
 done)". The project and cohort choices still apply. How it counts:

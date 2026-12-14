@@ -109,6 +109,16 @@ def test_a_focus_session_inside_a_recording_still_to_cut_counts_as_waiting_to_be
     assert _rows(s)["to_cut"] == (20, 1)
 
 
+def test_the_focus_box_says_what_waits_for_triage_and_resegmentation():
+    files = {_v(1): _f("triage"), _v(2): _f("triage"), _v(3): _f("deep_review"),
+             _v(4): _f("analyzed"), _v(5, animal="PROJA0199"): _f("deep_review")}
+    s = sm.summarise_focus(files, FOCUS, open_pellets={_v(1): 3})
+    assert sm.remaining_text(s) == ("the paper animals\n"
+                                    "Waiting for triage: 23 pellets, 2 videos\n"
+                                    "Waiting for resegmentation: 20 pellets, 1 videos")
+    assert sm.remaining_text(sm.summarise(files)) == ""      # not a focus summary
+
+
 def test_project_and_cohort_still_narrow_the_focus():
     files = {_v(1): _f("analyzed"), _v(2, animal="PROJB0201"): _f("analyzed")}
     focus = sm.Focus(status="ok", label="x", subjects=frozenset({"PROJA0101", "PROJB0201"}))
@@ -139,6 +149,7 @@ def test_the_saved_count_keeps_the_focus_summaries(tmp_path):
     assert saved.has_focus() and saved.focus_label() == "the paper animals"
     assert saved.summary_for(None, None, focus=True).count("filed") == 1
     assert saved.summary_for(None, None).count("triage") == 1        # the plain one unchanged
+    assert saved.remaining_text().startswith("the paper animals\nWaiting for triage: ")
     empty = saved.summary_for("PROJB", None, focus=True)             # holds no focus session
     assert empty.total == 0 and all(not r.count for r in empty.rows)
 
@@ -213,11 +224,14 @@ def _cells(d, col):
     return [t.item(i, col).text() for i in range(t.rowCount())]
 
 
-def test_with_no_list_there_is_no_box_and_tab_1_is_as_before(rig):
+def test_with_no_list_there_is_no_box_and_tab_1_is_as_before(rig, monkeypatch):
+    # No list set up (never the machine's own lab settings, which may name one).
+    monkeypatch.setattr(sm, "read_focus", lambda: sm.Focus(status="none"))
     rig.adapter.gate.set()
     d, _ = rig.build()
     assert _pump(rig.app, 10, until=lambda: d._scan_finished)
     assert d.focus_check.isHidden() and not d._focus_on()
+    assert d.focus_box.isHidden()
     assert d.summary_table.columnCount() == 2
 
 
@@ -229,6 +243,11 @@ def test_the_box_shows_the_focus_in_pellets_and_videos_and_off_restores_tab_1(ri
     d, _ = rig.build()
     assert _pump(rig.app, 10, until=lambda: d._scan_finished)
     before = (_keys(d), _cells(d, 1))
+    # The focus box is on show without any tick: pellets, then videos.
+    assert not d.focus_box.isHidden() and not d.focus_check.isChecked()
+    assert d.focus_box.text().splitlines() == [
+        "the paper animals", "Waiting for triage: 0 pellets, 0 videos",
+        "Waiting for resegmentation: 0 pellets, 0 videos"]
     assert not d.focus_check.isHidden() and "the paper animals" in d.focus_check.text()
     d.focus_check.setChecked(True)
     t = d.summary_table

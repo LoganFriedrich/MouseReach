@@ -4,7 +4,8 @@ dashboard shows, laid out for a phone-sized window.
 Nothing here counts anything itself. It opens with the dashboard's saved
 count (summary.load_counts on the same file tab 1 reads, so it is instant),
 shows it with the dashboard's own summaries (SavedCounts.summary_for, with
-the focus box when the lab's settings name a focus list), and Refresh runs
+the focus tick box and the always-visible focus box, "what still waits for a
+person", when the lab's settings name a focus list), and Refresh runs
 the dashboard's count (summary.recount: the same folder scan, sheets, focus
 list and open pellets, saved to the same file) on a background thread, so
 triage never waits for it.
@@ -56,6 +57,14 @@ class ProgressPanel(QWidget):
         pick.addWidget(self.project_combo, 1)
         pick.addWidget(self.cohort_combo, 1)
         lay.addLayout(pick)
+        self.focus_box = QLabel("")            # always on show with a focus list
+        self.focus_box.setWordWrap(True)
+        self.focus_box.setObjectName("focus_box")
+        self.focus_box.setStyleSheet("QLabel#focus_box { border: 1px solid #6a7380; "
+                                     "padding: 4px 6px; font-weight: bold; }")
+        self.focus_box.setToolTip(summary_mod.REMAINING_TOOLTIP)
+        self.focus_box.setVisible(False)
+        lay.addWidget(self.focus_box)
         self.focus_check = QCheckBox("")
         self.focus_check.setVisible(False)
         lay.addWidget(self.focus_check)
@@ -95,10 +104,13 @@ class ProgressPanel(QWidget):
         self.project_combo.blockSignals(False)
         self._fill_cohorts()
         label = self.saved.focus_label() if self.saved else ""
-        self.focus_check.setText("Only %s: what is left to do" % label if label else "")
+        self.focus_check.setText("Table below: only %s" % label if label else "")
         self.focus_check.setVisible(bool(label))
         if not label:
             self.focus_check.setChecked(False)
+        box = self.saved.remaining_text() if self.saved else ""
+        self.focus_box.setText(box)
+        self.focus_box.setVisible(bool(box))
         self.render()
 
     def _fill_cohorts(self):
