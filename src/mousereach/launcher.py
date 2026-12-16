@@ -76,12 +76,6 @@ KEY DESIGN DECISIONS
    long caption is shortened (the whole sentence is in its tooltip or a "?"
    button), drop-downs do not widen to their longest entry (ui/panel_fit.py).
 
-ENTRY POINTS
-------------
-This file provides these CLI commands (defined in pyproject.toml):
-    mousereach          - Launch all tools
-    MouseReach          - Alias for mousereach
-
 USAGE
 -----
     mousereach                              # Launch the four everyday tabs
@@ -113,6 +107,10 @@ THE TABS
     Analysis (mousereach-dlc-window), View Features (mousereach-view-features),
     GT Tool (mousereach-gt), DLC Compare (mousereach-dlc-compare), FP/FN Review
     (mousereach-fpfn-review)
+
+The list of every command, printed after this text by `mousereach --help`, is
+built when the help is shown from the commands the installed package
+registers, with one line each from mousereach/commands.py.
 """
 
 import sys
@@ -605,8 +603,10 @@ def launch(video_path=None, steps=None):
     print("  mousereach-gt video.mp4            # Ground Truth tool")
     print("  mousereach-view-features           # Feature viewer (plays a video with its reaches)")
     print("  mousereach-segment-review video.mp4      # Boundary review only (~15s)")
-    print("  mousereach-review-pellet-outcomes        # Outcome review only (~15s)")
-    print("  mousereach-review-reaches                # Reach review only (~15s)")
+    # WHY with an argument: without --outcomes/--reaches or --dir these two
+    # print their usage and open nothing.
+    print("  mousereach-review-pellet-outcomes --outcomes FILE  # Outcome review only (~15s)")
+    print("  mousereach-review-reaches --reaches FILE           # Reach review only (~15s)")
     # WHY said here: the three per-step screens above read like the by-hand
     # route. They show one step's output; filed results come from the two tabs.
     print("No automatic watcher? Run videos from the Run Pipeline tab, review them")
@@ -668,6 +668,26 @@ def view_features():
                 takes_file=True)
 
 
+def _help_epilog() -> str:
+    """The text after the options in ``mousereach --help``: the parts of this
+    module's docstring a user needs (what the window is, USAGE, --step, THE
+    TABS; not the design notes), then the list of every installed command
+    (commands.py, read from the package's metadata, importing none of the
+    commands' modules). Never raises: it is built on every launch, not only
+    for --help, so anything that goes wrong here falls back to the docstring
+    alone rather than stopping the window from opening."""
+    doc = __doc__ or ""
+    try:
+        from mousereach.commands import command_list_text
+        intro = ("Launch the everyday MouseReach tools in one napari window with "
+                 "tabbed widgets.\n\n")
+        start = doc.find("USAGE\n")
+        return (intro + (doc[start:] if start >= 0 else doc) + "\n"
+                + command_list_text())
+    except Exception:
+        return doc
+
+
 def main():
     """Parse args and launch."""
     # Immediate feedback - shows before ANY heavy imports
@@ -681,7 +701,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Launch MouseReach tools",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__
+        epilog=_help_epilog()
     )
     parser.add_argument('video', nargs='?', type=Path,
                         help="Optional video file to auto-load")

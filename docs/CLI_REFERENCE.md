@@ -19,6 +19,13 @@ conda activate mousereach    # or the full path of the env if it was created wit
 mousereach-<command> --help
 ```
 
+`mousereach --help` ends with a list of every command the installed package
+provides, one line each, grouped like the sections below. The list is read
+from the package when the help is shown, and the lines are kept in
+`src/mousereach/commands.py`; a command registered in `pyproject.toml`
+without a line there still shows (under "Other"), and the test
+`tests/test_help_lists_every_command.py` fails until it has one.
+
 `mousereach` alone launches the full napari GUI with every tab; the
 commands here run one specific piece without the GUI (or launch one
 specific tool window). See docs/REVIEW_TOOLS.md for the operator
