@@ -84,21 +84,21 @@ STAGES = (
     ("arrival", "py", ["arrival2_prod.py"], {}),
     ("ssx_0", "py", ["ss_extract_prod.py", "0", "1"], {}),
     ("ssx3b_0", "py", ["ss_extract3b_prod.py", "0", "1"], {}),
-    ("features", "py", ["forest/piles_features_prod.py"], {}),
+    ("features", "py_features", ["forest/piles_features_prod.py"], {}),
     ("features_check", "features_check", [], {}),
     ("u1b", "py", ["-B", "forest/u1b_prod.py"], {}),
     ("tb_extract_0", "cmd", ["trackb\\sb_prod.cmd", "trackb\\extract_prod.py", "--shard", "0/1"], _TB),
     ("tb_pellets", "py", ["trackb/finish_prod.py", "pellets"], _TB),
-    ("tb_chain", "cmd", ["trackb\\sb_prod.cmd", "trackb\\run_chain_prod.py", "{EP}\\trackb\\extract", "{EP}\\trackb\\pellets.txt", "{O}", "prod_{TAG}",
+    ("tb_chain", "cmd_trackb", ["trackb\\sb_prod.cmd", "trackb\\run_chain_prod.py", "{EP}\\trackb\\extract", "{EP}\\trackb\\pellets.txt", "{O}", "prod_{TAG}",
                          "--workers", "2"], _TB),
-    ("tb_gone2", "py", ["trackb/prod_exec.py", "trackB_rule_gone_v2.py", "{O}\\measure.csv", "{O}\\pose.csv", "{O}\\calls_gone2.csv"], _TB),
-    ("tb_gone3", "py", ["trackb/trackB_rule_gone_v3_prod.py", "{O}\\calls_gone2.csv", "{O}\\calls_gone3.csv"], _TB),
+    ("tb_gone2", "py_trackb", ["trackb/prod_exec.py", "trackB_rule_gone_v2.py", "{O}\\measure.csv", "{O}\\pose.csv", "{O}\\calls_gone2.csv"], _TB),
+    ("tb_gone3", "py_trackb", ["trackb/trackB_rule_gone_v3_prod.py", "{O}\\calls_gone2.csv", "{O}\\calls_gone3.csv"], _TB),
     ("tb_finish", "py", ["trackb/finish_prod.py", "calls"], _TB),
     ("ss_reach", "py", ["ss_run3b_prod.py", "reach"], _TB),
     ("ss_outcome", "py", ["ss_run3b_prod.py", "outcome"], _TB),
     ("measure_columns", "measure_columns", [], {}),
     ("ssret", "py", ["ss_ret_prod.py", "{EP}\\calls_ssret_v1.csv"], dict(_TB, PROD_MEASURE="{O}\\measure.csv,{EP}\\measure_columns.csv")),
-    ("forest_calls", "py", ["forest/forest_calls_prod.py", "run"], _TB),
+    ("forest_calls", "py_forest", ["forest/forest_calls_prod.py", "run"], _TB),
     ("score_calls_prod", "score", ["joint_count_prod.py", "trackb\\calls_incell.csv", "--today-csv", "{EP}\\queue_today.csv", "--today-stage8"],
      dict(_TB, PROD_FOREST="calls_prod.csv")),
 )
@@ -306,6 +306,65 @@ def _footing_without_calls(ep: Path) -> bool:
     return True
 
 
+# Tables a stage of the chain would write for a run in which it has nothing to work on, with the real columns (checked against the tables of a batch).
+# A batch of a hundred videos always has something for each of these stages; one video often has not, and the stage then ends with an error on a table
+# without columns. For such a video the batch's tables hold no row, so an empty table with the real header says exactly the same.
+MEASURE_COLUMNS = ("ton_from_sf,toff_to_end,nfail,n_pre,bracket,ys_u,pitch_u,pitch_src,xl_u,xr_u,by_u,glow,pel_level,A_p,tray_shift_bracket_u,t_move_after_toff,"
+                   "noise_tray,noise_tray90,n_blocks,n_post_frames,span_s,first_block_t,reg_shift_max_u,struct_p95_max,struct_p95_med,gain_min,gain_max,"
+                   "big_area_max,big_blocks,seat_drop_rel,blk_max_any,blk_max_tray,blk_max_lip,blk_max_cellnb,blk_max_big,tracks,n_tracks,n_early_frames,"
+                   "n_early_pawfree,first_pawfree_after_toff,last_paw_after_toff,early_max_any,early_max_tray,early_max_lip,early_max_active,early_obj,"
+                   "corner_l_below_box_u,corner_r_below_box_u,lip_p75,lip_p10,refl_gain,cells_p10,active_p10,active_p50,pellet_id,video")
+EMPTY_TABLES = {
+    "tb_chain": (("measure.csv", MEASURE_COLUMNS), ("pose.csv", "pellet_id,pose_n,pose_hi_frac,pose_x,pose_y,pose_spread,pose_d_pillar"),
+                 ("calls_union3.csv", "pellet_id,call")),
+    "tb_gone2": (("calls_gone2.csv", "pellet_id,call,why,refusal"),),
+    "tb_gone3": (("calls_gone3.csv", "pellet_id,call,why,refusal,refusal3,why3,call_v2"),),
+}
+FOREST_CALLS_COLUMNS = "pellet_id,video,fold,n,pmax,ta,tb,p2,margin,call,cs,ce"
+
+
+def _detected_reaches(staged: Path, video_id: str) -> int:
+    try:
+        doc = json.loads((staged / ("%s_reach_assignments.json" % video_id)).read_text(encoding="utf-8"))
+        return sum(1 for r in doc.get("reaches") or [] if isinstance(r, dict) and r.get("segment_num") is not None)
+    except (OSError, ValueError):
+        return -1
+
+
+def _features_without_reaches(ep: Path, staged: Path, video_id: str) -> bool:
+    """True, and the table of errors written (no error), when the forest's feature stage failed ONLY because the video has no detected reach: it builds a
+    row per reach, and on no row at all it ends with an error on a table without columns. No row is what the batch's table holds for such a video (and
+    what the check after the stage accepts); the forest then has nothing to choose (see _forest_without_reaches)."""
+    if _detected_reaches(staged, video_id) != 0:
+        return False
+    (ep / "forest").mkdir(parents=True, exist_ok=True)
+    (ep / "forest" / "features_errors.csv").write_text("video,error\n", encoding="utf-8")
+    return True
+
+
+def _forest_without_reaches(ep: Path, staged: Path, video_id: str) -> bool:
+    """True, and empty call tables written, for a video with no detected reach whose feature stage wrote no table (see _features_without_reaches)."""
+    if (ep / "forest" / "features.parquet").is_file() or _detected_reaches(staged, video_id) != 0:
+        return False
+    (ep / "forest" / "calls_prod.csv").write_text(FOREST_CALLS_COLUMNS + "\n", encoding="utf-8")
+    (ep / "forest" / "calls_fold.csv").write_text(FOREST_CALLS_COLUMNS + ",fold_used\n", encoding="utf-8")
+    return True
+
+
+def _trackb_without_pellets(ep: Path, outd_tb: Path, name: str) -> bool:
+    """True, and the stage's empty tables written, when the picture cut of track B holds no pellet in this run (the bracket chain named no reach to cut)."""
+    lst = ep / "trackb" / "pellets.txt"
+    try:
+        if any(l.strip() for l in lst.read_text(encoding="utf-8").splitlines()):
+            return False
+    except OSError:
+        return False
+    outd_tb.mkdir(parents=True, exist_ok=True)
+    for fname, cols in EMPTY_TABLES[name]:
+        (outd_tb / fname).write_text(cols + "\n", encoding="utf-8")
+    return True
+
+
 def _measure_columns(ep: Path) -> None:
     """A measure table with the columns ``pellet_id, stop, tracks`` and no row, given to the chain's ssret stage beside the run's own measure table (the stage
     takes a comma list and joins the tables).
@@ -449,10 +508,19 @@ def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
                 _measure_columns(ep)
                 continue
             stage_env = dict(env, **{k: _fill(v, ep, RUN_TAG) for k, v in extra.items()})
-            cmd = _command("py" if how in ("py_table", "py_footing") else how, [_fill(a, ep, RUN_TAG) for a in args], cfg, chain, launcher=bool(replaced))
+            if how in ("cmd_trackb", "py_trackb") and _trackb_without_pellets(ep, Path(_fill("{O}", ep, RUN_TAG)), name):
+                logger.info("%s: no pellet for the track-B picture cut; stage %s has nothing to do (empty tables written)", video_id, name)
+                continue
+            if how == "py_forest" and _forest_without_reaches(ep, q / video_id, video_id):
+                logger.info("%s: no detected reach for the forest to choose; empty call tables written", video_id)
+                continue
+            cmd = _command({"py_table": "py", "py_footing": "py", "py_features": "py", "py_trackb": "py", "py_forest": "py", "cmd_trackb": "cmd"}.get(how, how), [_fill(a, ep, RUN_TAG) for a in args], cfg, chain, launcher=bool(replaced))
             code = _run_stage(cmd, stage_env, chain, ep / "logs" / (name + ".log"), limit - (time.time() - t0))
             if code != 0 and how == "py_footing" and _footing_without_calls(ep):
                 logger.info("%s: the bracket chain named no reach; the footing stage has nothing to check (empty table written)", video_id)
+                continue
+            if code != 0 and how == "py_features" and _features_without_reaches(ep, q / video_id, video_id):
+                logger.info("%s: no detected reach; the forest's feature stage has no row to write", video_id)
                 continue
             if code != 0 and how != "py_table":
                 raise StageFailed("stage %s of the chain ended with error %s (log: %s)" % (name, code, ep / "logs" / (name + ".log")))

@@ -565,3 +565,46 @@ def test_a_footing_stage_that_fails_with_a_named_reach_is_still_a_failed_stage(v
     cfg = _footing_chain(tmp_path, "pellet_id,step\n%s|100,12\n" % S)
     with pytest.raises(runner.StepsUnavailable, match=r"stage footing of the chain ended with error 1 .*tried 2 time"):
         runner.run_chain(video, S, cfg, stages=FOOT_STAGES)
+
+
+def _stage_script(tmp_path, body):
+    """a fake chain whose one script does what its first argument says (see the tests below); the scoring step is the usual SCORE"""
+    return dict(_fake_chain(tmp_path, ("import os, sys\nEP = os.environ['PROD_EP']\nwhat = sys.argv[1:2]\n" + body + "\n") + SCORE), retry_wait_s=0.01)
+
+
+def test_the_feature_stage_of_a_video_without_a_detected_reach_gives_the_forest_empty_tables(video, tmp_path):
+    """no reach, no row: the frozen feature stage ends with an error on a table without columns, in a batch the video simply has no row; the forest then has
+    nothing to choose and its call tables hold no row for the video. With detected reaches the same error stays a failure."""
+    body = ("if what == ['feat']:\n    raise SystemExit(1)\n"
+            "if what == ['forest']:\n    raise SystemExit(9)\n"                       # the forest stage must not be run at all
+            "if what == ['look']:\n"
+            "    assert open(os.path.join(EP, 'forest', 'calls_prod.csv')).read().startswith('pellet_id,video,fold,n,pmax')\n"
+            "    assert open(os.path.join(EP, 'forest', 'calls_fold.csv')).read().strip().endswith('fold_used')\n"
+            "    assert open(os.path.join(EP, 'forest', 'features_errors.csv')).read() == 'video,error\\n'\n    raise SystemExit(0)")
+    stages = (("features", "py_features", ["score.py", "feat"], {}), ("forest_calls", "py_forest", ["score.py", "forest"], {}),
+              ("look", "py", ["score.py", "look"], {}), ("score_calls_prod", "score", ["score.py"], {}))
+    cfg = _stage_script(tmp_path, body)
+    with pytest.raises(runner.StepsUnavailable, match=r"stage features of the chain ended with error 1"):
+        runner.run_chain(video, S, cfg, stages=stages)                                  # the video has reaches: a failed stage
+    (video / ("%s_reach_assignments.json" % S)).write_text(json.dumps({"reaches": []}), encoding="utf-8")
+    assert runner.run_chain(video, S, cfg, stages=stages)["rows"]
+
+
+def test_the_picture_cut_of_track_b_without_a_pellet_gives_its_stages_empty_tables(video, tmp_path):
+    """no pellet to cut (the bracket chain named no reach): the frozen stages end with an error on empty tables; in a batch the video has no row there"""
+    body = ("if what == ['cut']:\n    os.makedirs(os.path.join(EP, 'trackb'), exist_ok=True)\n"
+            "    open(os.path.join(EP, 'trackb', 'pellets.txt'), 'w').write(os.environ['PELLETS'])\n    raise SystemExit(0)\n"
+            "if what == ['chain']:\n    raise SystemExit(9)\n"                        # the frozen stages must not be run
+            "if what == ['look']:\n    o = os.path.join(EP, 'trackb', 'chain_out')\n"
+            "    for f in ('measure.csv', 'pose.csv', 'calls_union3.csv', 'calls_gone2.csv', 'calls_gone3.csv'):\n"
+            "        t = open(os.path.join(o, f)).read()\n        assert t.endswith('\\n') and t.count('\\n') == 1 and t.startswith('pellet_id') or f == 'measure.csv', f\n"
+            "    assert 'pellet_id' in open(os.path.join(o, 'measure.csv')).read().split(',')\n    raise SystemExit(0)")
+    stages = (("tb_pellets", "py", ["score.py", "cut"], {"PELLETS": "\n"}),
+              ("tb_chain", "py_trackb", ["score.py", "chain"], {}), ("tb_gone2", "py_trackb", ["score.py", "chain"], {}),
+              ("tb_gone3", "py_trackb", ["score.py", "chain"], {}), ("look", "py", ["score.py", "look"], {}),
+              ("score_calls_prod", "score", ["score.py"], {}))
+    cfg = _stage_script(tmp_path, body)
+    assert runner.run_chain(video, S, cfg, stages=stages)["rows"]
+    stages = (("tb_pellets", "py", ["score.py", "cut"], {"PELLETS": "%s|100\n" % S}),) + stages[1:]
+    with pytest.raises(runner.StepsUnavailable, match=r"stage tb_chain of the chain ended with error 9"):
+        runner.run_chain(video, S, cfg, stages=stages)                                  # a pellet to cut: the stage is run, and its failure counts
