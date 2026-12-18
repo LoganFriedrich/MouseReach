@@ -104,3 +104,26 @@ def test_the_refusals_hold_with_the_flag(queues):
     assert _files(b) == before
     out = rr.rerun_from_segmentation(["20200101_ABC9909_P1"], preview=True, added_steps=True)       # a filed or unknown video is not in a queue: never taken
     assert out[0]["did"] == "refused" and "not in the triage queue" in out[0]["said"]
+
+
+def test_stored_calls_are_offered_only_to_a_video_that_is_not_cut_again(queues, monkeypatch, tmp_path):
+    env = queues
+    proc = env["roots"]["PROCESSING"]
+    seen = {}
+    from mousereach.watcher.orchestrator import ProcessingOrchestrator as PO
+
+    def _pipeline(self, work):
+        seen["calls_from"] = added_steps.calls_from(proc, work["id"])
+        self.db.update_state(work["id"], "processed")
+        return True
+    monkeypatch.setattr(PO, "_run_pipeline", _pipeline)
+    b = triage_bundle(env, answered=False)
+    _row(env, V, "triage")
+    rr.rerun_from_segmentation([V], added_steps=True, calls_from=tmp_path / "calls")
+    assert seen["calls_from"] is None                                   # cut again first: the stored calls were made on other cuts
+    b = triage_bundle(env, answered=False)
+    _trial_cut(b)
+    db = env["db"]()
+    db.force_state(V, "triage", reason="test fixture")
+    rr.rerun_from_segmentation([V], added_steps=True, calls_from=tmp_path / "calls")
+    assert seen["calls_from"] == str(tmp_path / "calls")

@@ -497,13 +497,14 @@ def entry_for(bundle, video_id: str) -> str:
     return ENTRY_STEPS if isinstance(doc, dict) and doc.get(TRIAL_KEY) is True else ENTRY_SEGMENTATION
 
 
-def _write_steps_marker(bundle: Path, video_id: str, entry: str) -> Path:
+def _write_steps_marker(bundle: Path, video_id: str, entry: str, calls_from=None) -> Path:
     """The added steps' run marker (mousereach/added_steps): while it lies beside the video's files in Processing they run after reach assignment, whatever the
     settings' switch says."""
     from mousereach.pipeline.fsutil import write_json_atomic, ADDED_STEPS_MARKER_SUFFIX
     path = Path(bundle) / ("%s%s" % (video_id, ADDED_STEPS_MARKER_SUFFIX))
     write_json_atomic(path, {"what": "run through the added steps of the pellet outcome algorithm and the causal reach assignment algorithm, started by a person",
                              "starts_at": entry,
+                             "calls_from": str(calls_from) if calls_from else None,
                              "requested_by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
                              "requested_at": datetime.now().isoformat(timespec="seconds")}, indent=2)
     return path
@@ -578,7 +579,7 @@ def _queue_bundle(video_id: str) -> Path:
     return Path(Paths.DEEP_REVIEW) / video_id
 
 
-def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = False, added_steps: bool = False) -> Optional[str]:
+def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = False, added_steps: bool = False, calls_from=None) -> Optional[str]:
     """Take one video back from its queue to Processing, to run from segmentation (the triage queue; with ``from_resegmentation`` also an eligible video of the
     re-segmentation queue). None on success, else why not (nothing moved). ``added_steps``: the video also carries the added steps' marker, and one whose cuts
     are the trial segmenter's already starts at the checks instead (entry_for)."""
@@ -590,7 +591,7 @@ def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = Fal
     from mousereach.config import Paths
     from_deep = bool(getattr(Paths, "DEEP_REVIEW", None)) and Path(bundle).parent == Path(Paths.DEEP_REVIEW)
     if not from_deep:
-        return _move_back(bundle, video_id, db, processing_dir, None, added_steps=added_steps)
+        return _move_back(bundle, video_id, db, processing_dir, None, added_steps=added_steps, calls_from=calls_from)
     # A re-segmentation video is a person's to cut. From here to the end of the move this command holds the video's review claim (review/review_claims), so a
     # review window picking its next video passes it by, and the eligibility is asked once more under that claim. WHY: between the check above and the move a
     # reviewer could open the video in the fixer and start setting cuts that the move would then take away from under the window.
@@ -605,12 +606,12 @@ def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = Fal
         routing, why = _routing_record(bundle, video_id)
         if why:
             return "%s: %s; nothing was moved" % (video_id, why)
-        return _move_back(bundle, video_id, db, processing_dir, routing, added_steps=added_steps)
+        return _move_back(bundle, video_id, db, processing_dir, routing, added_steps=added_steps, calls_from=calls_from)
     finally:
         review_claims.release(bundle)
 
 
-def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optional[dict], added_steps: bool = False) -> Optional[str]:
+def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optional[dict], added_steps: bool = False, calls_from=None) -> Optional[str]:
     """The move of take_back, once every refusal has been asked: keep a copy of the outputs, write the kept reason (``routing`` given: a re-segmentation video) and
     the run marker into the bundle, and return it to Processing all or nothing. None on success, else why not (nothing moved, nothing written left behind)."""
     from mousereach.watcher import review_return
@@ -627,7 +628,9 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
         if from_deep:
             written.append(_keep_reason(bundle, video_id, routing))    # inside the bundle: it moves with the files, all or nothing
         if added_steps:
-            written.append(_write_steps_marker(bundle, video_id, ENTRY_STEPS if steps_only else ENTRY_SEGMENTATION))
+            # stored calls belong to the cuts the stored run read: they are offered only to a video that is not cut again
+            written.append(_write_steps_marker(bundle, video_id, ENTRY_STEPS if steps_only else ENTRY_SEGMENTATION,
+                                               calls_from=calls_from if steps_only else None))
         if not steps_only:
             written.append(_write_marker(bundle, video_id, earlier=routing))
             marked = _record_rerun_history(bundle, video_id)
@@ -697,7 +700,7 @@ def _preview_words(vid: str, from_deep: bool, added_steps: bool = False) -> str:
 
 
 def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], None]] = None, preview: bool = False,
-                            from_resegmentation: bool = False, added_steps: bool = False) -> List[Dict]:
+                            from_resegmentation: bool = False, added_steps: bool = False, calls_from=None) -> List[Dict]:
     """Take each named triage video back and run it from segmentation. Returns one dict per video: ``video``, ``did`` ('refused', 'would take back', 'taken back and
     queued for the watcher', 'taken back and run by hand'), ``said`` (one sentence for a person) and, for a run by hand, ``run`` (run_one's summary). Never raises.
     ``from_resegmentation`` (off unless a person asks): a named video waiting in the RE-SEGMENTATION queue is taken too, when no person set or confirmed its
@@ -745,8 +748,13 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
                          else "segmentation, then through the added outcome and reach steps")
             if preview:
                 rec.update(did="would take back", said=_preview_words(vid, from_deep, added_steps))
+                if added_steps and calls_from and rec.get("entry") == ENTRY_STEPS:
+                    from mousereach.added_steps import precomputed
+                    _stored, _why = precomputed.lookup(calls_from, _queue_bundle(vid), vid)
+                    rec["said"] += (" Its stored calls in %s would be written (no chain run)." % calls_from if _stored is not None
+                                    else " The chain would be run on it; its stored calls would not be used: %s." % _why)
                 continue
-            why = take_back(vid, db, processing_dir, from_resegmentation=from_resegmentation, added_steps=added_steps)
+            why = take_back(vid, db, processing_dir, from_resegmentation=from_resegmentation, added_steps=added_steps, calls_from=calls_from)
             if why:
                 rec["said"] = why
                 _say(vid, why)
@@ -803,6 +811,12 @@ def main(argv=None) -> int:
                           "triage do not pass them by themselves): a video the trial segmenter already cut keeps its cuts, reaches, outcomes and assignments "
                           "and runs only those steps, the checks and the gate; any other video is first re-run from segmentation as without this flag, then "
                           "passes them. --preview says which of the two each video would be. The refusals are unchanged"))
+    ap.add_argument("--calls-from", dest="calls_from", metavar="FOLDER",
+                    help=("with --added-steps: a folder of calls the frozen chain already made in a bulk run (DECIDED_all.csv, LEFT_WITH_PERSON_all.csv). For "
+                          "a video that is not cut again, the stored calls are written instead of running the chain (seconds instead of minutes) when they "
+                          "belong to the video's present files: its pellets are the stored pellets, every open pellet has a stored call, each stored reach "
+                          "is one of the pellet's reaches, and no input file changed after the stored run scored the video. Otherwise the chain is run. "
+                          "--preview says which"))
     ap.add_argument("--from-resegmentation", action="store_true",
                     help=("also take NAMED videos that wait in the re-segmentation queue, when no person set or confirmed their boundaries there and nobody is at "
                           "work on them (no cuts, confirmation, clear, claim or change in the last 30 minutes) and they were sent there by \"Escalate: bad "
@@ -819,7 +833,7 @@ def main(argv=None) -> int:
         return 1
     bad = 0
     for rec in rerun_from_segmentation(ids, progress=None, preview=args.preview, from_resegmentation=args.from_resegmentation,
-                                       added_steps=args.added_steps):
+                                       added_steps=args.added_steps, calls_from=args.calls_from if args.added_steps else None):
         print(_ascii(summary_line(rec)))
         if rec["did"] == "refused" or (rec.get("run") or {}).get("error"):
             bad += 1

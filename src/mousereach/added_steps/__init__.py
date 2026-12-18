@@ -69,6 +69,15 @@ def ordered_for(folder, video_id: str) -> bool:
     return (Path(folder) / ("%s%s" % (video_id, MARKER_SUFFIX))).is_file()
 
 
+def calls_from(folder, video_id: str) -> Optional[str]:
+    """The folder of stored calls the take-back named for this video (its marker's ``calls_from``), or None."""
+    try:
+        doc = json.loads((Path(folder) / ("%s%s" % (video_id, MARKER_SUFFIX))).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return (doc.get("calls_from") or None) if isinstance(doc, dict) else None
+
+
 def enabled_for(folder, video_id: str, cfg: dict) -> bool:
     """Do the added steps run for this video? Yes when a person ordered it (the marker), else as the switch says (default: on)."""
     return ordered_for(folder, video_id) or cfg.get("run_in_normal_processing", True) is not False
@@ -97,6 +106,7 @@ def run_step(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) 
       * switched off in the settings and not ordered by a person's take-back: nothing;
       * the outcomes file says the steps ran on it: only the reaches they named are put back on the assignments file (apply.reapply_reaches);
       * no pellet is open for a person: the chain is not called (the outcomes file is noted, so it is not asked again);
+      * the take-back named a folder of stored calls and they are the calls for the video's present files (precomputed.lookup): those are written;
       * else the chain is called (runner.run_chain) and its sure calls are written (apply.write_decisions).
 
     ``run_chain`` is the test seam for the chain call."""
@@ -116,13 +126,24 @@ def run_step(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) 
         if n_open == 0:
             apply.note_run(folder, video_id, {"open_pellets": 0, "decided": 0, "left_with_a_person": []})
             return None
-        try:
-            result = (run_chain or runner.run_chain)(folder, video_id, cfg)
-        except runner.StepsUnavailable as e:
-            return "added outcome / reach steps could not run, the video goes on as without them (%s)" % e
+        result, how = None, "the chain run on the video"
+        stored = calls_from(folder, video_id)
+        if stored:
+            from . import precomputed
+            result, why_not = precomputed.lookup(stored, folder, video_id)
+            if result is not None:
+                result["chain_sha256"] = runner.hash_label(cfg)
+                how = "stored calls of batch %s" % result["calls"]["batch"]
+            else:
+                how = "the chain run on the video; its stored calls were not used: %s" % why_not
+        if result is None:
+            try:
+                result = (run_chain or runner.run_chain)(folder, video_id, cfg)
+            except runner.StepsUnavailable as e:
+                return "added outcome / reach steps could not run, the video goes on as without them (%s)" % e
         summary = apply.write_decisions(folder, video_id, result)
-        return ("added outcome / reach steps (%s): %d open pellet(s), %d decided, %d left with a person"
-                % (CHAIN_NAME, summary["n_open"], len(summary["decided"]), len(summary["left"])))
+        return ("added outcome / reach steps (%s; %s): %d open pellet(s), %d decided, %d left with a person"
+                % (CHAIN_NAME, how, summary["n_open"], len(summary["decided"]), len(summary["left"])))
     except Exception as e:
         logger.exception("%s: added outcome / reach steps", video_id)
         return "added outcome / reach steps failed; the video goes on (%s)" % e

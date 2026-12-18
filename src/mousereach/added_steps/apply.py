@@ -11,7 +11,8 @@ WHAT IS WRITTEN, AND ONLY THIS
         untouched call every reach of the segment is a miss.
     The interaction frame is kept only when it lies inside the named reach; otherwise it is empty (the chain names a reach, not a frame; an invented frame
     would be read downstream as a fact).
-    The outcomes file carries ``added_steps_run``: the chain's name and hash, when it ran, how many pellets were open, how many were decided, and why each
+    The outcomes file carries ``added_steps_run``: the chain's name and hash, where the calls came from (``calls``: computed now, or precomputed
+    with the folder, batch and table hashes: precomputed.py), when it ran, how many pellets were open, how many were decided, and why each
     other one stays with a person. That record is also how the pipeline knows the steps had their turn on this file.
 
 WHAT IS NEVER WRITTEN
@@ -172,7 +173,7 @@ def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> di
             decided.append(dict(rec, outcome=outcome, reach=list(reach) if reach else None, outcome_by=_steps(row.get("outcome_by")),
                                 reach_by=_steps(row.get("reach_by")) if reach else []))
     summary = {"n_open": len(open_now), "decided": decided, "left": left + stray, "kept_in": None}
-    note = {"open_pellets": len(open_now), "decided": len(decided),
+    note = {"calls": result.get("calls") or {"source": "computed"}, "open_pellets": len(open_now), "decided": len(decided),
             "left_with_a_person": [{"segment_num": x.get("segment_num"), "reason": x["reason"]} for x in left]}
     if decided:
         summary["kept_in"] = str(_keep_copies([out_path, asg_path], seg_path, archive_dir))

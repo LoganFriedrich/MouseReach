@@ -332,3 +332,96 @@ def test_the_orchestrators_step_never_fails_the_video(monkeypatch, tmp_path):
     logged.clear()
     PO._added_steps(me, S)
     assert logged == []                                                 # nothing to do: nothing said
+
+
+# ---------------------------------------------------------------- stored calls instead of a chain run
+
+def _calls_folder(tmp_path, decided=True):
+    for name in ("%s_reaches.json" % S, "%s.mp4" % S, "%sDLC_resnet101_TestModelshuffle3_100.h5" % S):      # the video's other input files
+        (tmp_path / "proc" / name).write_bytes(b"{}")
+    d = tmp_path / "calls"
+    (d / "b007").mkdir(parents=True)
+    (d / "DECIDED_all.csv").write_text(
+        "pellet_id,outcome,reach_start,reach_end,deciding_step,batch\n"
+        + ("%s|100,displaced,400,412,outcome: incell_v1; reach: chain+forest_v3,b007\n" % S if decided else ""), encoding="utf-8")
+    (d / "LEFT_WITH_PERSON_all.csv").write_text(
+        "pellet_id,reason,state,sent_reason_today,batch\n%s|1900,outcome open,person: outcome open,fell_through,b007\n"
+        "%s|3700,outcome open,person: outcome open,fell_through,b007\n" % (S, S), encoding="utf-8")
+    (d / "b007" / "JOINTS_rows_stage8_b007_calls_prod.csv").write_text("pellet_id\n", encoding="utf-8")
+    return d
+
+
+def _ordered_with_stored_calls(video, calls):
+    _marker(video).write_text(json.dumps({"calls_from": str(calls)}), encoding="utf-8")
+
+
+def test_stored_calls_for_the_videos_present_files_are_written_without_a_chain_run(video, tmp_path, monkeypatch):
+    from mousereach.added_steps import precomputed
+    monkeypatch.setattr(apply, "_keep_copies", lambda files, seg, archive_dir=None: tmp_path / "kept")
+    calls = _calls_folder(tmp_path)
+    result, why = precomputed.lookup(calls, video, S)
+    assert why == "" and result["rows"]["%s|100" % S]["reach"] == (400, 412) and result["calls"]["batch"] == "b007"
+    _ordered_with_stored_calls(video, calls)
+    said = added_steps.run_step(video, S, cfg={}, run_chain=lambda *a: pytest.fail("stored calls fit: the chain is not run"))
+    assert "stored calls of batch b007" in said and "1 decided" in said
+    out, asg = _docs(video)
+    assert out["segments"][0]["added_steps"]["outcome_decided_by"]["steps"] == ["incell_v1"]
+    assert out["segments"][0]["added_steps"]["reach_decided_by"]["steps"] == ["chain", "forest_v3"]
+    assert asg["reaches"][1]["label"] == "causal_displaced_sa"
+    src = out["added_steps_run"]["calls"]
+    assert src["source"] == "precomputed" and src["batch"] == "b007" and set(src["tables_sha256"]) == {"DECIDED_all.csv", "LEFT_WITH_PERSON_all.csv"}
+
+
+def test_stored_and_computed_calls_write_the_same_files(video, tmp_path, monkeypatch):
+    from mousereach.added_steps import precomputed
+    start = {p.name: p.read_bytes() for p in video.iterdir()}
+    stored, _ = precomputed.lookup(_calls_folder(tmp_path), video, S)
+    apply.write_decisions(video, S, stored, archive_dir=tmp_path / "k1")
+    a = _docs(video)
+    for name, data in start.items():
+        (video / name).write_bytes(data)
+    apply.write_decisions(video, S, _result(f100=FREED_1, f1900=OPEN_2, f3700=OPEN_2), archive_dir=tmp_path / "k2")
+    b = _docs(video)
+    for out in (a[0], b[0]):
+        for k in ("calls", "ran_at", "chain_sha256"):
+            out["added_steps_run"].pop(k)
+    assert a == b
+
+
+def test_a_file_changed_after_the_stored_run_sends_the_video_to_the_chain(video, tmp_path, monkeypatch):
+    import os
+    import time
+    from mousereach.added_steps import precomputed
+    monkeypatch.setattr(apply, "_keep_copies", lambda files, seg, archive_dir=None: tmp_path / "kept")
+    calls = _calls_folder(tmp_path)
+    later = time.time() + 3600
+    os.utime(video / ("%s_pellet_outcomes.json" % S), (later, later))
+    result, why = precomputed.lookup(calls, video, S)
+    assert result is None and "changed after the stored run" in why
+    _ordered_with_stored_calls(video, calls)
+    called = []
+    said = added_steps.run_step(video, S, cfg={}, run_chain=lambda f, v, c: (called.append(v), _result(f100=FREED_1, f1900=OPEN_2))[1])
+    assert called == [S] and "stored calls were not used" in said
+    assert _docs(video)[0]["added_steps_run"]["calls"] == {"source": "computed"}
+
+
+def test_stored_calls_that_do_not_fit_the_present_files_are_not_used(video, tmp_path):
+    from mousereach.added_steps import precomputed
+    calls = _calls_folder(tmp_path)
+    assert precomputed.lookup(calls, video, "20200101_ABC9902_P1") == (None, "no stored call for it")
+    seg = video / ("%s_segments.json" % S)
+    seg.write_text(json.dumps({"boundaries": [90, 1900, 3700, 5500]}), encoding="utf-8")            # cut again since: another first frame
+    assert "not a segment of its present cuts" in precomputed.lookup(calls, video, S)[1]
+    seg.write_text(json.dumps({"boundaries": BOUNDS}), encoding="utf-8")
+    asg_path = video / ("%s_reach_assignments.json" % S)
+    asg = json.loads(asg_path.read_text(encoding="utf-8"))
+    asg["reaches"][1]["end_frame"] = 413                                                           # the reaches were detected again since
+    asg_path.write_text(json.dumps(asg), encoding="utf-8")
+    assert "not one of that pellet's present reaches" in precomputed.lookup(calls, video, S)[1]
+    assert precomputed.lookup(tmp_path / "nowhere", video, S)[0] is None
+
+
+def test_an_open_pellet_without_a_stored_call_sends_the_video_to_the_chain(video, tmp_path):
+    from mousereach.added_steps import precomputed
+    calls = _calls_folder(tmp_path, decided=False)                      # the stored run has no row for pellet 1, which is open
+    assert "open now and the stored run has no call" in precomputed.lookup(calls, video, S)[1]

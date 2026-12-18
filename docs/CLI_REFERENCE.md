@@ -2020,12 +2020,13 @@ It runs on the processing machine or on a single machine (`watcher.mode`
 
 ### `mousereach-rerun-from-segmentation`
 
-*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue whose boundaries no person set or confirmed there. With `--added-steps` the videos taken back pass the added steps of the pellet outcome algorithm and the causal reach assignment algorithm: one the trial segmenter already cut runs only those steps (cuts, reaches, outcomes and assignments kept), any other is first re-run from segmentation. Written by hand; a regenerated file must keep it.*
+*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue whose boundaries no person set or confirmed there. With `--added-steps` the videos taken back pass the added steps of the pellet outcome algorithm and the causal reach assignment algorithm: one the trial segmenter already cut runs only those steps (cuts, reaches, outcomes and assignments kept), any other is first re-run from segmentation; with `--calls-from FOLDER` the calls a bulk run of the chain already stored are written instead of running the chain, when they belong to the video's present files. Written by hand; a regenerated file must keep it.*
 
 ```
 usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
                                           [--project GROUP] [--preview]
                                           [--added-steps]
+                                          [--calls-from FOLDER]
                                           [--from-resegmentation]
                                           [videos ...]
 
@@ -2066,6 +2067,17 @@ options:
                         without this flag, then passes them. --preview says
                         which of the two each video would be. The refusals are
                         unchanged
+  --calls-from FOLDER   with --added-steps: a folder of calls the frozen chain
+                        already made in a bulk run (DECIDED_all.csv,
+                        LEFT_WITH_PERSON_all.csv). For a video that is not cut
+                        again, the stored calls are written instead of running
+                        the chain (seconds instead of minutes) when they
+                        belong to the video's present files: its pellets are
+                        the stored pellets, every open pellet has a stored
+                        call, each stored reach is one of the pellet's
+                        reaches, and no input file changed after the stored
+                        run scored the video. Otherwise the chain is run.
+                        --preview says which
   --from-resegmentation
                         also take NAMED videos that wait in the re-
                         segmentation queue, when no person set or confirmed

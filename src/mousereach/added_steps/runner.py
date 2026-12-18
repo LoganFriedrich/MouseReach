@@ -151,6 +151,14 @@ def _verify_list(hf: Path) -> int:
     return n
 
 
+def hash_label(cfg: dict) -> str:
+    """The sha256 of the chain's hash list (the label of which chain's calls are written), or "" when it cannot be read. Verifies nothing."""
+    try:
+        return _sha256(hash_file_of(cfg))
+    except Exception:
+        return ""
+
+
 def verify_chain(cfg: dict) -> str:
     """Verify the chain's own hash list and every further one the settings name (``extra_hash_files``). Returns the sha256 of the chain's hash list (the
     label of what ran). Raises StepsUnavailable when a file differs or is missing: a chain that is not the frozen one, or whose inputs moved, never runs."""
