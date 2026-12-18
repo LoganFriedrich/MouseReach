@@ -14,6 +14,9 @@ Production entry point::
     from mousereach.outcomes.v6_cascade import detect_outcomes_v6_cascade, VERSION
 """
 VERSION = "6.2.0"
+# What the cascade stamps into the file it writes: the algorithm as it was before its added last steps (mousereach/added_steps). Those steps raise the
+# file's stamp to VERSION when they have had their turn on it completely; a file they could not run on keeps this number, so it says what it holds.
+VERSION_BEFORE_ADDED_STEPS = "6.1.0"
 
 from .detector import detect_outcomes_v6_cascade  # noqa: E402, F401
 

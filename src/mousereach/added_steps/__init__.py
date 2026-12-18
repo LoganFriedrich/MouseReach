@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 # The key a file these steps wrote carries, and the name of the frozen chain that decided.
 STEPS_KEY = "added_steps"
 RUN_KEY = "added_steps_run"
+COULD_NOT_RUN_KEY = "added_steps_could_not_run"
 CHAIN_NAME = "best_v6_p15_prod3"
 
 
@@ -100,8 +101,18 @@ def open_pellets(folder, video_id: str) -> int:
 
 
 def run_step(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) -> Optional[str]:
-    """The pipeline step, called by the orchestrator after reach assignment. Returns one sentence for the log, or None when there was nothing to do or say.
-    Never raises, and never fails the video: steps that cannot run leave the files as the earlier steps wrote them and the video goes on to the checks.
+    """run_step_status's sentence alone (None when there was nothing to do or say)."""
+    return run_step_status(folder, video_id, cfg=cfg, run_chain=run_chain)["said"]
+
+
+def run_step_status(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) -> dict:
+    """The pipeline step, called by the orchestrator after reach assignment. Returns ``{"said": one sentence for the log or None, "could_not_run": the
+    cause or None, "decided": n, "not_sure": {rule: n}}``. Never raises, and never fails the video: steps that cannot run leave the files as the earlier
+    steps wrote them (but for the recorded cause) and the video goes on to the checks.
+
+    TWO KINDS OF "NO CALL", NEVER MIXED. NOT SURE: the chain judged the pellet and a rule held it back -- recorded per pellet with the rule
+    (``added_steps_run.left_with_a_person``), the video is done. COULD NOT RUN: nothing was judged -- the cause is recorded
+    (``added_steps_could_not_run``), the video is NOT done: no decision, no raised version, and the steps are tried again at its next pass.
 
       * switched off in the settings and not ordered by a person's take-back: nothing;
       * the outcomes file says the steps ran on it: only the reaches they named are put back on the assignments file (apply.reapply_reaches);
@@ -112,20 +123,31 @@ def run_step(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) 
     ``run_chain`` is the test seam for the chain call."""
     from . import apply
     folder = Path(folder)
+    out = {"said": None, "could_not_run": None, "decided": 0, "not_sure": {}}
+
+    def _could_not(cause, pellets=None, record=True):
+        if record:
+            apply.note_could_not_run(folder, video_id, cause, pellets)
+        out.update(could_not_run=cause, said="added outcome / reach steps COULD NOT RUN, the video goes on as without them and is tried again at "
+                                             "its next pass (%s)" % cause)
+        return out
+
     try:
         if not (folder / ("%s_pellet_outcomes.json" % video_id)).is_file() or not (folder / ("%s_reach_assignments.json" % video_id)).is_file():
-            return None
+            return out
         if already_ran(folder, video_id):
             n = apply.reapply_reaches(folder, video_id)
-            return ("added outcome / reach steps: the causal reach of %d pellet(s) they decided earlier put back on the assignments file" % n) if n else None
+            if n:
+                out["said"] = "added outcome / reach steps: the causal reach of %d pellet(s) they decided earlier put back on the assignments file" % n
+            return out
         from . import runner
         cfg = settings() if cfg is None else cfg
         if not enabled_for(folder, video_id, cfg):
-            return None
+            return out
         n_open = open_pellets(folder, video_id)
         if n_open == 0:
-            apply.note_run(folder, video_id, {"open_pellets": 0, "decided": 0, "left_with_a_person": []})
-            return None
+            apply.note_run(folder, video_id, {"calls": {"source": "none needed"}, "open_pellets": 0, "decided": 0, "left_with_a_person": []})
+            return out
         result, how = None, "the chain run on the video"
         stored = calls_from(folder, video_id)
         if stored:
@@ -140,10 +162,17 @@ def run_step(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) 
             try:
                 result = (run_chain or runner.run_chain)(folder, video_id, cfg)
             except runner.StepsUnavailable as e:
-                return "added outcome / reach steps could not run, the video goes on as without them (%s)" % e
+                return _could_not(str(e))
         summary = apply.write_decisions(folder, video_id, result)
-        return ("added outcome / reach steps (%s; %s): %d open pellet(s), %d decided, %d left with a person"
-                % (CHAIN_NAME, how, summary["n_open"], len(summary["decided"]), len(summary["left"])))
+        if summary["could_not_run"]:
+            return _could_not("; ".join(sorted({x["reason"] for x in summary["could_not_run"]})), record=False)
+        for x in summary["left"]:
+            rule = str(x.get("reason") or "").split(" (")[0]
+            out["not_sure"][rule] = out["not_sure"].get(rule, 0) + 1
+        out["decided"] = len(summary["decided"])
+        out["said"] = ("added outcome / reach steps (%s; %s): %d open pellet(s), %d decided, %d not sure and left with a person"
+                       % (CHAIN_NAME, how, summary["n_open"], len(summary["decided"]), len(summary["left"])))
+        return out
     except Exception as e:
         logger.exception("%s: added outcome / reach steps", video_id)
-        return "added outcome / reach steps failed; the video goes on (%s)" % e
+        return _could_not("an error in the step: %s" % e)

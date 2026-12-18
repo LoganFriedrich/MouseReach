@@ -10590,14 +10590,19 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 if why:
                     logger.warning(f"{video_id}: {why}")
                 self.db.log_step(video_id, 'added_steps', 'started')
-            said = added_steps.run_step(folder, video_id)
+            status = added_steps.run_step_status(folder, video_id)
+            said, could_not = status["said"], status["could_not_run"]
         except Exception as e:
-            said = f"added outcome / reach steps could not be asked ({e}); the video goes on"
+            could_not = str(e)
+            said = f"added outcome / reach steps COULD NOT RUN ({e}); the video goes on"
         if said:
-            logger.info(f"{video_id}: {said}")
+            # A could-not-run is a WARNING in the watcher's log and a 'failed' line of the
+            # 'added_steps' step in the processing log (what the lot report and the
+            # dashboard's step log read); the video itself is never failed by it.
+            (logger.warning if could_not else logger.info)(f"{video_id}: {said}")
             try:
-                self.db.log_step(video_id, 'added_steps', 'completed', message=said,
-                                 duration=time.time() - step_start)
+                self.db.log_step(video_id, 'added_steps', 'failed' if could_not else 'completed',
+                                 message=said, duration=time.time() - step_start)
             except Exception:
                 pass
 

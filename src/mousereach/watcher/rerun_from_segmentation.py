@@ -673,6 +673,18 @@ def _watcher_is_running() -> bool:
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ the command
+def _steps_preflight() -> Optional[str]:
+    """None when the added steps' chain is set up and verified on this machine (asked once per lot, before any video is sent), else why not."""
+    from mousereach import added_steps as steps
+    from mousereach.added_steps import runner
+    return runner.preflight(steps.settings())
+
+
+def _lot_paused(sent: List[str], lot_size: int) -> Optional[str]:
+    from mousereach.added_steps import lot
+    return lot.paused(sent, lot_size)
+
+
 def _preview_words(vid: str, from_deep: bool, added_steps: bool = False) -> str:
     if not from_deep and added_steps:
         from mousereach.config import Paths
@@ -728,12 +740,28 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
         why = "%s Nothing was done." % (says or "no watcher database or processing folder")
         return [{"video": run_one.video_id_of(v), "did": "refused", "said": why} for v in video_ids]
 
+    video_ids = list(video_ids)
+    sent: List[str] = []
+    stop = None
+    if added_steps:
+        # Asked once, before anything moves: is the chain set up and the frozen one? A fault here would repeat on every video of the lot.
+        try:
+            stop = _steps_preflight()
+        except Exception as e:
+            stop = "the added steps' chain could not be checked (%s)" % e
+        if stop:
+            stop = "the added outcome and reach steps could not run on this machine: %s. Nothing was sent; fix that and run the lot again." % stop
     for v in video_ids:
         vid = run_one.video_id_of(v)
         rec: Dict = {"video": vid, "did": "refused", "said": ""}
         out.append(rec)
         taken = False
         try:
+            if added_steps and not stop and not preview and sent:
+                stop = _lot_paused(sent, len(video_ids))
+            if stop:
+                rec.update(did="not sent", said="%s was not sent: %s" % (vid, stop))
+                continue
             why = refusal(vid, db, from_resegmentation=from_resegmentation)
             if why:
                 rec["said"] = why
@@ -760,6 +788,7 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
                 _say(vid, why)
                 continue
             taken = True            # from here on the video is in Processing, set to start at segmentation: whatever goes wrong, it is there for the watcher or a later run
+            sent.append(vid)
             if _watcher_is_running():
                 rec.update(did="taken back and queued for the watcher",
                            said=("%s was taken back from %s; the watcher on this machine runs it from %s at its next pass (its earlier answers "
@@ -787,7 +816,25 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
 
 
 def summary_line(rec: Dict) -> str:
-    return "[%s] %s" % ({"refused": "NOT DONE", "would take back": "PREVIEW"}.get(rec.get("did"), "OK"), rec.get("said") or rec.get("did"))
+    return "[%s] %s" % ({"refused": "NOT DONE", "not sent": "NOT SENT", "would take back": "PREVIEW"}.get(rec.get("did"), "OK"),
+                        rec.get("said") or rec.get("did"))
+
+
+def lot_result(video_ids, list_file=None) -> Dict:
+    """What the added steps did for these videos (added_steps/lot.py: read from the videos' own files, wherever they are now), as text lines; with
+    ``list_file`` the lines are also written beside it (``<list>.added_steps_report.txt``) and the videos that could not run into
+    ``<list>.could_not_run.txt``, a list ready to be sent again."""
+    from mousereach.added_steps import lot
+    from mousereach.watcher import run_one
+    res = lot.lot_report([run_one.video_id_of(v) for v in video_ids])
+    if list_file:
+        try:
+            Path(str(list_file) + ".added_steps_report.txt").write_text("\n".join(res["lines"]) + "\n", encoding="utf-8")
+            again = [v for vids in res["could_not_run"].values() for v in vids]
+            Path(str(list_file) + ".could_not_run.txt").write_text("".join(v + "\n" for v in again), encoding="utf-8")
+        except OSError as e:
+            res["lines"].append("(the report could not be written beside %s: %s)" % (list_file, e))
+    return res
 
 
 def main(argv=None) -> int:
@@ -817,6 +864,10 @@ def main(argv=None) -> int:
                           "belong to the video's present files: its pellets are the stored pellets, every open pellet has a stored call, each stored reach "
                           "is one of the pellet's reaches, and no input file changed after the stored run scored the video. Otherwise the chain is run. "
                           "--preview says which"))
+    ap.add_argument("--lot-report", action="store_true",
+                    help=("send nothing: say what the added outcome and reach steps did for the named videos, read from their own files wherever they are "
+                          "now (videos run, pellets decided, pellets NOT SURE by rule, videos that COULD NOT RUN by cause, videos not run yet); with --list "
+                          "the report is also written beside the list file. Exit code 1 when a video could not run or has not been run yet"))
     ap.add_argument("--from-resegmentation", action="store_true",
                     help=("also take NAMED videos that wait in the re-segmentation queue, when no person set or confirmed their boundaries there and nobody is at "
                           "work on them (no cuts, confirmation, clear, claim or change in the last 30 minutes) and they were sent there by \"Escalate: bad "
@@ -831,11 +882,24 @@ def main(argv=None) -> int:
     if not ids:
         print("[NOT DONE] no video was named: give video names, --list FILE or --project NAME (nothing in the triage queue matched)")
         return 1
+    if args.lot_report:
+        res = lot_result(ids, args.list_file)
+        print(_ascii("\n".join(res["lines"])))
+        return 1 if (res["could_not_run"] or res["not_yet"]) else 0
     bad = 0
+    sent_now = []
     for rec in rerun_from_segmentation(ids, progress=None, preview=args.preview, from_resegmentation=args.from_resegmentation,
                                        added_steps=args.added_steps, calls_from=args.calls_from if args.added_steps else None):
         print(_ascii(summary_line(rec)))
-        if rec["did"] == "refused" or (rec.get("run") or {}).get("error"):
+        if rec["did"] in ("refused", "not sent") or (rec.get("run") or {}).get("error"):
+            bad += 1
+        elif rec["did"] != "would take back":
+            sent_now.append(rec["video"])
+    if args.added_steps and not args.preview and sent_now:
+        # The lot's result so far. Videos queued for a running watcher show as "not run yet" until it has done them: ask again with --lot-report.
+        res = lot_result(sent_now, args.list_file)
+        print(_ascii("\n".join(res["lines"])))
+        if res["could_not_run"]:
             bad += 1
     return 1 if bad else 0
 

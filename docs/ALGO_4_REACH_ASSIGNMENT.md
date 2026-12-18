@@ -342,6 +342,9 @@ and each such reach record and the file carry `added_steps: true`. Which steps n
 `added_steps` block, `reach_decided_by`), so when this step runs again for the video (a return from triage resumes here) the reaches are put back on
 the new file (`added_steps/apply.py: reapply_reaches`).
 
+`version` in this file is this step's own stamp (2.1.0) until the added steps had a complete turn on the video, which raises it to 2.2.0; a video
+they could not run on keeps 2.1.0 (docs/ALGO_3_OUTCOME_CASCADE.md says what "could not run" is and how it differs from "not sure").
+
 **Where the chain lives, the switch, the fallback**: as for the outcome steps (docs/ALGO_3_OUTCOME_CASCADE.md): the lab settings' section
 `added_steps`, hash lists verified before each run, `run_in_normal_processing` on unless false; when the chain cannot run this file is exactly this
 step's own. The previous algorithm is the tagged commit before this version; filed videos are not re-run by the version change.
@@ -354,6 +357,7 @@ in the `progress_report/history` folder of the lab's algorithm-improvement works
 | 600-video sample (every pellet) | 1,002 | 452 (550 still sent) | 0 with the owner's rulings |
 | sealed test set of two newer projects (308 videos, 55,669 reaches) | 986 | 426 | 12 pellets = 19 reaches, 0.034% of all reaches |
 | test on the older project's videos | 400 | 188 | 0 |
+| sealed test set of the older project (378 videos, 72,967 reaches) | 1,656 | 624 (38%) | 4 pellets (2 outcome, 2 reach) = 6 reaches, 0.008% of all reaches |
 | the older project's open triage queue, first 1,120 videos | 5,089 | 1,699 | not scored (no answers) |
 
 See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.

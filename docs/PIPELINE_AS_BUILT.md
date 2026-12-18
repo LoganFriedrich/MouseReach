@@ -8420,6 +8420,17 @@ pellet is open; `added_steps.run_in_normal_processing` (on unless false) switche
 outcome and assignment files, each naming the steps that decided; they never write a review record and never touch a pellet a person answered. When
 the chain cannot run the video goes on as before and the reason is logged.
 
+**Not sure and could not run are kept apart.** A pellet the chain judged and a rule held back is NOT SURE: recorded with the rule, the video is
+done. A video on which the chain could not judge every open pellet COULD NOT RUN: nothing is decided for it, the cause is recorded
+(`added_steps_could_not_run`), its files keep the versions the earlier steps stamped (6.1.0 / 2.1.0; the steps raise them only on a complete turn),
+and it is tried again at its next pass. A failed stage is tried a second time inside the run (`added_steps.attempts`). A video one of the chain's own
+lists names is given to the chain with copies of those lists that leave it out (`added_steps/chain_launch.py`), so the chain reads the bundle's own
+files; the chain's files are not changed. The watcher logs a could-not-run as a WARNING and as a `failed` line of the `added_steps` step in the
+processing log. The take-back checks the chain once before it sends a lot, prints the lot's result (videos run, pellets decided, pellets not sure by
+rule, videos that could not run by cause; also written beside the list file, with a list of the videos to send again), ends with an error when a
+video could not run, and stops sending further videos when more than 3 videos or 5% of the lot could not run (`added_steps/lot.py`);
+`--lot-report` gives the same for videos a running watcher has done since.
+
 **What it does not change.** Filed videos: the version change re-runs none (`watcher/reprocessor.filed_is_final`). The floors a returning video's
 outputs are held to (`minimum_versions`): not raised. Videos waiting in a review queue: they keep their outputs and do not pass the steps by
 themselves; `mousereach-rerun-from-segmentation --added-steps [--calls-from <folder>] --list <file> [--preview]` sends them through.

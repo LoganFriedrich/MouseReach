@@ -455,6 +455,15 @@ block with `outcome_decided_by` (`algorithm`: pellet outcome algorithm, `steps`)
 calls came from (`calls`: computed, or precomputed with folder, batch and table hashes), when, how many pellets were open, how many were settled, and
 why each other one stays with a person. A segment the steps do not settle is left as the cascade wrote it.
 
+**A pellet without a call has one of two kinds of reason, never mixed.** NOT SURE: the chain judged it and a rule held it back (outcome open, reach
+open, floor); the designed result, recorded per pellet with the rule in `added_steps_run.left_with_a_person` (`kind: "not sure"`), and the video is done.
+COULD NOT RUN: nothing was judged (the chain not set up or not the frozen one, the drive or a file missing, a stage that failed twice, a stage that
+left out a pellet, the forest's feature table empty for a video that has reaches, a video the chain holds in its own cache). Then nothing is decided
+for the video at all, the cause is recorded per open pellet in `added_steps_could_not_run` (`kind: "could not run"`), the file keeps the version it
+had (`detector_version` 6.1.0, the cascade's own stamp: the steps raise it to 6.2.0 only when their turn was complete) and is not marked done, so
+the steps are tried again at the video's next pass or when it is sent again. The watcher logs a could-not-run as a WARNING and as a `failed` line of
+the `added_steps` step in the processing log; the take-back's lot report counts them by cause.
+
 **Where the chain lives.** Not in the package: the lab settings' section `added_steps` names its folder (`chain_dir`), its hash list (`hash_file`) and
 further hash lists for the inputs it reads elsewhere (`extra_hash_files`); every listed file is verified before each run. **The switch**:
 `added_steps.run_in_normal_processing` (on unless false). **The fallback**: when the chain cannot run nothing is written, the reason is logged as the
@@ -469,6 +478,7 @@ in the `progress_report/history` folder of the lab's algorithm-improvement works
 | 600-video sample (every pellet) | 1,002 | 452 (550 still sent) | 0 with the owner's rulings |
 | sealed test set of two newer projects (308 videos, 55,669 reaches) | 986 | 426 | 12 pellets = 19 reaches, 0.034% of all reaches |
 | test on the older project's videos | 400 | 188 | 0 |
+| sealed test set of the older project (378 videos, 72,967 reaches) | 1,656 | 624 (38%) | 4 pellets (2 outcome, 2 reach) = 6 reaches, 0.008% of all reaches |
 | the older project's open triage queue, first 1,120 videos | 5,089 | 1,699 | not scored (no answers) |
 
 See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.

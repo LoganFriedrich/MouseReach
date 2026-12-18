@@ -91,6 +91,7 @@ def _docs(d):
 def _same_but_for_the_run_note(video, out0, asg0):
     out, asg = _docs(video)
     out.pop("added_steps_run", None)
+    out["detector_version"], asg["version"] = out0["detector_version"], asg0["version"]        # a complete turn raises the two stamps, nothing else
     return (out, asg) == (out0, asg0)
 
 
@@ -110,7 +111,7 @@ def test_they_run_in_normal_processing_once_per_outcomes_file(video, tmp_path, m
         called.append(vid)
         return _result(f100=FREED_1, f1900=OPEN_2)
     said = added_steps.run_step(video, S, cfg={}, run_chain=chain)       # no marker, nothing set: the default is on
-    assert "2 open pellet(s), 1 decided, 1 left with a person" in said
+    assert "2 open pellet(s), 1 decided, 1 not sure and left with a person" in said
     assert added_steps.already_ran(video, S)
     added_steps.run_step(video, S, cfg={}, run_chain=chain)              # a retry, a restart, a return from triage: the same outcomes file
     assert called == [S]
@@ -127,7 +128,7 @@ def test_a_take_backs_marker_runs_them_whatever_the_switch_says(video, tmp_path,
     monkeypatch.setattr(apply, "_keep_copies", lambda files, seg, archive_dir=None: tmp_path / "kept")
     _marker(video)
     called = []
-    added_steps.run_step(video, S, cfg={"run_in_normal_processing": False}, run_chain=lambda f, v, c: (called.append(v), _result(f100=FREED_1))[1])
+    added_steps.run_step(video, S, cfg={"run_in_normal_processing": False}, run_chain=lambda f, v, c: (called.append(v), _result(f100=FREED_1, f1900=OPEN_2))[1])
     assert called == [S] and _docs(video)[0]["segments"][0]["outcome"] == "displaced_sa"
 
 
@@ -146,20 +147,55 @@ def test_a_video_with_no_open_pellet_is_not_given_to_the_chain(video, monkeypatc
     assert added_steps.run_step(video, S, cfg={}, run_chain=lambda *a: pytest.fail("no open pellet: the chain is not called")) is None
     assert _same_but_for_the_run_note(video, out0, asg0)
     assert _docs(video)[0]["added_steps_run"]["open_pellets"] == 0 and added_steps.already_ran(video, S)
+    assert (_docs(video)[0]["detector_version"], _docs(video)[1]["version"]) == ("6.2.0", "2.2.0")
 
 
-def test_steps_that_cannot_run_change_nothing_and_are_tried_again_at_the_next_pass(video):
-    before = {p.name: p.read_bytes() for p in video.iterdir()}
+def test_steps_that_could_not_run_decide_nothing_record_the_cause_and_are_tried_again(video):
+    """COULD NOT RUN: nothing was judged. The video is not done: no decision, no raised version, the cause on file per open pellet, and a retry at
+    the next pass. The outcomes file keeps its modified time (its algorithm output did not change)."""
+    out_path = video / ("%s_pellet_outcomes.json" % S)
+    out0, asg0 = _docs(video)
+    mtime0 = out_path.stat().st_mtime
     called = []
 
     def chain(folder, vid, cfg):
         called.append(vid)
         raise runner.StepsUnavailable("3 of the 164 files of the hash list differ from it")
-    said = added_steps.run_step(video, S, cfg={}, run_chain=chain)
-    assert "could not run, the video goes on as without them" in said and "hash list" in said
-    assert {p.name: p.read_bytes() for p in video.iterdir()} == before   # exactly as without the steps
+    status = added_steps.run_step_status(video, S, cfg={}, run_chain=chain)
+    assert "COULD NOT RUN" in status["said"] and "hash list" in status["could_not_run"] and status["decided"] == 0
+    out, asg = _docs(video)
+    note = out.pop("added_steps_could_not_run")
+    assert (out, asg) == (out0, asg0)                                   # no decision, versions as the earlier steps stamped them
+    assert not added_steps.already_ran(video, S) and out["detector_version"] == "6.1.0" and asg["version"] == "2.1.0"
+    assert [(x["segment_num"], x["kind"]) for x in note["pellets"]] == [(1, "could not run"), (2, "could not run")]
+    assert "hash list" in note["cause"] and out_path.stat().st_mtime == mtime0
     added_steps.run_step(video, S, cfg={}, run_chain=chain)
-    assert called == [S, S]
+    assert called == [S, S]                                             # tried again at the next pass
+
+
+def test_one_pellet_nobody_judged_keeps_the_whole_video_from_being_done(video, tmp_path):
+    """NOT SURE and COULD NOT RUN are never mixed: when the chain could not judge one open pellet, the calls it made for the others are not written
+    either, and the video is tried again."""
+    out0, asg0 = _docs(video)
+    result = _result(f100=FREED_1, f1900={"state": "person: step could not run (no picture-net reading / bracket row)"})
+    status = added_steps.run_step_status(video, S, cfg={}, run_chain=lambda *a: result)
+    assert "no picture-net reading" in status["could_not_run"]
+    out, asg = _docs(video)
+    note = out.pop("added_steps_could_not_run")
+    assert (out, asg) == (out0, asg0) and not added_steps.already_ran(video, S)
+    assert note["pellets"] == [{"segment_num": 2, "cause": "step could not run (no picture-net reading / bracket row)", "kind": "could not run"}]
+    assert apply.kind_of("person: outcome open") == "not sure" and apply.kind_of("person: floor (bench / reopened)") == "not sure"
+    assert apply.kind_of("person: sent reason unreadable") == "could not run" and apply.kind_of(None) == "could not run"
+
+
+def test_a_complete_turn_after_a_could_not_run_clears_the_record_and_raises_the_versions(video, tmp_path, monkeypatch):
+    monkeypatch.setattr(apply, "_keep_copies", lambda files, seg, archive_dir=None: tmp_path / "kept")
+    apply.note_could_not_run(video, S, "the frozen chain's folder cannot be reached")
+    status = added_steps.run_step_status(video, S, cfg={}, run_chain=lambda *a: _result(f100=FREED_1, f1900=OPEN_2))
+    out, asg = _docs(video)
+    assert status["could_not_run"] is None and status["decided"] == 1 and status["not_sure"] == {"outcome open": 1}
+    assert "added_steps_could_not_run" not in out and (out["detector_version"], asg["version"]) == ("6.2.0", "2.2.0")
+    assert out["added_steps_run"]["left_with_a_person"] == [{"segment_num": 2, "kind": "not sure", "reason": "outcome open"}]
 
 
 # ---------------------------------------------------------------- what they write
@@ -182,7 +218,8 @@ def test_a_decided_pellet_becomes_algorithm_output_naming_the_steps_that_decided
     assert "triage_reason" not in r2 and asg["added_steps"] is True
     run = out["added_steps_run"]
     assert run["chain"] == added_steps.CHAIN_NAME and run["chain_sha256"] == "ab" * 32 and (run["open_pellets"], run["decided"]) == (2, 1)
-    assert run["left_with_a_person"] == [{"segment_num": 2, "reason": "outcome open"}]
+    assert run["left_with_a_person"] == [{"segment_num": 2, "kind": "not sure", "reason": "outcome open"}]
+    assert (out["detector_version"], asg["version"]) == ("6.2.0", "2.2.0")     # the turn was complete: the files carry the algorithms' versions
     assert (tmp_path / "kept" / ("%s_pellet_outcomes.json" % S)).read_bytes() == old_out
     assert (tmp_path / "kept" / ("%s_reach_assignments.json" % S)).read_bytes() == old_asg
     assert (video / ("%s_causal_review.json" % S)).read_bytes() == review          # never a review record, never a person's answer
@@ -201,21 +238,21 @@ def test_a_pellet_left_with_a_person_keeps_its_records_and_stays_open(video, tmp
 
 def test_a_pellet_a_person_answered_is_never_written(video, tmp_path):
     out0, asg0 = _docs(video)
-    summ = apply.write_decisions(video, S, _result(f3700=FREED_3), archive_dir=tmp_path / "kept")
+    summ = apply.write_decisions(video, S, _result(f100=OPEN_2, f1900=OPEN_2, f3700=FREED_3), archive_dir=tmp_path / "kept")
     assert summ["decided"] == [] and _same_but_for_the_run_note(video, out0, asg0)
     assert not (tmp_path / "kept").exists()                             # nothing replaced, nothing to keep
 
 
 def test_a_reach_the_detector_does_not_have_leaves_the_pellet_with_a_person(video, tmp_path):
     out0, asg0 = _docs(video)
-    summ = apply.write_decisions(video, S, _result(f100=dict(FREED_1, reach=(401, 412))), archive_dir=tmp_path / "kept")
+    summ = apply.write_decisions(video, S, _result(f100=dict(FREED_1, reach=(401, 412)), f1900=OPEN_2), archive_dir=tmp_path / "kept")
     assert summ["decided"] == [] and "not one of the segment's detected reaches" in summ["left"][0]["reason"]
     assert _same_but_for_the_run_note(video, out0, asg0)
 
 
 def test_an_untouched_call_makes_every_reach_of_the_pellet_a_miss(video, tmp_path):
-    apply.write_decisions(video, S, _result(f100={"state": "freed", "outcome": "untouched", "reach": None, "outcome_by": "U1b", "reach_by": ""}),
-                          archive_dir=tmp_path / "kept")
+    apply.write_decisions(video, S, _result(f100={"state": "freed", "outcome": "untouched", "reach": None, "outcome_by": "U1b", "reach_by": ""},
+                                            f1900=OPEN_2), archive_dir=tmp_path / "kept")
     out, asg = _docs(video)
     block = out["segments"][0]["added_steps"]
     assert out["segments"][0]["outcome"] == "untouched" and block["reach"] is None and block["reach_decided_by"] is None
@@ -233,12 +270,12 @@ def test_the_interaction_frame_is_kept_only_inside_the_named_reach(video, tmp_pa
 def test_a_later_pass_of_the_assignment_step_does_not_lose_the_reach_they_named(video, tmp_path):
     asg_path = video / ("%s_reach_assignments.json" % S)
     as_the_step_writes_it = asg_path.read_bytes()
-    apply.write_decisions(video, S, _result(f100=FREED_1), archive_dir=tmp_path / "kept")
+    apply.write_decisions(video, S, _result(f100=FREED_1, f1900=OPEN_2), archive_dir=tmp_path / "kept")
     asg_path.write_bytes(as_the_step_writes_it)                         # the video came back from triage: reach assignment ran again
     said = added_steps.run_step(video, S, cfg={}, run_chain=lambda *a: pytest.fail("the same outcomes file: the chain is not called again"))
     assert "put back" in said
     asg = _docs(video)[1]
-    assert asg["reaches"][1]["label"] == "causal_displaced_sa" and asg["added_steps"] is True
+    assert asg["reaches"][1]["label"] == "causal_displaced_sa" and asg["added_steps"] is True and asg["version"] == "2.2.0"
 
 
 # ---------------------------------------------------------------- the chain call
@@ -278,17 +315,44 @@ def test_a_changed_chain_file_is_refused_before_anything_runs(video, tmp_path):
 
 
 def test_a_stage_that_fails_decides_nothing(video, tmp_path):
-    cfg = _fake_chain(tmp_path, "raise SystemExit(3)\n")
-    with pytest.raises(runner.StepsUnavailable, match="ended with error 3"):
+    cfg = dict(_fake_chain(tmp_path, "raise SystemExit(3)\n"), retry_wait_s=0.01)
+    with pytest.raises(runner.StepsUnavailable, match=r"ended with error 3 .*tried 2 time"):
         runner.run_chain(video, S, cfg, stages=STAGES)
 
 
-def test_a_video_the_chain_would_read_from_another_place_is_refused(video, tmp_path):
-    cfg = _fake_chain(tmp_path, SCORE)
+def test_a_video_a_list_of_the_chain_names_is_run_on_the_bundles_own_files(video, tmp_path):
+    """The chain reads a video its lists name from the place the list gives. The runner hands it copies of the lists without the video, through the
+    launcher, so it reads the folder it is given; the lists themselves and the chain's files are not touched."""
+    script = ("import os, json, sys\n"
+              "listed = open(sys.argv[1]).read()\n"                    # the chain reads its list by a fixed path
+              "import pandas\n"
+              "table = pandas.read_csv(sys.argv[1])\n"
+              "assert '%s' not in listed and '%s' not in set(table.video), 'the chain still sees the video in its list'\n"
+              "assert 'OTHER_VIDEO' in listed\n" % (S, S)) + SCORE
+    cfg = _fake_chain(tmp_path, script)
     listing = tmp_path / "filed_videos.csv"
-    listing.write_text("video,folder\n%s,PRJ/C01\n" % S, encoding="utf-8")
-    with pytest.raises(runner.StepsUnavailable, match="not from the bundle's own files"):
-        runner.run_chain(video, S, dict(cfg, reads_elsewhere_lists=[str(listing)]), stages=STAGES)
+    listing.write_text("video,folder\n%s,PRJ/C01\nOTHER_VIDEO,PRJ/C02\n" % S, encoding="utf-8")
+    before = listing.read_bytes()
+    stages = (("score_calls_prod", "score", ["score.py", str(listing)], {}),)
+    res = runner.run_chain(video, S, dict(cfg, video_lists=[str(listing)]), stages=stages)
+    assert res["rows"]["%s|100" % S]["outcome"] == "displaced" and res["lists_replaced"] == [str(listing)]
+    assert listing.read_bytes() == before
+
+
+def test_a_video_in_the_chains_own_cache_could_not_run(video, tmp_path):
+    cfg = _fake_chain(tmp_path, SCORE)
+    working = tmp_path / "paths.json"
+    working.write_text(json.dumps({S: {}}), encoding="utf-8")
+    with pytest.raises(runner.StepsUnavailable, match="its own per-video cache"):
+        runner.run_chain(video, S, dict(cfg, cached_video_lists=[str(working)]), stages=STAGES)
+
+
+def test_a_stage_that_fails_once_is_tried_again(video, tmp_path):
+    flag = tmp_path / "failed_once"
+    script = ("import os, sys\nflag = r'%s'\nif not os.path.exists(flag):\n    open(flag, 'w').close()\n    raise SystemExit(5)\n" % flag) + SCORE
+    cfg = dict(_fake_chain(tmp_path, script), retry_wait_s=0.01)
+    assert runner.run_chain(video, S, cfg, stages=STAGES)["rows"]
+    assert len(list((tmp_path / "runs").iterdir())) >= 1
 
 
 def test_steps_that_are_not_set_up_cannot_run(video):
@@ -325,10 +389,10 @@ def test_the_orchestrators_step_never_fails_the_video(monkeypatch, tmp_path):
     def boom(*a, **k):
         raise RuntimeError("the settings file is damaged")
     monkeypatch.setattr(added_steps, "already_ran", lambda *a: True)
-    monkeypatch.setattr(added_steps, "run_step", boom)
-    PO._added_steps(me, S)                                              # steps that raise: said in the log, the run goes on
-    assert "the video goes on" in logged[-1][1]["message"]
-    monkeypatch.setattr(added_steps, "run_step", lambda *a, **k: None)
+    monkeypatch.setattr(added_steps, "run_step_status", boom)
+    PO._added_steps(me, S)                                              # steps that raise: a 'failed' line of the step, the run goes on
+    assert "the video goes on" in logged[-1][1]["message"] and logged[-1][0][1:] == ("added_steps", "failed")
+    monkeypatch.setattr(added_steps, "run_step_status", lambda *a, **k: {"said": None, "could_not_run": None})
     logged.clear()
     PO._added_steps(me, S)
     assert logged == []                                                 # nothing to do: nothing said
@@ -425,3 +489,16 @@ def test_an_open_pellet_without_a_stored_call_sends_the_video_to_the_chain(video
     from mousereach.added_steps import precomputed
     calls = _calls_folder(tmp_path, decided=False)                      # the stored run has no row for pellet 1, which is open
     assert "open now and the stored run has no call" in precomputed.lookup(calls, video, S)[1]
+
+
+def test_forest_rows_missing_for_a_video_with_reaches_is_a_failed_stage_not_a_judgement(video, tmp_path):
+    ep = tmp_path / "ep"
+    (ep / "forest").mkdir(parents=True)
+    with pytest.raises(runner.StageFailed, match="wrote no row"):
+        runner._features_check(ep, video, S)                            # the video has detected reaches and the table has none of them
+    import pandas as pd
+    pd.DataFrame({"video": [S, S]}).to_parquet(ep / "forest" / "features.parquet")
+    runner._features_check(ep, video, S)
+    (video / ("%s_reach_assignments.json" % S)).write_text(json.dumps({"reaches": []}), encoding="utf-8")
+    (ep / "forest" / "features.parquet").unlink()
+    runner._features_check(ep, video, S)                                # no detected reach: no row is right, the forest has nothing to choose

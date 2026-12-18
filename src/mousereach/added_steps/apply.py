@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import CHAIN_NAME, RUN_KEY, STEPS_KEY
+from . import CHAIN_NAME, COULD_NOT_RUN_KEY, RUN_KEY, STEPS_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +43,9 @@ ARCHIVE_KIND = "outcomes_before_added_steps"
 # The two algorithms the steps belong to, as a decided pellet names them: which algorithm's step(s) decided the outcome, which named the reach.
 OUTCOME_ALGORITHM = "pellet outcome algorithm"
 REACH_ALGORITHM = "causal reach assignment algorithm"
+# A pellet left without a call has exactly one of two kinds of reason. NOT SURE: the chain judged it and a rule held it back (the designed result).
+# COULD NOT RUN: nothing was judged for it. They are never mixed: a video with any could-not-run pellet is not marked done (see write_decisions).
+NOT_SURE, COULD_NOT_RUN = "not sure", "could not run"
 _KEPT_FIELDS = ("outcome", "stage", "flagged_for_review", "flag_reason", "interaction_frame", "outcome_known_frame")
 
 
@@ -112,14 +115,59 @@ def _set_reaches(assign_doc: dict, seg_num: int, outcome: str, reach) -> bool:
     return True
 
 
+def kind_of(state) -> str:
+    """NOT_SURE or COULD_NOT_RUN for a chain row's state (None: the chain gave no row). The chain says "step could not run (...)" or "sent reason
+    unreadable" for a pellet none of its rules judged; every other state is a rule that held the pellet back."""
+    s = str(state or "")
+    return COULD_NOT_RUN if (not s or "could not run" in s or "sent reason unreadable" in s) else NOT_SURE
+
+
+def _stamp_versions(out_doc: dict, asg_doc: Optional[dict]) -> None:
+    """The added steps had their turn completely: the two files carry the versions of the algorithms with their added steps."""
+    from mousereach.outcomes.v6_cascade import VERSION as outcome_v
+    from mousereach.assignment.v2.assign import VERSION as assign_v
+    out_doc["detector_version"] = outcome_v
+    if asg_doc is not None and "assignment_failed" not in asg_doc:
+        asg_doc["version"] = assign_v
+
+
 def note_run(folder, video_id: str, note: dict, chain_sha256: str = "") -> None:
-    """Write into the outcomes file that the added steps had their turn on it (``added_steps_run``), without changing anything else. Used when no pellet was
-    open (the chain was not called); write_decisions writes the same record with its decisions."""
+    """Write into the outcomes file that the added steps had their turn on it (``added_steps_run``) and raise the two files' version stamps, without
+    changing anything else. Used when no pellet was open (the chain was not called); write_decisions writes the same record with its decisions."""
     from mousereach.pipeline.fsutil import write_json_atomic
-    out_path = _paths(Path(folder), video_id)[1]
-    doc = _read(out_path)
+    _seg, out_path, asg_path = _paths(Path(folder), video_id)
+    doc, asg = _read(out_path), _read(asg_path)
     doc[RUN_KEY] = _run_note(note, chain_sha256)
+    doc.pop(COULD_NOT_RUN_KEY, None)
+    asg_before = json.dumps(asg, sort_keys=True)
+    _stamp_versions(doc, asg)
     write_json_atomic(out_path, doc, indent=2)
+    if json.dumps(asg, sort_keys=True) != asg_before:
+        write_json_atomic(asg_path, asg, indent=2)
+
+
+def note_could_not_run(folder, video_id: str, cause: str, pellets=None) -> None:
+    """Record in the outcomes file that the added steps COULD NOT RUN on it, and why (``added_steps_could_not_run``): the cause, and per open pellet
+    the kind "could not run" with its cause (``pellets``: [{segment_num, cause}]; default: every pellet open now, with ``cause``). Nothing else
+    changes: no decision, no ``added_steps_run`` (the file is not done, so the steps are tried again at the video's next pass) and no raised version.
+    The file keeps its modified time: the note is not a change of the algorithm's output, and a later pass must still be able to tell that the
+    output is the one a stored run read (precomputed.lookup). Never raises."""
+    import os
+    try:
+        from mousereach.pipeline.fsutil import write_json_atomic
+        folder = Path(folder)
+        out_path = _paths(folder, video_id)[1]
+        doc = _read(out_path)
+        if pellets is None:
+            from mousereach.review.triage_status import triage_status
+            pellets = [{"segment_num": int(n), "cause": cause} for n in sorted(triage_status(folder, video_id).unresolved)]
+        doc[COULD_NOT_RUN_KEY] = {"at": datetime.now().isoformat(timespec="seconds"), "chain": CHAIN_NAME, "cause": cause,
+                                  "pellets": [dict(p, kind=COULD_NOT_RUN) for p in pellets]}
+        st = out_path.stat()
+        write_json_atomic(out_path, doc, indent=2)
+        os.utime(out_path, (st.st_atime, st.st_mtime))
+    except Exception as e:
+        logger.warning("%s: could not record in the outcomes file that the added steps could not run (%s)", video_id, e)
 
 
 def _run_note(note: dict, chain_sha256: str) -> dict:
@@ -155,26 +203,34 @@ def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> di
         rec = {"segment_num": n, "pellet_id": pid}
         seg = segs.get(n)
         if row is None:
-            left.append(dict(rec, reason="the chain gave no row for it"))
+            left.append(dict(rec, kind=COULD_NOT_RUN, reason="the chain gave no row for it"))
         elif row.get("state") != "freed":
-            left.append(dict(rec, reason=str(row.get("state") or "not decided").replace("person: ", "")))
+            left.append(dict(rec, kind=kind_of(row.get("state")), reason=str(row.get("state") or "not decided").replace("person: ", "")))
         elif row.get("outcome") not in OUTCOME_WRITTEN:
-            left.append(dict(rec, reason="the chain's call (%s) is not an outcome" % row.get("outcome")))
+            left.append(dict(rec, kind=COULD_NOT_RUN, reason="the chain's call (%s) is not an outcome" % row.get("outcome")))
         elif seg is None:
-            left.append(dict(rec, reason="the outcomes file has no record of the segment"))
+            left.append(dict(rec, kind=COULD_NOT_RUN, reason="the outcomes file has no record of the segment"))
         elif any(seg.get(k) for k in ("human_verified", "human_corrected", "triage_cleared")):
-            left.append(dict(rec, reason="a person's check is saved on the segment"))
+            left.append(dict(rec, kind=NOT_SURE, reason="a person's check is saved on the segment"))
         else:
             outcome = OUTCOME_WRITTEN[row["outcome"]]
             reach = row.get("reach") if outcome != "untouched" else None
             if not _set_reaches(json.loads(json.dumps(asg_doc)), n, outcome, reach):       # asked on a copy: nothing changes unless every part can
-                left.append(dict(rec, reason="the reach the chain names (%s) is not one of the segment's detected reaches" % (reach,)))
+                left.append(dict(rec, kind=NOT_SURE, reason="reach open (the reach the chain names, %s, is not one of the segment's detected reaches)" % (reach,)))
                 continue
             decided.append(dict(rec, outcome=outcome, reach=list(reach) if reach else None, outcome_by=_steps(row.get("outcome_by")),
                                 reach_by=_steps(row.get("reach_by")) if reach else []))
-    summary = {"n_open": len(open_now), "decided": decided, "left": left + stray, "kept_in": None}
+    could_not = [x for x in left if x["kind"] == COULD_NOT_RUN]
+    summary = {"n_open": len(open_now), "decided": decided, "left": left + stray, "kept_in": None, "could_not_run": could_not}
+    if could_not:
+        # Nothing was judged for at least one open pellet: the video is not done. No decision is written and no version raised; the causes are recorded
+        # and the steps are tried again at the video's next pass.
+        summary["decided"] = []
+        note_could_not_run(folder, video_id, "; ".join(sorted({x["reason"] for x in could_not})),
+                           [{"segment_num": x["segment_num"], "cause": x["reason"]} for x in could_not])
+        return summary
     note = {"calls": result.get("calls") or {"source": "computed"}, "open_pellets": len(open_now), "decided": len(decided),
-            "left_with_a_person": [{"segment_num": x.get("segment_num"), "reason": x["reason"]} for x in left]}
+            "left_with_a_person": [{"segment_num": x.get("segment_num"), "kind": x["kind"], "reason": x["reason"]} for x in left]}
     if decided:
         summary["kept_in"] = str(_keep_copies([out_path, asg_path], seg_path, archive_dir))
     for d in decided:
@@ -191,7 +247,12 @@ def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> di
                           "reach_decided_by": ({"algorithm": REACH_ALGORITHM, "steps": d["reach_by"]} if d["reach"] else None),
                           "reach": d["reach"], "before": before}
     out_doc[RUN_KEY] = _run_note(note, result.get("chain_sha256") or "")
+    out_doc.pop(COULD_NOT_RUN_KEY, None)
+    asg_before = json.dumps(asg_doc, sort_keys=True)
+    _stamp_versions(out_doc, asg_doc)
     write_json_atomic(out_path, out_doc, indent=2)
+    if json.dumps(asg_doc, sort_keys=True) != asg_before:
+        write_json_atomic(asg_path, asg_doc, indent=2)
     reapply_reaches(folder, video_id)
     return summary
 
@@ -222,6 +283,7 @@ def reapply_reaches(folder, video_id: str) -> int:
                            video_id, seg.get("segment_num"), block.get("reach"))
     if n:
         asg_doc[STEPS_KEY] = True
+    _stamp_versions({}, asg_doc)            # the assignment step wrote the file anew with its own stamp; the steps' turn on this video stands
     if json.dumps(asg_doc, sort_keys=True) != before:
         write_json_atomic(asg_path, asg_doc, indent=2)
     return n
