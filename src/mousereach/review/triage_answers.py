@@ -14,7 +14,8 @@ call them:
   restore_saved_review, open_pellets);
 - why a pellet was sent to a person (segment_triage, candidate_reach_ids);
 - what the outcome and reach pickers start on (outcome_default,
-  reach_choices);
+  reach_choices), and the checker's suggestion they may start on instead
+  (load_suggestions, attach_suggestions, suggestion_label);
 - the record an answer becomes (triage_record, snap_to_detected_reach);
 - the check before saving an answer both the algorithm and the tray sheet
   contradict (double_check, keep_answer);
@@ -211,15 +212,190 @@ def most_likely_reach(seg: Dict[str, Any], cand_ids) -> Optional[Dict[str, Any]]
     return max(cands, key=lambda r: r.get("start", 0))
 
 
+# ---------------------------------------------------------------------------
+# A checker's suggestion: what the pickers start on, never an answer
+# ---------------------------------------------------------------------------
+#
+# WHY: pellets the algorithm could not decide are looked at by automatic
+# checkers before a person sees them. Their verdict is a SUGGESTION: it saves
+# the person clicks when it is right, and it must never count as an answer.
+# So it lives in its own file beside the review records (one per video), it is
+# read by the two triage windows through the functions below and by nothing
+# else, it only changes what the pickers START on, and the saved record does
+# not say a suggestion was shown: a saved answer is the person's, whatever the
+# window started on. Deleting the file puts the windows back as they were.
+
+SUGGESTION_KEY = "suggestion"          # the key on a pellet of build_segment_list
+SUGGESTIONS_DIRNAME = "triage_suggestions"
+SUGGESTION_FILE_TYPE = "triage_suggestions"
+SUGGESTION_SOURCE = "checker"
+SUGGESTABLE_OUTCOMES = OUTCOMES_WITHOUT_A_REACH + TOUCHED_OUTCOMES
+
+
+def suggestions_dir() -> Optional[Path]:
+    """The folder of the suggestion files (beside the review records), or
+    None when no records root is configured."""
+    try:
+        from .causal_review_io import _default_index_dir
+        base = _default_index_dir()
+    except Exception:
+        return None
+    return (Path(base) / SUGGESTIONS_DIRNAME) if base else None
+
+
+def suggestion_path(video_stem: str, directory=None) -> Optional[Path]:
+    directory = Path(directory) if directory is not None else suggestions_dir()
+    if directory is None:
+        return None
+    return directory / ("%s_triage_suggestions.json" % video_stem)
+
+
+def load_suggestions(video_stem: str, directory=None) -> List[Dict[str, Any]]:
+    """The suggestions on file for a video; an empty list when there is no
+    file or it cannot be used. Never raises: a broken suggestion file must
+    not keep a person from answering."""
+    path = suggestion_path(video_stem, directory)
+    try:
+        if path is None or not path.is_file():
+            return []
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(doc, dict) or doc.get("type") != SUGGESTION_FILE_TYPE
+                or doc.get("video_stem") != video_stem):
+            logger.warning("%s: not a suggestion file for this video; ignored", path)
+            return []
+        return [s for s in (doc.get("suggestions") or []) if isinstance(s, dict)]
+    except Exception as exc:
+        logger.warning("%s: suggestion file unreadable (%s); ignored", path, exc)
+        return []
+
+
+def _usable_suggestion(seg: Dict[str, Any], sug: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """``sug`` as the pickers use it on ``seg``, or None when it does not
+    apply. It applies only where it cannot mislead:
+
+    - its frames are exactly this pellet's (a suggestion made on other cuts is
+      another pellet's);
+    - the pellet is not back from the hand-score check (there the algorithm's
+      own call is what the window offers, outcome_default);
+    - its outcome is one a checker may suggest, and where the algorithm
+      committed an outcome (only the reach is asked) it is that outcome;
+    - a touched outcome names exactly one of the pellet's detected reaches,
+      and an untouched one names none."""
+    if seg.get("is_boundary") or is_bench_mismatch(seg.get("flag_reason")):
+        return None
+    span = sug.get("segment_span") or {}
+    try:
+        if (int(span.get("start")), int(span.get("end"))) != (
+                int(seg["start_frame"]), int(seg["end_frame"])):
+            return None
+    except (TypeError, ValueError, KeyError):
+        return None
+    outcome = sug.get("outcome")
+    if outcome not in SUGGESTABLE_OUTCOMES:
+        return None
+    if seg.get("outcome") in KNOWN_OUTCOMES and outcome != seg.get("outcome"):
+        return None
+    cr = sug.get("causal_reach")
+    reach = None
+    if outcome in OUTCOMES_WITHOUT_A_REACH:
+        if cr:
+            return None
+    else:
+        try:
+            a, b = int(cr["start"]), int(cr["end"])
+        except (TypeError, ValueError, KeyError):
+            return None
+        hits = [r for r in (seg.get("all_reaches") or [])
+                if (r.get("start"), r.get("end")) == (a, b)]
+        if len(hits) != 1:
+            return None
+        reach = hits[0]
+    return {"outcome": outcome, "reach": reach, "source": SUGGESTION_SOURCE,
+            "agreement": str(sug.get("agreement") or "").strip()}
+
+
+def attach_suggestions(segment_list, suggestions) -> int:
+    """Put each usable suggestion on its pellet (``seg[SUGGESTION_KEY]``) and
+    return how many were placed. A pellet with two suggestions gets none."""
+    placed = 0
+    for seg in segment_list or []:
+        seg.pop(SUGGESTION_KEY, None)
+        usable = [u for u in (_usable_suggestion(seg, s) for s in suggestions or [])
+                  if u is not None]
+        if len(usable) == 1:
+            seg[SUGGESTION_KEY] = usable[0]
+            placed += 1
+    return placed
+
+
+def attach_video_suggestions(segment_list, video_stem: str, other_cuts=None,
+                             directory=None) -> int:
+    """What both windows call once a video's pellets are built: put the
+    video's suggestions on its OPEN pellets and return how many were placed.
+    None is placed when the algorithm's files describe other cuts
+    (build_segment_list's second value): nothing of theirs is shown then."""
+    for seg in segment_list or []:
+        seg.pop(SUGGESTION_KEY, None)
+    if other_cuts or not video_stem:
+        return 0
+    suggestions = load_suggestions(video_stem, directory)
+    if not suggestions:
+        return 0
+    open_segs = [seg for seg in segment_list or [] if is_triaged(seg)]
+    return attach_suggestions(open_segs, suggestions)
+
+
+def suggestion_label(seg: Dict[str, Any]) -> str:
+    """The line a window shows where its pickers start on a suggestion
+    ("" when the pellet has none)."""
+    s = seg.get(SUGGESTION_KEY)
+    if not s:
+        return ""
+    r = s.get("reach")
+    what = ("reach %s (frames %s-%s)" % (r.get("reach_id", "?"), r["start"], r["end"])
+            if r else "no reach")
+    agree = " (%s)" % s["agreement"] if s.get("agreement") else ""
+    return "Suggested by checker%s: %s, %s. Not an answer until you save." % (
+        agree, s["outcome"], what)
+
+
+def is_suggestion_as_shown(seg: Dict[str, Any], record) -> bool:
+    """True when ``record`` says exactly what the pellet's suggestion says
+    and nothing more (no note, no ignore window): what a window reads back
+    from pickers that opened on a suggestion nobody has touched. Such a
+    record is the checker's statement, not a person's; a window keeps it only
+    when the person saves the pellet (the desktop's Prev/Next and its
+    whole-review save read the pickers too, and must not turn a suggestion
+    they merely showed into an answer)."""
+    sug = seg.get(SUGGESTION_KEY)
+    if not sug or not record:
+        return False
+    human = record.get("human") or {}
+    if human.get("outcome") != sug.get("outcome"):
+        return False
+    hr, sr = human.get("causal_reach"), sug.get("reach")
+    if bool(hr) != bool(sr):
+        return False
+    if sr and (hr.get("start"), hr.get("end")) != (sr.get("start"), sr.get("end")):
+        return False
+    answers = record.get("answers") or {}
+    return not (record.get("notes") or answers.get("abnormal_ranges"))
+
+
 def relevant_reach(seg: Dict[str, Any], record, cand_ids) -> Optional[Dict[str, int]]:
     """The reach the reviewer should open ON for a segment: the causal reach
     of the person's saved answer (``record``), else the algorithm's causal
     reach, else the most likely candidate (most_likely_reach). None only if
-    the segment has no reaches."""
+    the segment has no reaches. A checker's suggested reach comes after the
+    person's answer and before everything else: it is what the reach picker
+    starts on (reach_choices)."""
     if record:
         hc = (record.get("human") or {}).get("causal_reach")
         if hc and hc.get("start") is not None and hc.get("end") is not None:
             return {"start": int(hc["start"]), "end": int(hc["end"])}
+    sr = (seg.get(SUGGESTION_KEY) or {}).get("reach")
+    if sr:
+        return {"start": int(sr["start"]), "end": int(sr["end"])}
     cr = seg.get("causal_reach")
     if cr:
         return {"start": int(cr["start"]), "end": int(cr["end"])}
@@ -232,11 +408,15 @@ def relevant_reach(seg: Dict[str, Any], record, cand_ids) -> Optional[Dict[str, 
 def opens_at_end(seg: Dict[str, Any], record) -> bool:
     """An 'untouched' call is judged by where the pellet is at the END of its
     segment, so it opens there -- whether or not the mouse reached. A reach the
-    reviewer has chosen for it still comes first (relevant_reach)."""
-    if seg.get("outcome") not in OUTCOMES_WITHOUT_A_REACH:
-        return False
+    reviewer has chosen for it still comes first (relevant_reach). A checker's
+    suggestion stands in for the algorithm's call here: a suggested untouched
+    opens at the end, a suggested reach opens on that reach."""
     hc = ((record or {}).get("human") or {}).get("causal_reach")
-    return not (hc and hc.get("start") is not None)
+    if hc and hc.get("start") is not None:
+        return False
+    sug = seg.get(SUGGESTION_KEY)
+    outcome = sug["outcome"] if sug else seg.get("outcome")
+    return outcome in OUTCOMES_WITHOUT_A_REACH
 
 
 # Frames shown either side of the relevant reach, and how far before its start
@@ -704,9 +884,16 @@ def outcome_default(seg: Dict, require_pick: bool) -> Tuple[bool, Optional[str]]
     algorithm was right". A pellet the algorithm itself could not decide keeps
     the sentinel: there is no outcome to offer.
 
+    A checker's suggestion (attach_suggestions) is pre-selected where the
+    outcome is asked. The sentinel stays in the list, and nothing is recorded
+    until the person saves.
+
     ``preselected`` None means the sentinel when one is offered, else the
     first choice."""
     current = seg.get("outcome", "")
+    sug = seg.get(SUGGESTION_KEY)
+    if sug and require_pick and sug.get("outcome") in OUTCOME_CHOICES:
+        return True, sug["outcome"]
     algo_default = (current in OUTCOME_CHOICES
                     and is_bench_mismatch(seg.get("flag_reason")))
     sentinel = bool(require_pick and not algo_default)
@@ -721,6 +908,7 @@ class ReachChoices(NamedTuple):
     n_candidates: int
     best: Optional[int]     # index in ``ordered`` of the reach nearest the interaction frame
     default: Optional[int]  # index picked when the panel opens; None: "no reach"
+    suggested: Optional[int] = None  # index of the checker's suggested reach
 
 
 def reach_choices(seg: Dict, cand_ids) -> ReachChoices:
@@ -750,7 +938,17 @@ def reach_choices(seg: Dict, cand_ids) -> ReachChoices:
                    key=lambda j: min(abs(candidate[j]["start"] - ifr),
                                      abs(candidate[j]["end"] - ifr)))
     default = None if seg.get("outcome") in OUTCOMES_WITHOUT_A_REACH else best
-    return ReachChoices(ordered, n_cand, best, default)
+    # A checker's suggestion decides what the picker starts on: its reach, or
+    # "no reach" for a suggested untouched.
+    sug = seg.get(SUGGESTION_KEY)
+    suggested = None
+    if sug:
+        sr = sug.get("reach")
+        if sr is not None:
+            suggested = next((i for i, r in enumerate(ordered) if r is sr or (
+                r.get("start"), r.get("end")) == (sr.get("start"), sr.get("end"))), None)
+        default = suggested
+    return ReachChoices(ordered, n_cand, best, default, suggested)
 
 
 # ---------------------------------------------------------------------------

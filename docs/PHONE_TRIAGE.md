@@ -67,6 +67,11 @@ segmentation problem), its frames and the frame on screen in smaller type,
 the video's name small at the right of that line, and below it the
 algorithm's suggestion (its outcome call and the
 reach it names, or the reach nearest the interaction when it named none).
+When a checker's suggestion is on file for the pellet, a second line says
+"Suggested by checker (3 of 3): ..." and the window starts on it: the
+suggested outcome is picked and the suggested reach is marked, tagged
+"suggested by checker" in the reach list. It is not an answer until
+"Save + Next" (docs/REVIEW_TOOLS.md, "A checker's suggestion").
 An earlier answer (one given before a re-cut) is not spelled out on screen: an
 "Earlier answer (tap)" line shows its details in a popup.
 In portrait everything needed to answer a pellet fits on one screen without
