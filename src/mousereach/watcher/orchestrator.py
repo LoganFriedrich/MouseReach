@@ -10501,17 +10501,19 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 # (_hold_for_failed_assignment says how).
                 self._hold_for_failed_assignment(video_id, self.processing_dir, str(e))
 
-        # --- Step 3.6: the TRIAL outcome / causal-reach layer (mousereach/trial_layer) ---
-        # Off for every normal run: it calls its chain only for a video a person
-        # ordered through it (the take-back's marker beside the video's files),
-        # as the trial segmenter is reached only through its marker. Without a
-        # marker the one thing it does is put the reaches of an earlier layer
-        # run back on the assignments file the step above may just have written
-        # anew. Its calls are algorithm output in the outcome and assignment
-        # files; the manifest, the quality check, the hand-score check and the
-        # gate below then read those files as they read any other.
+        # --- Step 3.6: the added steps of the pellet outcome algorithm and the causal
+        # reach assignment algorithm (mousereach/added_steps) ---
+        # The last steps of the two algorithms: a frozen chain of checks that
+        # decides pellets the steps above sent to a person. They run once per
+        # outcomes file, only when a pellet is open, and write their calls as
+        # algorithm output into the outcome and assignment files; on a pass that
+        # reuses an outcomes file they only put the reaches they named back on
+        # the assignments file the step above may just have written anew. When
+        # they cannot run the video goes on exactly as without them. The
+        # manifest, the quality check, the hand-score check and the gate below
+        # read the files as they read any other.
         if not skip_outcomes:
-            self._trial_layer_step(video_id, video_data.get('current_path'))
+            self._added_steps(video_id, video_data.get('current_path'))
 
         # --- Provenance manifest (travels with the bundle if the video is held) ---
         pipeline_duration = time.time() - pipeline_start
@@ -10570,27 +10572,31 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                           pipeline_duration,
                                           keep_filed_decisions=_reuses_analysis)
 
-    def _trial_layer_step(self, video_id: str, raw=None) -> None:
-        """The trial outcome / causal-reach layer's turn (trial_layer.run_step
-        says what it does and when). Never raises and never fails or parks the
-        video: a layer that cannot run leaves the files as the steps before it
-        wrote them, and the checks and the gate decide as they always do."""
+    def _added_steps(self, video_id: str, raw=None) -> None:
+        """The turn of the added outcome and reach steps (added_steps.run_step
+        says what they do and when). Never raises and never fails or parks the
+        video: steps that cannot run leave the files as the steps before them
+        wrote them and say why in the log, and the checks and the gate decide
+        as they always do."""
         step_start = time.time()
         try:
-            from mousereach import trial_layer
-            if (trial_layer.ordered_for(self.processing_dir, video_id)
-                    and not trial_layer.marker_says_done(self.processing_dir, video_id)):
-                self.db.log_step(video_id, 'trial_layer', 'started')
-                why = self._video_beside_pose(video_id, raw, step='trial layer')
+            from mousereach import added_steps
+            folder = self.processing_dir
+            if (not added_steps.already_ran(folder, video_id)
+                    and added_steps.enabled_for(folder, video_id, added_steps.settings())
+                    and added_steps.open_pellets(folder, video_id)):
+                # the chain reads the video: beside the pose before it starts
+                why = self._video_beside_pose(video_id, raw, step='added outcome and reach')
                 if why:
                     logger.warning(f"{video_id}: {why}")
-            said = trial_layer.run_step(self.processing_dir, video_id)
+                self.db.log_step(video_id, 'added_steps', 'started')
+            said = added_steps.run_step(folder, video_id)
         except Exception as e:
-            said = f"trial layer could not be asked ({e}); nothing changed"
+            said = f"added outcome / reach steps could not be asked ({e}); the video goes on"
         if said:
             logger.info(f"{video_id}: {said}")
             try:
-                self.db.log_step(video_id, 'trial_layer', 'completed', message=said,
+                self.db.log_step(video_id, 'added_steps', 'completed', message=said,
                                  duration=time.time() - step_start)
             except Exception:
                 pass

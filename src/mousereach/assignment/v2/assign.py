@@ -37,7 +37,7 @@ import pandas as pd
 # second copy in __init__.py let the two drift: the constant said 2.0.0 while
 # every file this code wrote said 2.1.0, and the declared pipeline version
 # followed the wrong one.
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 
 # ---------------------------------------------------------------------------

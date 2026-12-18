@@ -18,7 +18,7 @@ two-signal agreement gate), which the watcher, ``pipeline/run_all.py`` and
 ``pipeline/reprocess_to_current.py`` all call. It has no assignment logic
 of its own.
 
-WHY: this command calls assignment v2 (``2.1.0``) like everything
+WHY: this command calls assignment v2 (``2.2.0``) like everything
 automatic; calling v1 (a single-signal IFR join, ``1.0.0``) by hand over a
 processing folder would silently overwrite the v2 file the
 pipeline had written with a weaker v1 file at the same path, while the

@@ -1,23 +1,25 @@
-"""Write the trial layer's sure calls into a video's own outcome and reach-assignment files, as algorithm output.
+"""Write the added steps' sure calls into a video's own outcome and reach-assignment files, as the output of those two algorithms.
 
 WHAT IS WRITTEN, AND ONLY THIS
-    For a pellet the chain freed, that the tool's own rule still calls open (review/triage_status.triage_status: the one definition the gate, the return scan and
-    the triage windows share; a pellet a person answered is not open), and whose named reach is one of the segment's detected reaches:
-      * outcomes file, that segment: ``outcome`` = the call ("displaced" is written as displaced_sa: the chain's displaced means in the scoring area or not
-        retrieved, and the tool never needs to call displaced-outside), ``flagged_for_review`` false, ``stage`` = the layer, and a ``trial_layer`` block: the
-        deciding steps in the chain's words, the reach, and everything the segment said before (outcome, stage, flag, reason, frames);
+    For a pellet the chain decided, that the tool's own rule still calls open (review/triage_status.triage_status: the one definition the gate, the return
+    scan and the triage windows share; a pellet a person answered is not open), and whose named reach is one of the segment's detected reaches:
+      * outcomes file, that segment: ``outcome`` = the call ("displaced" is written as displaced_sa: the tool never needs to call displaced-outside),
+        ``flagged_for_review`` false, ``stage`` = ``added_steps:<the outcome steps that decided>``, and an ``added_steps`` block:
+        ``outcome_decided_by`` (the pellet outcome algorithm and its step names), ``reach_decided_by`` (the causal reach assignment algorithm and its step
+        names; empty for untouched), ``reach``, and ``before`` (everything the segment said before: outcome, stage, flag, reason, frames);
       * assignments file, that segment's reaches: the named reach ``causal_<outcome>`` / ``is_causal``, every other reach of the segment "miss"; for an
         untouched call every reach of the segment is a miss.
     The interaction frame is kept only when it lies inside the named reach; otherwise it is empty (the chain names a reach, not a frame; an invented frame
     would be read downstream as a fact).
-    Both files carry the label ``trial_layer: true`` with the layer's name, version and the chain's hash, and ``trial_layer_run`` (the outcomes file) lists every
-    open pellet the layer left with a person and why.
+    The outcomes file carries ``added_steps_run``: the chain's name and hash, when it ran, how many pellets were open, how many were decided, and why each
+    other one stays with a person. That record is also how the pipeline knows the steps had their turn on this file.
 
 WHAT IS NEVER WRITTEN
-    A review record. A segment a person answered, or that is not open. A segment whose file says a person checked it. Anything for a pellet the chain left open:
-    its records stay byte for byte what today's steps wrote.
+    A review record. A segment a person answered, or that is not open. A segment whose file says a person checked it. Anything for a pellet the chain left
+    open: its records stay what the earlier steps wrote.
 
-THE FILES REPLACED ARE KEPT FIRST (review/hand_cuts.archive_dir_for, ``outcomes_before_trial_layer_<time>``); when the copy cannot be kept nothing is written.
+THE FILES REPLACED ARE KEPT FIRST (review/hand_cuts.archive_dir_for, ``outcomes_before_added_steps_<time>``) when a pellet is decided; when the copy cannot
+be kept nothing is written.
 
 ASCII-only text.
 """
@@ -30,14 +32,22 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import LAYER_NAME, LAYER_VERSION, TRIAL_KEY
+from . import CHAIN_NAME, RUN_KEY, STEPS_KEY
 
 logger = logging.getLogger(__name__)
 
 OUTCOME_WRITTEN = {"untouched": "untouched", "displaced": "displaced_sa", "retrieved": "retrieved"}
-STAGE_LABEL = "trial_layer_%s" % LAYER_NAME
-ARCHIVE_KIND = "outcomes_before_trial_layer"
+STAGE_PREFIX = "added_steps:"
+ARCHIVE_KIND = "outcomes_before_added_steps"
+# The two algorithms the steps belong to, as a decided pellet names them: which algorithm's step(s) decided the outcome, which named the reach.
+OUTCOME_ALGORITHM = "pellet outcome algorithm"
+REACH_ALGORITHM = "causal reach assignment algorithm"
 _KEPT_FIELDS = ("outcome", "stage", "flagged_for_review", "flag_reason", "interaction_frame", "outcome_known_frame")
+
+
+def _steps(joined) -> List[str]:
+    """The chain's step names of one decision ("incell_v1+segstart_v3b") as a list."""
+    return [x for x in str(joined or "").split("+") if x]
 
 
 def _read(path: Path) -> dict:
@@ -80,7 +90,7 @@ def _keep_copies(files: List[Path], seg_path: Path, archive_dir=None) -> Path:
 
 
 def _set_reaches(assign_doc: dict, seg_num: int, outcome: str, reach) -> bool:
-    """Label the reaches of ``seg_num`` for a layer decision. False (nothing changed) when a touched outcome's reach is not one of the segment's reaches."""
+    """Label the reaches of ``seg_num`` for a decision. False (nothing changed) when a touched outcome's reach is not one of the segment's reaches."""
     mine = [r for r in (assign_doc.get("reaches") or []) if isinstance(r, dict) and r.get("segment_num") == seg_num and not r.get("before_first_cut")]
     causal = None
     if outcome != "untouched":
@@ -97,23 +107,29 @@ def _set_reaches(assign_doc: dict, seg_num: int, outcome: str, reach) -> bool:
         if causal is None or ifr is None or not (int(causal["start_frame"]) <= int(ifr) <= int(causal["end_frame"])):
             r["segment_ifr"] = None
         r.pop("triage_reason", None)
-        r[TRIAL_KEY] = True
+        r[STEPS_KEY] = True
     return True
 
 
-def _label(doc: dict, chain_sha256: str = "") -> None:
-    doc[TRIAL_KEY] = True
-    doc["trial_layer_name"] = LAYER_NAME
-    doc["trial_layer_version"] = LAYER_VERSION
-    if chain_sha256:
-        doc["trial_layer_chain_sha256"] = chain_sha256
+def note_run(folder, video_id: str, note: dict, chain_sha256: str = "") -> None:
+    """Write into the outcomes file that the added steps had their turn on it (``added_steps_run``), without changing anything else. Used when no pellet was
+    open (the chain was not called); write_decisions writes the same record with its decisions."""
+    from mousereach.pipeline.fsutil import write_json_atomic
+    out_path = _paths(Path(folder), video_id)[1]
+    doc = _read(out_path)
+    doc[RUN_KEY] = _run_note(note, chain_sha256)
+    write_json_atomic(out_path, doc, indent=2)
+
+
+def _run_note(note: dict, chain_sha256: str) -> dict:
+    return dict({"chain": CHAIN_NAME, "chain_sha256": chain_sha256 or "", "ran_at": datetime.now().isoformat(timespec="seconds")}, **note)
 
 
 def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> dict:
-    """Write the chain's freed pellets (``result`` of runner.run_chain) into the video's files in ``folder``. Returns ``{"n_open", "decided": [...],
-    "left": [...], "kept_in"}``: one dict per open pellet with ``segment_num``, ``pellet_id`` and, decided, ``outcome`` / ``reach`` / ``deciding_step``, or,
-    left, ``reason``. Raises when a file cannot be read, kept or written; the outcomes file is written last-but-one and is the record (reapply_reaches finishes
-    an interrupted write)."""
+    """Write the chain's decided pellets (``result`` of runner.run_chain) into the video's files in ``folder``. Returns ``{"n_open", "decided": [...],
+    "left": [...], "kept_in"}``: one dict per open pellet with ``segment_num``, ``pellet_id`` and, decided, ``outcome`` / ``reach`` / ``outcome_by`` /
+    ``reach_by``, or, left, ``reason``. Raises when a file cannot be read, kept or written. The outcomes file is the record: reapply_reaches finishes an
+    interrupted write of the assignments file."""
     from mousereach.pipeline.fsutil import write_json_atomic
     from mousereach.review.triage_status import triage_status
     folder = Path(folder)
@@ -153,58 +169,58 @@ def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> di
             if not _set_reaches(json.loads(json.dumps(asg_doc)), n, outcome, reach):       # asked on a copy: nothing changes unless every part can
                 left.append(dict(rec, reason="the reach the chain names (%s) is not one of the segment's detected reaches" % (reach,)))
                 continue
-            decided.append(dict(rec, outcome=outcome, reach=list(reach) if reach else None, deciding_step=row.get("deciding_step") or ""))
+            decided.append(dict(rec, outcome=outcome, reach=list(reach) if reach else None, outcome_by=_steps(row.get("outcome_by")),
+                                reach_by=_steps(row.get("reach_by")) if reach else []))
     summary = {"n_open": len(open_now), "decided": decided, "left": left + stray, "kept_in": None}
-    run_note = {"layer": LAYER_NAME, "version": LAYER_VERSION, "ran_at": datetime.now().isoformat(timespec="seconds"),
-                "open_pellets": len(open_now), "decided": len(decided),
-                "left_with_a_person": [{"segment_num": x.get("segment_num"), "reason": x["reason"]} for x in left]}
-    if not decided:
-        return summary                      # nothing to write: the files stay byte for byte as they were
-    summary["kept_in"] = str(_keep_copies([out_path, asg_path], seg_path, archive_dir))
+    note = {"open_pellets": len(open_now), "decided": len(decided),
+            "left_with_a_person": [{"segment_num": x.get("segment_num"), "reason": x["reason"]} for x in left]}
+    if decided:
+        summary["kept_in"] = str(_keep_copies([out_path, asg_path], seg_path, archive_dir))
     for d in decided:
         seg = segs[d["segment_num"]]
         before = {k: seg.get(k) for k in _KEPT_FIELDS if k in seg}
         seg["outcome"] = d["outcome"]
         seg["flagged_for_review"] = False
         seg.pop("flag_reason", None)
-        seg["stage"] = STAGE_LABEL
+        seg["stage"] = STAGE_PREFIX + "+".join(d["outcome_by"])
         ifr = seg.get("interaction_frame")
         if d["reach"] is None or ifr is None or not (d["reach"][0] <= int(ifr) <= d["reach"][1]):
             seg["interaction_frame"] = None
-        seg[TRIAL_KEY] = {"decided_by": d["deciding_step"], "reach": d["reach"], "before": before}
-    _label(out_doc, result.get("chain_sha256") or "")
-    out_doc["trial_layer_run"] = run_note
+        seg[STEPS_KEY] = {"outcome_decided_by": {"algorithm": OUTCOME_ALGORITHM, "steps": d["outcome_by"]},
+                          "reach_decided_by": ({"algorithm": REACH_ALGORITHM, "steps": d["reach_by"]} if d["reach"] else None),
+                          "reach": d["reach"], "before": before}
+    out_doc[RUN_KEY] = _run_note(note, result.get("chain_sha256") or "")
     write_json_atomic(out_path, out_doc, indent=2)
     reapply_reaches(folder, video_id)
     return summary
 
 
 def reapply_reaches(folder, video_id: str) -> int:
-    """Put the layer's reach decisions, as the outcomes file records them, on the assignments file. Returns the number of segments set. 0 and no write when the
-    outcomes file carries no layer decision or the assignments file already agrees. Called after every pass of the assignment step (which writes the file anew
-    from the outcomes file and would otherwise name its own reach, or none, for a pellet the layer decided)."""
+    """Put the added steps' reach decisions, as the outcomes file records them, on the assignments file. Returns the number of segments set. No write when the
+    outcomes file carries no decision or the assignments file already agrees. Called after every pass of the assignment step (which writes the file anew
+    from the outcomes file and would otherwise name its own reach, or none, for a pellet these steps decided)."""
     from mousereach.pipeline.fsutil import write_json_atomic
     folder = Path(folder)
     _seg_path, out_path, asg_path = _paths(folder, video_id)
     if not out_path.is_file() or not asg_path.is_file():
         return 0
     out_doc = _read(out_path)
-    if out_doc.get(TRIAL_KEY) is not True:
+    if not isinstance(out_doc.get(RUN_KEY), dict):
         return 0
     asg_doc = _read(asg_path)
     before = json.dumps(asg_doc, sort_keys=True)
     n = 0
     for seg in out_doc.get("segments") or []:
-        block = seg.get(TRIAL_KEY) if isinstance(seg, dict) else None
-        if not isinstance(block, dict) or seg.get("stage") != STAGE_LABEL:
+        block = seg.get(STEPS_KEY) if isinstance(seg, dict) else None
+        if not isinstance(block, dict) or not str(seg.get("stage") or "").startswith(STAGE_PREFIX):
             continue
         if _set_reaches(asg_doc, int(seg["segment_num"]), seg.get("outcome"), block.get("reach")):
             n += 1
         else:
-            logger.warning("%s: segment %s: the trial layer's reach %s is no longer one of its reaches; the assignment step's own call stands",
+            logger.warning("%s: segment %s: the reach %s the added steps named is no longer one of its reaches; the assignment step's own call stands",
                            video_id, seg.get("segment_num"), block.get("reach"))
     if n:
-        _label(asg_doc, out_doc.get("trial_layer_chain_sha256") or "")
+        asg_doc[STEPS_KEY] = True
     if json.dumps(asg_doc, sort_keys=True) != before:
         write_json_atomic(asg_path, asg_doc, indent=2)
     return n

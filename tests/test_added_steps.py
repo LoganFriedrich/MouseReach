@@ -1,12 +1,14 @@
-"""The TRIAL outcome / causal-reach layer (mousereach/trial_layer) and its take-back (mousereach-rerun-from-segmentation --trial-layer).
+"""The added steps of the pellet outcome algorithm and the causal reach assignment algorithm (mousereach/added_steps).
 
 What is pinned:
-  * it is a trial: no marker, no chain call; the marker is a run marker; a run calls the chain once;
-  * what it writes is algorithm output in the video's own outcome and assignment files, labelled, the replaced files kept; never a review record; a pellet
-    that is not open (a person answered it) is never written; a pellet the chain leaves open keeps its records as they were;
-  * a later pass of the assignment step does not lose the layer's reaches;
-  * the chain is verified against its hash list before it runs, and a stage that fails decides nothing.
-The take-back that orders a video through it is pinned in test_trial_layer_take_back.py.
+  * they run in normal processing, once per outcomes file, and only when a pellet is open; the settings' switch turns them off; a take-back's marker runs
+    them whatever the switch says;
+  * what they write is algorithm output in the video's own outcome and assignment files, each decided pellet naming which algorithm's steps decided the
+    outcome and which named the reach, the replaced files kept; never a review record; a pellet that is not open (a person answered it) is never written;
+    a pellet the chain leaves open keeps its records as they were;
+  * a later pass of the assignment step does not lose the reaches they named;
+  * the chain and its inputs are verified against their hash lists before it runs; steps that cannot run change nothing and never fail the video.
+The take-back that sends a waiting triage video through them is pinned in test_added_steps_take_back.py.
 
 Built under tmp_path with invented ids; the chain is a stand-in (a real one is never started), and nothing here touches a live folder or database.
 """
@@ -16,8 +18,8 @@ import sys
 
 import pytest
 
-from mousereach import trial_layer
-from mousereach.trial_layer import apply, runner
+from mousereach import added_steps
+from mousereach.added_steps import apply, runner
 from mousereach.pipeline import fsutil
 
 S = "20200101_ABC9901_P1"
@@ -75,9 +77,9 @@ def _result(**rows):
     return {"rows": out, "chain_sha256": "ab" * 32}
 
 
-FREED_1 = {"state": "freed", "outcome": "displaced", "reach": (400, 412), "deciding_step": "outcome: incell_v1; reach: chain+forest_v3"}
+FREED_1 = {"state": "freed", "outcome": "displaced", "reach": (400, 412), "outcome_by": "incell_v1", "reach_by": "chain+forest_v3"}
 OPEN_2 = {"state": "person: outcome open"}
-FREED_3 = {"state": "freed", "outcome": "retrieved", "reach": (3800, 3811), "deciding_step": "outcome: gone_v2; reach: forest_v3"}
+FREED_3 = {"state": "freed", "outcome": "retrieved", "reach": (3800, 3811), "outcome_by": "gone_v2", "reach_by": "forest_v3"}
 
 
 def _docs(d):
@@ -85,70 +87,106 @@ def _docs(d):
             json.loads((d / ("%s_reach_assignments.json" % S)).read_text(encoding="utf-8")))
 
 
-# ---------------------------------------------------------------- it is a trial: reached only through its marker
 
-def test_the_layers_marker_is_a_run_marker_and_never_a_bundles_file():
-    name = "%s%s" % (S, trial_layer.MARKER_SUFFIX)
-    assert fsutil.is_run_marker(name, S)
-    assert fsutil.without_run_markers([name, "%s_segments.json" % S], S) == ["%s_segments.json" % S]
-
-
-def test_without_a_marker_the_chain_is_never_called_and_nothing_changes(video):
-    before = {p.name: p.read_bytes() for p in video.iterdir()}
-    called = []
-    assert trial_layer.run_step(video, S, cfg={}, run_chain=lambda *a: called.append(a)) is None
-    assert called == [] and {p.name: p.read_bytes() for p in video.iterdir()} == before
+def _same_but_for_the_run_note(video, out0, asg0):
+    out, asg = _docs(video)
+    out.pop("added_steps_run", None)
+    return (out, asg) == (out0, asg0)
 
 
-def test_with_a_marker_the_chain_is_called_once_in_the_run(video, tmp_path, monkeypatch):
+def _marker(video):
+    m = video / ("%s%s" % (S, added_steps.MARKER_SUFFIX))
+    m.write_text("{}", encoding="utf-8")
+    return m
+
+
+# ---------------------------------------------------------------- when they run
+
+def test_they_run_in_normal_processing_once_per_outcomes_file(video, tmp_path, monkeypatch):
     monkeypatch.setattr(apply, "_keep_copies", lambda files, seg, archive_dir=None: tmp_path / "kept")
-    trial_layer.marker_path(video, S).write_text("{}", encoding="utf-8")
     called = []
 
     def chain(folder, vid, cfg):
         called.append(vid)
         return _result(f100=FREED_1, f1900=OPEN_2)
-    said = trial_layer.run_step(video, S, cfg={}, run_chain=chain)
+    said = added_steps.run_step(video, S, cfg={}, run_chain=chain)       # no marker, nothing set: the default is on
     assert "2 open pellet(s), 1 decided, 1 left with a person" in said
-    assert trial_layer.marker_says_done(video, S)
-    trial_layer.run_step(video, S, cfg={}, run_chain=chain)             # a retry or a restart of the same run
+    assert added_steps.already_ran(video, S)
+    added_steps.run_step(video, S, cfg={}, run_chain=chain)              # a retry, a restart, a return from triage: the same outcomes file
     assert called == [S]
 
 
-def test_a_chain_that_cannot_run_changes_nothing_and_the_video_goes_on(video):
-    trial_layer.marker_path(video, S).write_text("{}", encoding="utf-8")
-    before = {p.name: p.read_bytes() for p in video.iterdir() if not fsutil.is_run_marker(p.name, S)}
+def test_the_switch_turns_them_off_and_then_nothing_changes(video):
+    before = {p.name: p.read_bytes() for p in video.iterdir()}
+    off = {"run_in_normal_processing": False}
+    assert added_steps.run_step(video, S, cfg=off, run_chain=lambda *a: pytest.fail("switched off: the chain is not called")) is None
+    assert {p.name: p.read_bytes() for p in video.iterdir()} == before
+
+
+def test_a_take_backs_marker_runs_them_whatever_the_switch_says(video, tmp_path, monkeypatch):
+    monkeypatch.setattr(apply, "_keep_copies", lambda files, seg, archive_dir=None: tmp_path / "kept")
+    _marker(video)
+    called = []
+    added_steps.run_step(video, S, cfg={"run_in_normal_processing": False}, run_chain=lambda f, v, c: (called.append(v), _result(f100=FREED_1))[1])
+    assert called == [S] and _docs(video)[0]["segments"][0]["outcome"] == "displaced_sa"
+
+
+def test_the_marker_is_a_run_marker_and_never_a_bundles_file(tmp_path):
+    name = "%s%s" % (S, added_steps.MARKER_SUFFIX)
+    assert fsutil.is_run_marker(name, S)
+    assert fsutil.without_run_markers([name, "%s_segments.json" % S], S) == ["%s_segments.json" % S]
+    (tmp_path / name).write_text("{}", encoding="utf-8")
+    assert fsutil.remove_run_markers(tmp_path, S) == [name]              # filed or back in a queue: the run has ended
+
+
+def test_a_video_with_no_open_pellet_is_not_given_to_the_chain(video, monkeypatch):
+    import mousereach.review.triage_status as ts
+    monkeypatch.setattr(ts, "triage_status", lambda *a, **k: type("St", (), {"unresolved": set()}))
+    out0, asg0 = _docs(video)
+    assert added_steps.run_step(video, S, cfg={}, run_chain=lambda *a: pytest.fail("no open pellet: the chain is not called")) is None
+    assert _same_but_for_the_run_note(video, out0, asg0)
+    assert _docs(video)[0]["added_steps_run"]["open_pellets"] == 0 and added_steps.already_ran(video, S)
+
+
+def test_steps_that_cannot_run_change_nothing_and_are_tried_again_at_the_next_pass(video):
+    before = {p.name: p.read_bytes() for p in video.iterdir()}
+    called = []
 
     def chain(folder, vid, cfg):
-        raise runner.LayerUnavailable("3 of the chain's 164 frozen files differ from its hash list")
-    said = trial_layer.run_step(video, S, cfg={}, run_chain=chain)
-    assert "could not run, nothing changed" in said and "hash list" in said
-    assert {p.name: p.read_bytes() for p in video.iterdir() if not fsutil.is_run_marker(p.name, S)} == before
-    assert trial_layer.marker_says_done(video, S)
+        called.append(vid)
+        raise runner.StepsUnavailable("3 of the 164 files of the hash list differ from it")
+    said = added_steps.run_step(video, S, cfg={}, run_chain=chain)
+    assert "could not run, the video goes on as without them" in said and "hash list" in said
+    assert {p.name: p.read_bytes() for p in video.iterdir()} == before   # exactly as without the steps
+    added_steps.run_step(video, S, cfg={}, run_chain=chain)
+    assert called == [S, S]
 
 
-# ---------------------------------------------------------------- what it writes
+# ---------------------------------------------------------------- what they write
 
-def test_a_decided_pellet_becomes_algorithm_output_and_the_replaced_files_are_kept(video, tmp_path):
+def test_a_decided_pellet_becomes_algorithm_output_naming_the_steps_that_decided(video, tmp_path):
     old_out, old_asg = [(video / ("%s%s" % (S, x))).read_bytes() for x in ("_pellet_outcomes.json", "_reach_assignments.json")]
     review = (video / ("%s_causal_review.json" % S)).read_bytes()
     summ = apply.write_decisions(video, S, _result(f100=FREED_1, f1900=OPEN_2), archive_dir=tmp_path / "kept")
     out, asg = _docs(video)
     seg1 = out["segments"][0]
     assert seg1["outcome"] == "displaced_sa" and seg1["flagged_for_review"] is False and "flag_reason" not in seg1
-    assert seg1["trial_layer"]["decided_by"] == "outcome: incell_v1; reach: chain+forest_v3" and seg1["trial_layer"]["reach"] == [400, 412]
-    assert seg1["trial_layer"]["before"]["outcome"] == "triaged" and seg1["trial_layer"]["before"]["stage"] == "stage_99_residual_triage"
+    assert seg1["stage"] == "added_steps:incell_v1"
+    block = seg1["added_steps"]
+    assert block["outcome_decided_by"] == {"algorithm": "pellet outcome algorithm", "steps": ["incell_v1"]}
+    assert block["reach_decided_by"] == {"algorithm": "causal reach assignment algorithm", "steps": ["chain", "forest_v3"]}
+    assert block["reach"] == [400, 412]
+    assert block["before"]["outcome"] == "triaged" and block["before"]["stage"] == "stage_99_residual_triage"
     r1, r2 = asg["reaches"][0], asg["reaches"][1]
     assert (r1["label"], r1["is_causal"]) == ("miss", False) and (r2["label"], r2["is_causal"]) == ("causal_displaced_sa", True)
-    assert "triage_reason" not in r2
-    for doc in (out, asg):                                              # labelled as the trial's, the steps' own versions untouched
-        assert doc["trial_layer"] is True and doc["trial_layer_name"] == trial_layer.LAYER_NAME and doc["trial_layer_version"] == trial_layer.LAYER_VERSION
-    assert out["detector_version"] == "6.1.0" and asg["version"] == "2.1.0"
+    assert "triage_reason" not in r2 and asg["added_steps"] is True
+    run = out["added_steps_run"]
+    assert run["chain"] == added_steps.CHAIN_NAME and run["chain_sha256"] == "ab" * 32 and (run["open_pellets"], run["decided"]) == (2, 1)
+    assert run["left_with_a_person"] == [{"segment_num": 2, "reason": "outcome open"}]
     assert (tmp_path / "kept" / ("%s_pellet_outcomes.json" % S)).read_bytes() == old_out
     assert (tmp_path / "kept" / ("%s_reach_assignments.json" % S)).read_bytes() == old_asg
     assert (video / ("%s_causal_review.json" % S)).read_bytes() == review          # never a review record, never a person's answer
     assert [d["segment_num"] for d in summ["decided"]] == [1] and [x["segment_num"] for x in summ["left"]] == [2]
-    assert out["trial_layer_run"]["left_with_a_person"] == [{"segment_num": 2, "reason": "outcome open"}]
 
 
 def test_a_pellet_left_with_a_person_keeps_its_records_and_stays_open(video, tmp_path):
@@ -164,41 +202,43 @@ def test_a_pellet_left_with_a_person_keeps_its_records_and_stays_open(video, tmp
 def test_a_pellet_a_person_answered_is_never_written(video, tmp_path):
     out0, asg0 = _docs(video)
     summ = apply.write_decisions(video, S, _result(f3700=FREED_3), archive_dir=tmp_path / "kept")
-    assert summ["decided"] == [] and _docs(video) == (out0, asg0)
-    assert not (tmp_path / "kept").exists()                             # nothing written, nothing to keep
+    assert summ["decided"] == [] and _same_but_for_the_run_note(video, out0, asg0)
+    assert not (tmp_path / "kept").exists()                             # nothing replaced, nothing to keep
 
 
 def test_a_reach_the_detector_does_not_have_leaves_the_pellet_with_a_person(video, tmp_path):
     out0, asg0 = _docs(video)
     summ = apply.write_decisions(video, S, _result(f100=dict(FREED_1, reach=(401, 412))), archive_dir=tmp_path / "kept")
     assert summ["decided"] == [] and "not one of the segment's detected reaches" in summ["left"][0]["reason"]
-    assert _docs(video) == (out0, asg0)
+    assert _same_but_for_the_run_note(video, out0, asg0)
 
 
 def test_an_untouched_call_makes_every_reach_of_the_pellet_a_miss(video, tmp_path):
-    apply.write_decisions(video, S, _result(f100={"state": "freed", "outcome": "untouched", "reach": None, "deciding_step": "outcome: U1b"}),
+    apply.write_decisions(video, S, _result(f100={"state": "freed", "outcome": "untouched", "reach": None, "outcome_by": "U1b", "reach_by": ""}),
                           archive_dir=tmp_path / "kept")
     out, asg = _docs(video)
-    assert out["segments"][0]["outcome"] == "untouched" and out["segments"][0]["trial_layer"]["reach"] is None
+    block = out["segments"][0]["added_steps"]
+    assert out["segments"][0]["outcome"] == "untouched" and block["reach"] is None and block["reach_decided_by"] is None
+    assert block["outcome_decided_by"]["steps"] == ["U1b"]
     assert [(r["label"], r["is_causal"]) for r in asg["reaches"] if r["segment_num"] == 1] == [("miss", False), ("miss", False)]
 
 
 def test_the_interaction_frame_is_kept_only_inside_the_named_reach(video, tmp_path):
-    apply.write_decisions(video, S, _result(f1900=dict(FREED_1, reach=(2000, 2015))), archive_dir=tmp_path / "kept")
-    out, asg = _docs(video)
+    apply.write_decisions(video, S, _result(f100=FREED_1, f1900=dict(FREED_1, reach=(2000, 2015))), archive_dir=tmp_path / "kept")
+    out = _docs(video)[0]
     assert out["segments"][1]["interaction_frame"] == 2010
-    apply.write_decisions(video, S, _result(f100=FREED_1), archive_dir=tmp_path / "kept2")
-    assert _docs(video)[0]["segments"][0]["interaction_frame"] is None  # the chain names a reach, not a frame: none is invented
+    assert out["segments"][0]["interaction_frame"] is None              # the chain names a reach, not a frame: none is invented
 
 
-def test_a_later_pass_of_the_assignment_step_does_not_lose_the_layers_reach(video, tmp_path):
+def test_a_later_pass_of_the_assignment_step_does_not_lose_the_reach_they_named(video, tmp_path):
     asg_path = video / ("%s_reach_assignments.json" % S)
     as_the_step_writes_it = asg_path.read_bytes()
     apply.write_decisions(video, S, _result(f100=FREED_1), archive_dir=tmp_path / "kept")
     asg_path.write_bytes(as_the_step_writes_it)                         # the video came back from triage: reach assignment ran again
-    assert trial_layer.run_step(video, S, cfg={}, run_chain=lambda *a: pytest.fail("no marker: the chain is not called")) is not None
+    said = added_steps.run_step(video, S, cfg={}, run_chain=lambda *a: pytest.fail("the same outcomes file: the chain is not called again"))
+    assert "put back" in said
     asg = _docs(video)[1]
-    assert asg["reaches"][1]["label"] == "causal_displaced_sa" and asg["trial_layer"] is True
+    assert asg["reaches"][1]["label"] == "causal_displaced_sa" and asg["added_steps"] is True
 
 
 # ---------------------------------------------------------------- the chain call
@@ -224,7 +264,7 @@ def test_a_run_gives_the_chain_a_copy_of_the_videos_files_and_reads_its_rows(vid
     cfg = _fake_chain(tmp_path, SCORE)
     res = runner.run_chain(video, S, cfg, stages=STAGES)
     assert res["rows"]["%s|100" % S]["outcome"] == "displaced" and res["rows"]["%s|100" % S]["reach"] == (400, 412)
-    assert res["rows"]["%s|100" % S]["deciding_step"] == "outcome: incell_v1; reach: chain+forest_v3"
+    assert (res["rows"]["%s|100" % S]["outcome_by"], res["rows"]["%s|100" % S]["reach_by"]) == ("incell_v1", "chain+forest_v3")
     assert res["rows"]["%s|1900" % S]["state"] == "person: outcome open" and len(res["chain_sha256"]) == 64
     assert not list((tmp_path / "runs").glob("*/q"))                    # the copies of the video's files are removed after the run
 
@@ -232,14 +272,14 @@ def test_a_run_gives_the_chain_a_copy_of_the_videos_files_and_reads_its_rows(vid
 def test_a_changed_chain_file_is_refused_before_anything_runs(video, tmp_path):
     cfg = _fake_chain(tmp_path, SCORE)
     (tmp_path / "chain" / "score.py").write_text(SCORE + "# edited\n", encoding="utf-8")
-    with pytest.raises(runner.LayerUnavailable, match="differ from its hash list"):
+    with pytest.raises(runner.StepsUnavailable, match="differ from it"):
         runner.run_chain(video, S, cfg, stages=STAGES)
     assert not (tmp_path / "runs").exists()
 
 
 def test_a_stage_that_fails_decides_nothing(video, tmp_path):
     cfg = _fake_chain(tmp_path, "raise SystemExit(3)\n")
-    with pytest.raises(runner.LayerUnavailable, match="ended with error 3"):
+    with pytest.raises(runner.StepsUnavailable, match="ended with error 3"):
         runner.run_chain(video, S, cfg, stages=STAGES)
 
 
@@ -247,16 +287,27 @@ def test_a_video_the_chain_would_read_from_another_place_is_refused(video, tmp_p
     cfg = _fake_chain(tmp_path, SCORE)
     listing = tmp_path / "filed_videos.csv"
     listing.write_text("video,folder\n%s,PRJ/C01\n" % S, encoding="utf-8")
-    with pytest.raises(runner.LayerUnavailable, match="not from the bundle's own files"):
+    with pytest.raises(runner.StepsUnavailable, match="not from the bundle's own files"):
         runner.run_chain(video, S, dict(cfg, reads_elsewhere_lists=[str(listing)]), stages=STAGES)
 
 
-def test_a_layer_that_is_not_set_up_cannot_run(video):
-    with pytest.raises(runner.LayerUnavailable, match="chain_dir"):
+def test_steps_that_are_not_set_up_cannot_run(video):
+    with pytest.raises(runner.StepsUnavailable, match="chain_dir"):
         runner.run_chain(video, S, {})
 
 
-# ---------------------------------------------------------------- the two small seams
+def test_the_chains_inputs_outside_its_own_list_are_verified_too(video, tmp_path):
+    cfg = _fake_chain(tmp_path, SCORE)
+    cache = tmp_path / "paths.json"
+    cache.write_text("{}", encoding="utf-8")
+    extra = tmp_path / "INPUTS.sha256"
+    extra.write_text("%s  %s\n" % (hashlib.sha256(b"{}").hexdigest(), cache), encoding="utf-8")
+    cfg["extra_hash_files"] = [str(extra)]
+    assert runner.run_chain(video, S, cfg, stages=STAGES)["rows"]
+    cache.unlink()                                                      # the cache the chain reads by a fixed path is gone
+    with pytest.raises(runner.StepsUnavailable, match="INPUTS.sha256 differ"):
+        runner.run_chain(video, S, cfg, stages=STAGES)
+
 
 def test_a_run_of_one_video_gives_the_ssret_stage_its_columns(tmp_path):
     runner._measure_columns(tmp_path)
@@ -273,10 +324,11 @@ def test_the_orchestrators_step_never_fails_the_video(monkeypatch, tmp_path):
 
     def boom(*a, **k):
         raise RuntimeError("the settings file is damaged")
-    monkeypatch.setattr(trial_layer, "run_step", boom)
-    PO._trial_layer_step(me, S)                                         # no marker, a layer that raises: said in the log, the run goes on
-    assert "nothing changed" in logged[-1][1]["message"]
-    monkeypatch.setattr(trial_layer, "run_step", lambda *a, **k: None)
+    monkeypatch.setattr(added_steps, "already_ran", lambda *a: True)
+    monkeypatch.setattr(added_steps, "run_step", boom)
+    PO._added_steps(me, S)                                              # steps that raise: said in the log, the run goes on
+    assert "the video goes on" in logged[-1][1]["message"]
+    monkeypatch.setattr(added_steps, "run_step", lambda *a, **k: None)
     logged.clear()
-    PO._trial_layer_step(me, S)
-    assert logged == []                                                 # a normal run: the layer has nothing to do and says nothing
+    PO._added_steps(me, S)
+    assert logged == []                                                 # nothing to do: nothing said

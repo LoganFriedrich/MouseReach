@@ -2020,12 +2020,12 @@ It runs on the processing machine or on a single machine (`watcher.mode`
 
 ### `mousereach-rerun-from-segmentation`
 
-*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue whose boundaries no person set or confirmed there. With `--trial-layer` the videos taken back also run through the trial outcome / causal-reach layer: one the trial segmenter already cut runs the layer only (cuts, reaches, outcomes and assignments kept), any other is first re-run from segmentation. Written by hand; a regenerated file must keep it.*
+*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue whose boundaries no person set or confirmed there. With `--added-steps` the videos taken back pass the added steps of the pellet outcome algorithm and the causal reach assignment algorithm: one the trial segmenter already cut runs only those steps (cuts, reaches, outcomes and assignments kept), any other is first re-run from segmentation. Written by hand; a regenerated file must keep it.*
 
 ```
 usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
                                           [--project GROUP] [--preview]
-                                          [--trial-layer]
+                                          [--added-steps]
                                           [--from-resegmentation]
                                           [videos ...]
 
@@ -2056,14 +2056,16 @@ options:
                         every triage video of this project (or cohort)
   --preview             only say which videos would be taken back; move
                         nothing
-  --trial-layer         run the videos through the TRIAL outcome / causal-
-                        reach layer: a video the trial segmenter already cut
-                        keeps its cuts, reaches, outcomes and assignments and
-                        runs only the layer, the checks and the gate; any
-                        other video is first re-run from segmentation as
-                        without this flag, then passes the layer. --preview
-                        says which of the two each video would be. The
-                        refusals are unchanged
+  --added-steps         send the videos through the ADDED STEPS of the pellet
+                        outcome algorithm and the causal reach assignment
+                        algorithm (videos waiting in triage do not pass them
+                        by themselves): a video the trial segmenter already
+                        cut keeps its cuts, reaches, outcomes and assignments
+                        and runs only those steps, the checks and the gate;
+                        any other video is first re-run from segmentation as
+                        without this flag, then passes them. --preview says
+                        which of the two each video would be. The refusals are
+                        unchanged
   --from-resegmentation
                         also take NAMED videos that wait in the re-
                         segmentation queue, when no person set or confirmed

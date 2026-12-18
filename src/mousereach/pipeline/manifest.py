@@ -285,16 +285,15 @@ def create_processing_manifest(
     except Exception:
         pass
 
-    # A video the TRIAL outcome / causal-reach layer decided pellets of says so
-    # the same way (its outcomes file carries trial_layer); the declared
-    # outcome and assignment versions above are unchanged by it.
+    # A video whose outcomes file went through the added outcome and reach
+    # steps (mousereach/added_steps) says so: which chain, and how many
+    # pellets it decided.
     try:
         with open(processing_dir / f"{video_id}_pellet_outcomes.json") as f:
             _out = json.load(f)
-        if isinstance(_out, dict) and _out.get('trial_layer') is True:
-            manifest['trial_layer'] = True
-            manifest['trial_layer_name'] = _out.get('trial_layer_name', '')
-            manifest['trial_layer_version'] = _out.get('trial_layer_version', '')
+        _ran = _out.get('added_steps_run') if isinstance(_out, dict) else None
+        if isinstance(_ran, dict):
+            manifest['added_steps'] = {k: _ran.get(k) for k in ('chain', 'chain_sha256', 'ran_at', 'open_pellets', 'decided')}
     except Exception:
         pass
 

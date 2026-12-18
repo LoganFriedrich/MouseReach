@@ -1,7 +1,7 @@
 """Call the frozen chain for ONE video and read what it decided.
 
 THE CHAIN IS CALLED WHERE IT LIES. It is a folder of scripts, models and thresholds frozen by a hash list; this module holds no rule of it. The lab's settings
-(section ``trial_layer``) say where it is and how it is started:
+(section ``added_steps``) say where it is and how it is started:
 
     chain_dir              the folder of the frozen chain
     hash_file              its hash list ("<sha256>  <path>" per line); default: the one *.sha256 named FROZEN_*prod3* in chain_dir
@@ -10,13 +10,15 @@ THE CHAIN IS CALLED WHERE IT LIES. It is a folder of scripts, models and thresho
                            chain's own drivers start that stage this way, because its options hold characters a .cmd wrapper reads as its own ("|")
     run_root               a LOCAL folder for run folders (default: the system's temporary folder)
     score_options          the options of the chain's last stage (the joint count), as a list of strings
+    extra_hash_files       further hash lists in the same form, verified the same way before each run: the chain's inputs that lie outside its own list
+                           (caches and tables it reads by fixed paths)
     reads_elsewhere_lists  list files of the chain's own tree; a video NAMED in one is read by the chain from the place that list gives, not from the bundle,
-                           so the layer refuses it (the layer decides on the bundle's own files only)
+                           so the added steps refuse it (the steps decide on the bundle's own files only)
     time_limit_s           the most one video may take (default 5400)
     keep_run_folder        true: keep the whole run folder (default: only its logs and result tables are kept)
 
 WHAT A RUN DOES
-    1. every file of the hash list is hashed and compared: one difference and nothing runs (LayerUnavailable);
+    1. every file of the hash list is hashed and compared: one difference and nothing runs (StepsUnavailable);
     2. a run folder is made under run_root; the video's files (video, pose, segments, reaches, outcomes, assignments, review) are COPIED into
        ``<run>/q/<video>/``, the form the chain reads a queue video in. The bundle itself is never given to the chain;
     3. the stages run in the frozen order (STAGES: the order of the chain's own queue drivers, one shard), each with its log in ``<run>/ep/logs``;
@@ -48,7 +50,7 @@ DEFAULT_TIME_LIMIT_S = 5400.0
 RUN_TAG = "one"
 
 
-class LayerUnavailable(Exception):
+class StepsUnavailable(Exception):
     """The chain could not be run for this video (not set up, not verified, a stage failed, no result). Nothing was changed."""
 
 
@@ -94,10 +96,10 @@ STAGES = (
 def _chain_dir(cfg: dict) -> Path:
     d = cfg.get("chain_dir")
     if not d:
-        raise LayerUnavailable("the settings name no frozen chain (trial_layer.chain_dir)")
+        raise StepsUnavailable("the settings name no frozen chain (added_steps.chain_dir)")
     d = Path(d)
     if not d.is_dir():
-        raise LayerUnavailable("the frozen chain's folder cannot be reached (%s)" % d)
+        raise StepsUnavailable("the frozen chain's folder cannot be reached (%s)" % d)
     return d
 
 
@@ -107,7 +109,7 @@ def hash_file_of(cfg: dict) -> Path:
         return Path(cfg["hash_file"])
     found = sorted(chain.glob("FROZEN_*prod3*.sha256"))
     if len(found) != 1:
-        raise LayerUnavailable("the settings name no hash list (trial_layer.hash_file) and %s holds %d candidate(s)" % (chain, len(found)))
+        raise StepsUnavailable("the settings name no hash list (added_steps.hash_file) and %s holds %d candidate(s)" % (chain, len(found)))
     return found[0]
 
 
@@ -119,14 +121,12 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def verify_chain(cfg: dict) -> str:
-    """Hash every file of the chain's hash list and compare. Returns the sha256 of the hash list itself (the label of what ran). Raises LayerUnavailable naming
-    the first files that differ or are missing: a chain that is not the frozen one never runs."""
-    hf = hash_file_of(cfg)
+def _verify_list(hf: Path) -> int:
+    """Hash every file a hash list names and compare. Returns how many files it names; raises StepsUnavailable naming the first that differ or are missing."""
     try:
-        lines = hf.read_text(encoding="utf-8-sig").splitlines()
+        lines = Path(hf).read_text(encoding="utf-8-sig").splitlines()
     except OSError as e:
-        raise LayerUnavailable("the chain's hash list cannot be read (%s)" % e)
+        raise StepsUnavailable("the hash list %s cannot be read (%s)" % (hf, e))
     bad: List[str] = []
     n = 0
     for line in lines:
@@ -136,7 +136,7 @@ def verify_chain(cfg: dict) -> str:
         want, _, name = line.partition(" ")
         name = name.strip().lstrip("*")
         if len(want) != 64 or not name:
-            raise LayerUnavailable("a line of the chain's hash list cannot be read (%s)" % line[:80])
+            raise StepsUnavailable("a line of the hash list %s cannot be read (%s)" % (Path(hf).name, line[:80]))
         n += 1
         try:
             have = _sha256(Path(name))
@@ -145,9 +145,19 @@ def verify_chain(cfg: dict) -> str:
         if have.lower() != want.lower():
             bad.append("%s (%s)" % (name, "missing" if have == "missing" else "changed"))
     if n == 0:
-        raise LayerUnavailable("the chain's hash list %s names no file" % hf)
+        raise StepsUnavailable("the hash list %s names no file" % hf)
     if bad:
-        raise LayerUnavailable("%d of the chain's %d frozen files differ from its hash list: %s" % (len(bad), n, "; ".join(bad[:5])))
+        raise StepsUnavailable("%d of the %d files of the hash list %s differ from it: %s" % (len(bad), n, Path(hf).name, "; ".join(bad[:5])))
+    return n
+
+
+def verify_chain(cfg: dict) -> str:
+    """Verify the chain's own hash list and every further one the settings name (``extra_hash_files``). Returns the sha256 of the chain's hash list (the
+    label of what ran). Raises StepsUnavailable when a file differs or is missing: a chain that is not the frozen one, or whose inputs moved, never runs."""
+    hf = hash_file_of(cfg)
+    _verify_list(hf)
+    for extra in cfg.get("extra_hash_files") or []:
+        _verify_list(Path(extra))
     return _sha256(hf)
 
 
@@ -158,7 +168,7 @@ def read_elsewhere(video_id: str, cfg: dict) -> Optional[str]:
             if video_id in Path(p).read_text(encoding="utf-8", errors="replace"):
                 return str(p)
         except OSError as e:
-            raise LayerUnavailable("the list %s cannot be read (%s), so whether the chain would read this video from the bundle cannot be told" % (p, e))
+            raise StepsUnavailable("the list %s cannot be read (%s), so whether the chain would read this video from the bundle cannot be told" % (p, e))
     return None
 
 
@@ -169,7 +179,7 @@ def _stage_files(folder: Path, video_id: str, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     files = without_run_markers(files_of_video(folder, video_id), video_id)
     if not files:
-        raise LayerUnavailable("no file of %s in %s" % (video_id, folder))
+        raise StepsUnavailable("no file of %s in %s" % (video_id, folder))
     for f in files:
         f = Path(f)
         if f.is_file() and not f.name.endswith(".tmp"):
@@ -187,7 +197,7 @@ def _command(how: str, args: List[str], cfg: dict, chain: Path) -> List[str]:
     if isinstance(py, str):
         py = [py]
     if not py:
-        raise LayerUnavailable("the settings name no command to start the chain's scripts (trial_layer.python)")
+        raise StepsUnavailable("the settings name no command to start the chain's scripts (added_steps.python)")
     extra = [str(x) for x in (cfg.get("score_options") or [])] + ["--tag", RUN_TAG] if how == "score" else []
     return [str(x) for x in py] + args + extra
 
@@ -196,7 +206,7 @@ def _open_pellets(ep: Path) -> int:
     """The chain driver's inline step: the pellet ids of queue_today.csv, one per line, into open_pellets.txt. Returns how many."""
     p = ep / "queue_today.csv"
     if not p.is_file():
-        raise LayerUnavailable("the chain wrote no list of open pellets (queue_today.csv)")
+        raise StepsUnavailable("the chain wrote no list of open pellets (queue_today.csv)")
     with open(p, newline="", encoding="utf-8") as f:
         ids = [row["pellet_id"] for row in csv.DictReader(f) if row.get("pellet_id")]
     (ep / "open_pellets.txt").write_text("\n".join(ids) + "\n", encoding="utf-8")
@@ -233,12 +243,13 @@ def _run_stage(cmd: List[str], env: dict, cwd: Path, log: Path, limit_s: float) 
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-            raise LayerUnavailable("stage %s ran past the time limit and was stopped" % log.stem)
+            raise StepsUnavailable("stage %s ran past the time limit and was stopped" % log.stem)
 
 
 def read_rows(rows_csv: Path) -> Dict[str, dict]:
-    """The chain's result table as ``{pellet_id: row}``; a freed row gains ``outcome`` (untouched / displaced / retrieved), ``reach`` ((start, end) or None)
-    and ``deciding_step`` (the words of the chain's own final table)."""
+    """The chain's result table as ``{pellet_id: row}``; a freed row gains ``outcome`` (untouched / displaced / retrieved), ``reach`` ((start, end) or None),
+    ``outcome_by`` / ``reach_by`` (the chain's step names that decided the outcome and named the reach, joined by "+") and ``deciding_step`` (both, in
+    the words of the chain's own final table)."""
     out: Dict[str, dict] = {}
     with open(rows_csv, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -251,24 +262,26 @@ def read_rows(rows_csv: Path) -> Dict[str, dict]:
                 rec["outcome"] = row.get("outcome_call") or ""
                 rec["reach"] = tuple(int(float(x)) for x in rc.split("-")) if rc else None
                 rb = (row.get("reach_by") or "").strip()
-                rec["deciding_step"] = "outcome: " + (row.get("outcome_by") or "") + ("; reach: " + rb if rb else "")
+                rec["outcome_by"] = (row.get("outcome_by") or "").strip()
+                rec["reach_by"] = rb
+                rec["deciding_step"] = "outcome: " + rec["outcome_by"] + ("; reach: " + rb if rb else "")
             out[pid] = rec
     return out
 
 
 def run_chain(folder, video_id: str, cfg: dict, stages=STAGES) -> dict:
     """Run the frozen chain on the files of ``video_id`` in ``folder``. Returns ``{"rows": {pellet_id: row}, "chain_sha256": ..., "run_folder": ...,
-    "seconds": ...}``; an empty ``rows`` means the chain found no open pellet. Raises LayerUnavailable (nothing to write) on anything else."""
+    "seconds": ...}``; an empty ``rows`` means the chain found no open pellet. Raises StepsUnavailable (nothing to write) on anything else."""
     folder = Path(folder)
     chain = _chain_dir(cfg)
     listed = read_elsewhere(video_id, cfg)
     if listed:
-        raise LayerUnavailable("the chain would read %s from the place %s gives, not from the bundle's own files" % (video_id, Path(listed).name))
+        raise StepsUnavailable("the chain would read %s from the place %s gives, not from the bundle's own files" % (video_id, Path(listed).name))
     label = verify_chain(cfg)
     t0 = time.time()
     limit = float(cfg.get("time_limit_s") or DEFAULT_TIME_LIMIT_S)
     root = Path(cfg.get("run_root") or tempfile.gettempdir())
-    run = root / ("trial_layer_%s_%s" % (video_id, datetime.now().strftime("%Y%m%dT%H%M%S")))
+    run = root / ("added_steps_%s_%s" % (video_id, datetime.now().strftime("%Y%m%dT%H%M%S")))
     ep, q, outd = run / "ep", run / "q", run / "out"
     for d in (ep / "logs", ep / "trackb" / "logs", outd):
         d.mkdir(parents=True, exist_ok=True)
@@ -297,10 +310,10 @@ def run_chain(folder, video_id: str, cfg: dict, stages=STAGES) -> dict:
             cmd = _command(how, [_fill(a, ep, RUN_TAG) for a in args], cfg, chain)
             code = _run_stage(cmd, stage_env, chain, ep / "logs" / (name + ".log"), limit - (time.time() - t0))
             if code != 0:
-                raise LayerUnavailable("stage %s of the chain ended with error %s (log: %s)" % (name, code, ep / "logs" / (name + ".log")))
+                raise StepsUnavailable("stage %s of the chain ended with error %s (log: %s)" % (name, code, ep / "logs" / (name + ".log")))
         found = sorted(outd.glob("JOINTS_rows*.csv"))
         if len(found) != 1:
-            raise LayerUnavailable("the chain's last stage left %d result table(s) in %s" % (len(found), outd))
+            raise StepsUnavailable("the chain's last stage left %d result table(s) in %s" % (len(found), outd))
         rows = read_rows(found[0])
         return {"rows": rows, "chain_sha256": label, "run_folder": str(run), "seconds": time.time() - t0}
     finally:

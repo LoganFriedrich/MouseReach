@@ -24,7 +24,7 @@ There are two implementations in the tree and they are not both live.
 
 | Path | Version | Where it runs |
 |---|---|---|
-| `assignment/v2/assign.py` → `assign_reaches_v2` | `2.1.0` (`v2/assign.py:40`) | **Everything in production.** |
+| `assignment/v2/assign.py` → `assign_reaches_v2` | `2.2.0` (`v2/assign.py:40`; `2.1.0` before the added steps) | **Everything in production.** |
 | `assignment/v1/assign.py` → `assign_reaches_v1` | `1.0.0` (`v1/__init__.py:25`) | Nothing. Retained for provenance; the command line tool does not call it. |
 
 The command line tool `mousereach-assign-reaches` (declared in `pyproject.toml`, implemented at `assignment/cli.py` `main_batch`) calls the same `assign_reaches_for_video` the pipeline calls, so it also runs **v2** — verified by re-running it on an archived video and getting the identical per-reach table. It does not call **v1**, which has no agreement test, commits whichever reach contains the interaction frame, and labels every reach in a triaged segment `triaged`; a v1 file carries `"detector": "assignment_v1"`, and any `_reach_assignments.json` stamped `1.0.0` was made by v1.
@@ -192,7 +192,7 @@ Written by `run.py:72-73` (and `staging.py:333`), pretty-printed with a trailing
 {
   "video_id": "20250101_CNT0101_P1",
   "detector": "assignment_v2",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "n_reaches": 385,
   "reaches": [ ... ]
 }
@@ -318,12 +318,12 @@ re-run is given up and the filed results stand). To see how a new version would 
 use the evaluation tools (or bring-current without finalize); they write outside Analyzed and never
 replace a filed file. See docs/PIPELINE_AS_BUILT.md, "filed is final".
 
-## a trial layer may name the causal reach of a pellet sent to a person
+## added steps name the causal reach of pellets sent to a person (2.2.0)
 
-Only for a video a person ordered through it (`mousereach-rerun-from-segmentation --trial-layer`), the trial outcome / causal-reach layer
-(`mousereach/trial_layer`) runs after this step. For a segment it decides, the reach it names (always one of the segment's detected reaches, by
-identical start and end frame) becomes `causal_<outcome>` with `is_causal` true and every other reach of the segment `miss`; for an untouched
-call every reach of the segment is `miss`. `segment_outcome` follows, `triage_reason` is dropped, `segment_ifr` is kept only inside the named
-reach, and each such reach record and the file carry `trial_layer: true` (the file also the layer's name and version). `version` is unchanged.
-The decision is recorded in the outcomes file, so when this step runs again for the video (a return from triage resumes here) the layer's
-reaches are put back on the new file (`trial_layer/apply.py: reapply_reaches`). See docs/PIPELINE_AS_BUILT.md, the paragraph on the trial layer.
+From version 2.2.0 the causal reach assignment algorithm ends with added steps (`mousereach/added_steps`), run after this step's own pass. For a
+segment they decide, the reach they name (always one of the segment's detected reaches, by identical start and end frame) becomes `causal_<outcome>`
+with `is_causal` true and every other reach of the segment `miss`; for an untouched call every reach of the segment is `miss`. `segment_outcome`
+follows, `triage_reason` is dropped, `segment_ifr` is kept only inside the named reach, and each such reach record and the file carry
+`added_steps: true`. Which steps named the reach is recorded in the outcomes file (the segment's `added_steps` block, `reach_decided_by`), so when
+this step runs again for the video (a return from triage resumes here) the reaches are put back on the new file
+(`added_steps/apply.py: reapply_reaches`). See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.

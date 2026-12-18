@@ -58,14 +58,15 @@ THE COMMAND AND THE BUTTON ARE ONE FUNCTION
     mousereach-rerun-from-segmentation --from-resegmentation --list videos.txt      (also named videos of the re-segmentation queue, see above)
 The Run Pipeline tab's "Re-run triage videos from segmentation..." button calls rerun_from_segmentation, as this does.
 
-THROUGH THE TRIAL OUTCOME / CAUSAL-REACH LAYER (--trial-layer, off by default)
------------------------------------------------------------------------------
-    mousereach-rerun-from-segmentation --trial-layer --list videos.txt [--preview]
-With the flag every video taken back also carries the trial layer's run marker (mousereach/trial_layer, pipeline/fsutil.TRIAL_LAYER_MARKER_SUFFIX), so its run
-passes the trial layer after reach assignment and before the checks and the gate. Where the run STARTS is read from the bundle's own segments file (entry_for):
+THROUGH THE ADDED OUTCOME AND REACH STEPS (--added-steps, off by default)
+-------------------------------------------------------------------------
+    mousereach-rerun-from-segmentation --added-steps --list videos.txt [--preview]
+The added steps of the pellet outcome algorithm and the causal reach assignment algorithm (mousereach/added_steps) run in normal processing; a video already
+waiting in triage does not move by itself. With the flag every video taken back carries their run marker (pipeline/fsutil.ADDED_STEPS_MARKER_SUFFIX), so its
+run passes them after reach assignment and before the checks and the gate, whatever the settings' switch says. Where the run STARTS is read from the bundle's own segments file (entry_for):
   * cuts made by the trial segmenter already (``segmenter_trial``): the video is NOT cut again. It resumes at the checks (resume_point: 'checks'), so its cuts,
-    reaches, outcomes and assignments are the ones in the bundle, and only the trial layer, the checks and the gate run;
-  * any other cuts: the run of this command as it always was, from segmentation with the trial segmenter, then reach, outcome, assignment -- and then the layer.
+    reaches, outcomes and assignments are the ones in the bundle, and only the added steps, the checks and the gate run;
+  * any other cuts: the run of this command as it always was, from segmentation with the trial segmenter, then reach, outcome, assignment -- and then the added steps.
 --preview says per video which of the two it would be. Every refusal is the same with and without the flag; a filed video is never taken (it is not in a queue).
 
 ASCII-only text (it is printed on Windows consoles).
@@ -83,10 +84,10 @@ logger = logging.getLogger(__name__)
 
 from mousereach.pipeline.fsutil import RERUN_MARKER_SUFFIX as MARKER_SUFFIX      # one definition, shared with segmentation.core.batch
 RESUME_AT = "segmentation"
-# Where a video already cut by the trial segmenter resumes when it is ordered through the trial layer (--trial-layer): after every algorithm step. The trial layer
-# sits just before the checks and runs for the video because its marker is there (watcher/orchestrator.py: _trial_layer_step).
-RESUME_AT_LAYER = "checks"
-ENTRY_SEGMENTATION, ENTRY_LAYER = "segmentation", "trial layer"
+# Where a video already cut by the trial segmenter resumes when it is ordered through the added outcome and reach steps (--added-steps): after every
+# algorithm step. Those steps sit just before the checks (watcher/orchestrator.py: _added_steps).
+RESUME_AT_STEPS = "checks"
+ENTRY_SEGMENTATION, ENTRY_STEPS = "segmentation", "added steps"
 
 
 def _ascii(text) -> str:
@@ -485,7 +486,7 @@ def _keep_copy_of_outputs(bundle: Path, video_id: str, processing_dir) -> Option
 
 
 def entry_for(bundle, video_id: str) -> str:
-    """Where a video ordered through the trial layer starts, read from the bundle's own segments file: ENTRY_LAYER when its cuts are the trial segmenter's
+    """Where a video ordered through the added outcome and reach steps starts, read from the bundle's own segments file: ENTRY_STEPS when its cuts are the trial segmenter's
     already (``segmenter_trial``: it is not cut again), else ENTRY_SEGMENTATION (the trial segmenter cuts it first). A segments file that is missing or cannot
     be read is not the trial's: the run starts at segmentation, where a missing file is made."""
     from mousereach.segmentation.core.engine import TRIAL_KEY
@@ -493,14 +494,15 @@ def entry_for(bundle, video_id: str) -> str:
         doc = json.loads((Path(bundle) / ("%s_segments.json" % video_id)).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return ENTRY_SEGMENTATION
-    return ENTRY_LAYER if isinstance(doc, dict) and doc.get(TRIAL_KEY) is True else ENTRY_SEGMENTATION
+    return ENTRY_STEPS if isinstance(doc, dict) and doc.get(TRIAL_KEY) is True else ENTRY_SEGMENTATION
 
 
-def _write_layer_marker(bundle: Path, video_id: str, entry: str) -> Path:
-    """The trial layer's run marker (mousereach/trial_layer): while it lies beside the video's files in Processing the layer runs after reach assignment."""
-    from mousereach.pipeline.fsutil import write_json_atomic, TRIAL_LAYER_MARKER_SUFFIX
-    path = Path(bundle) / ("%s%s" % (video_id, TRIAL_LAYER_MARKER_SUFFIX))
-    write_json_atomic(path, {"what": "run through the trial outcome / causal-reach layer, started by a person",
+def _write_steps_marker(bundle: Path, video_id: str, entry: str) -> Path:
+    """The added steps' run marker (mousereach/added_steps): while it lies beside the video's files in Processing they run after reach assignment, whatever the
+    settings' switch says."""
+    from mousereach.pipeline.fsutil import write_json_atomic, ADDED_STEPS_MARKER_SUFFIX
+    path = Path(bundle) / ("%s%s" % (video_id, ADDED_STEPS_MARKER_SUFFIX))
+    write_json_atomic(path, {"what": "run through the added steps of the pellet outcome algorithm and the causal reach assignment algorithm, started by a person",
                              "starts_at": entry,
                              "requested_by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
                              "requested_at": datetime.now().isoformat(timespec="seconds")}, indent=2)
@@ -576,9 +578,9 @@ def _queue_bundle(video_id: str) -> Path:
     return Path(Paths.DEEP_REVIEW) / video_id
 
 
-def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = False, trial_layer: bool = False) -> Optional[str]:
+def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = False, added_steps: bool = False) -> Optional[str]:
     """Take one video back from its queue to Processing, to run from segmentation (the triage queue; with ``from_resegmentation`` also an eligible video of the
-    re-segmentation queue). None on success, else why not (nothing moved). ``trial_layer``: the video also carries the trial layer's marker, and one whose cuts
+    re-segmentation queue). None on success, else why not (nothing moved). ``added_steps``: the video also carries the added steps' marker, and one whose cuts
     are the trial segmenter's already starts at the checks instead (entry_for)."""
     from mousereach.watcher import review_return
     why = refusal(video_id, db, from_resegmentation=from_resegmentation)
@@ -588,7 +590,7 @@ def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = Fal
     from mousereach.config import Paths
     from_deep = bool(getattr(Paths, "DEEP_REVIEW", None)) and Path(bundle).parent == Path(Paths.DEEP_REVIEW)
     if not from_deep:
-        return _move_back(bundle, video_id, db, processing_dir, None, trial_layer=trial_layer)
+        return _move_back(bundle, video_id, db, processing_dir, None, added_steps=added_steps)
     # A re-segmentation video is a person's to cut. From here to the end of the move this command holds the video's review claim (review/review_claims), so a
     # review window picking its next video passes it by, and the eligibility is asked once more under that claim. WHY: between the check above and the move a
     # reviewer could open the video in the fixer and start setting cuts that the move would then take away from under the window.
@@ -603,19 +605,19 @@ def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = Fal
         routing, why = _routing_record(bundle, video_id)
         if why:
             return "%s: %s; nothing was moved" % (video_id, why)
-        return _move_back(bundle, video_id, db, processing_dir, routing, trial_layer=trial_layer)
+        return _move_back(bundle, video_id, db, processing_dir, routing, added_steps=added_steps)
     finally:
         review_claims.release(bundle)
 
 
-def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optional[dict], trial_layer: bool = False) -> Optional[str]:
+def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optional[dict], added_steps: bool = False) -> Optional[str]:
     """The move of take_back, once every refusal has been asked: keep a copy of the outputs, write the kept reason (``routing`` given: a re-segmentation video) and
     the run marker into the bundle, and return it to Processing all or nothing. None on success, else why not (nothing moved, nothing written left behind)."""
     from mousereach.watcher import review_return
     from_deep = routing is not None
-    # Ordered through the trial layer and already cut by the trial segmenter: no re-cut, so no segmentation marker and no re-cut history; the run resumes at
-    # the checks with the layer's marker alone. Every other video goes the way it always did, plus the layer's marker when the layer was asked for.
-    layer_only = trial_layer and not from_deep and entry_for(bundle, video_id) == ENTRY_LAYER
+    # Ordered through the added steps and already cut by the trial segmenter: no re-cut, so no segmentation marker and no re-cut history; the run resumes at
+    # the checks with the added steps' marker alone. Every other video goes the way it always did, plus that marker when the added steps were asked for.
+    steps_only = added_steps and not from_deep and entry_for(bundle, video_id) == ENTRY_STEPS
     why = _keep_copy_of_outputs(bundle, video_id, processing_dir)
     if why:
         return why
@@ -624,9 +626,9 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
     try:
         if from_deep:
             written.append(_keep_reason(bundle, video_id, routing))    # inside the bundle: it moves with the files, all or nothing
-        if trial_layer:
-            written.append(_write_layer_marker(bundle, video_id, ENTRY_LAYER if layer_only else ENTRY_SEGMENTATION))
-        if not layer_only:
+        if added_steps:
+            written.append(_write_steps_marker(bundle, video_id, ENTRY_STEPS if steps_only else ENTRY_SEGMENTATION))
+        if not steps_only:
             written.append(_write_marker(bundle, video_id, earlier=routing))
             marked = _record_rerun_history(bundle, video_id)
     except Exception as e:
@@ -640,8 +642,8 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
     ok = False
     try:
         ok = review_return._return_to_processing(bundle, video_id, Path(processing_dir), db,
-                                                 "rerun_through_trial_layer" if layer_only else "rerun_from_segmentation",
-                                                 resume_from=RESUME_AT_LAYER if layer_only else RESUME_AT)
+                                                 "rerun_through_added_steps" if steps_only else "rerun_from_segmentation",
+                                                 resume_from=RESUME_AT_STEPS if steps_only else RESUME_AT)
     except Exception as e:
         logger.exception("re-run from segmentation: take-back of %s failed", video_id)
         why = "the take-back failed (%s)" % e
@@ -668,14 +670,14 @@ def _watcher_is_running() -> bool:
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ the command
-def _preview_words(vid: str, from_deep: bool, trial_layer: bool = False) -> str:
-    if not from_deep and trial_layer:
+def _preview_words(vid: str, from_deep: bool, added_steps: bool = False) -> str:
+    if not from_deep and added_steps:
         from mousereach.config import Paths
-        if entry_for(Path(Paths.TRIAGE_REVIEW) / vid, vid) == ENTRY_LAYER:
-            return ("%s is in the triage queue and its cuts are the trial segmenter's already: it can be taken back to run the TRIAL LAYER ONLY (its cuts, "
-                    "reaches, outcomes and assignments are kept; then the checks and the gate)." % vid)
+        if entry_for(Path(Paths.TRIAGE_REVIEW) / vid, vid) == ENTRY_STEPS:
+            return ("%s is in the triage queue and its cuts are the trial segmenter's already: it can be taken back to run the ADDED OUTCOME AND REACH STEPS ONLY (its "
+                    "cuts, reaches, outcomes and assignments are kept; then the checks and the gate)." % vid)
         return ("%s is in the triage queue and the trial segmenter has not cut it yet: it can be taken back to run FROM SEGMENTATION with the trial "
-                "segmenter (then reach, outcome, assignment), THEN THE TRIAL LAYER, the checks and the gate." % vid)
+                "segmenter (then reach, outcome, assignment), THEN THE ADDED OUTCOME AND REACH STEPS, the checks and the gate." % vid)
     if not from_deep:
         return "%s is in the triage queue and can be taken back to run from segmentation." % vid
     from mousereach.config import Paths
@@ -691,16 +693,16 @@ def _preview_words(vid: str, from_deep: bool, trial_layer: bool = False) -> str:
             "in %s%s<time>.json, which goes with the video wherever it ends; the trial segmenter cuts it again; clean cuts go on through reaches, outcomes, assignment "
             "and the review gate like a triage re-run (filed, or the triage queue); cuts the trial is unsure of send it back to the re-segmentation queue with the "
             "trial's record.%s%s" % (vid, (routing or {}).get("routed_reason") or "none recorded", vid, KEPT_REASON_INFIX, kept,
-                                     " With clean cuts the trial layer runs after reach assignment." if trial_layer else ""))
+                                     " With clean cuts the added outcome and reach steps run after reach assignment." if added_steps else ""))
 
 
 def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], None]] = None, preview: bool = False,
-                            from_resegmentation: bool = False, trial_layer: bool = False) -> List[Dict]:
+                            from_resegmentation: bool = False, added_steps: bool = False) -> List[Dict]:
     """Take each named triage video back and run it from segmentation. Returns one dict per video: ``video``, ``did`` ('refused', 'would take back', 'taken back and
     queued for the watcher', 'taken back and run by hand'), ``said`` (one sentence for a person) and, for a run by hand, ``run`` (run_one's summary). Never raises.
     ``from_resegmentation`` (off unless a person asks): a named video waiting in the RE-SEGMENTATION queue is taken too, when no person set or confirmed its
     boundaries there and nobody is at work on it (resegmentation_refusal; answers and notes do not refuse it); the reason it was there is kept beside it (_keep_reason).
-    ``trial_layer`` (off unless a person asks): every video taken back runs through the trial outcome / causal-reach layer; one the trial segmenter already cut
+    ``added_steps`` (off unless a person asks): every video taken back runs through the added outcome and reach steps; one the trial segmenter already cut
     starts at the checks and is not cut again (entry_for; ``entry`` in its dict says which)."""
     from mousereach.watcher import run_one
     out: List[Dict] = []
@@ -737,14 +739,14 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
             from_deep = Path(_queue_bundle(vid)).parent == Path(Paths.DEEP_REVIEW) if getattr(Paths, "DEEP_REVIEW", None) else False
             queue = "the re-segmentation queue" if from_deep else "the triage queue"
             start = "segmentation"
-            if trial_layer:
+            if added_steps:
                 rec["entry"] = ENTRY_SEGMENTATION if from_deep else entry_for(_queue_bundle(vid), vid)
-                start = ("the trial layer (its cuts, reaches, outcomes and assignments kept)" if rec["entry"] == ENTRY_LAYER
-                         else "segmentation, then through the trial layer")
+                start = ("the added outcome and reach steps (its cuts, reaches, outcomes and assignments kept)" if rec["entry"] == ENTRY_STEPS
+                         else "segmentation, then through the added outcome and reach steps")
             if preview:
-                rec.update(did="would take back", said=_preview_words(vid, from_deep, trial_layer))
+                rec.update(did="would take back", said=_preview_words(vid, from_deep, added_steps))
                 continue
-            why = take_back(vid, db, processing_dir, from_resegmentation=from_resegmentation, trial_layer=trial_layer)
+            why = take_back(vid, db, processing_dir, from_resegmentation=from_resegmentation, added_steps=added_steps)
             if why:
                 rec["said"] = why
                 _say(vid, why)
@@ -796,10 +798,11 @@ def main(argv=None) -> int:
     ap.add_argument("--list", dest="list_file", help="a text file with one video name per line")
     ap.add_argument("--project", "--group", dest="group", help="every triage video of this project (or cohort)")
     ap.add_argument("--preview", action="store_true", help="only say which videos would be taken back; move nothing")
-    ap.add_argument("--trial-layer", action="store_true",
-                    help=("run the videos through the TRIAL outcome / causal-reach layer: a video the trial segmenter already cut keeps its cuts, reaches, "
-                          "outcomes and assignments and runs only the layer, the checks and the gate; any other video is first re-run from segmentation as "
-                          "without this flag, then passes the layer. --preview says which of the two each video would be. The refusals are unchanged"))
+    ap.add_argument("--added-steps", action="store_true",
+                    help=("send the videos through the ADDED STEPS of the pellet outcome algorithm and the causal reach assignment algorithm (videos waiting in "
+                          "triage do not pass them by themselves): a video the trial segmenter already cut keeps its cuts, reaches, outcomes and assignments "
+                          "and runs only those steps, the checks and the gate; any other video is first re-run from segmentation as without this flag, then "
+                          "passes them. --preview says which of the two each video would be. The refusals are unchanged"))
     ap.add_argument("--from-resegmentation", action="store_true",
                     help=("also take NAMED videos that wait in the re-segmentation queue, when no person set or confirmed their boundaries there and nobody is at "
                           "work on them (no cuts, confirmation, clear, claim or change in the last 30 minutes) and they were sent there by \"Escalate: bad "
@@ -816,7 +819,7 @@ def main(argv=None) -> int:
         return 1
     bad = 0
     for rec in rerun_from_segmentation(ids, progress=None, preview=args.preview, from_resegmentation=args.from_resegmentation,
-                                       trial_layer=args.trial_layer):
+                                       added_steps=args.added_steps):
         print(_ascii(summary_line(rec)))
         if rec["did"] == "refused" or (rec.get("run") or {}).get("error"):
             bad += 1

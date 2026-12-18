@@ -1,0 +1,128 @@
+"""The added steps of the pellet outcome algorithm and the causal reach assignment algorithm: a frozen chain of checks that decides pellets the two
+algorithms' earlier steps send to a person.
+
+
+
+WHERE THEY RUN
+    In normal processing, for every video with outcomes, after reach assignment and before the processing manifest, the quality check, the hand-score check
+    and the review gate (watcher/orchestrator.py: _added_steps). They are the last steps of the two algorithms: the outcome steps of the chain belong to the
+    pellet outcome algorithm, its reach steps to the causal reach assignment algorithm, and the versions of both are raised with them.
+
+    They run ONCE PER OUTCOMES FILE. When they have run, the outcomes file says so (``added_steps_run``); a later pass that reuses that file -- a return from
+    triage, a retry, a restored hold -- does not call the chain again and only puts the reaches they named back on the assignments file (below). A new
+    outcomes file (the outcome step ran again) is a new turn. A video with no pellet open for a person (review/triage_status: the tool's one rule) is not
+    given to the chain at all.
+
+WHAT THEY WRITE
+    Algorithm output in the video's own files: the pellet's outcome in ``_pellet_outcomes.json`` (no longer "triaged" / flagged) and its causal reach in
+    ``_reach_assignments.json``, each decided pellet naming which algorithm's step decided the outcome and which named the reach (apply.py). Never a review
+    record, never a person's answer: an answered record reads downstream as human_review whoever wrote it. A pellet a person answered is not open and is
+    never written; a pellet the chain is unsure of stays exactly as the earlier steps left it, for a person. The files replaced are kept first.
+
+THEY NEVER STALL THE PIPELINE
+    The chain is not in this package: it lies where the lab keeps it and is called by path (runner.py), every file of its hash list verified before each
+    run. When it cannot run -- not set up on this machine, the drive not there, a hash that differs, a stage that fails, the time limit -- nothing is
+    written, the reason is logged, and the video goes on to the checks exactly as it would without these steps. It is tried again at the video's next pass.
+
+A LATER PASS OF THE ASSIGNMENT STEP KEEPS THE REACHES THEY NAMED
+    A video back from triage resumes at reach assignment, which writes the assignments file again from the outcomes file. The decisions are recorded in the
+    outcomes file (the pellet's ``added_steps`` block names the reach), so they are put back after every pass of the assignment step (apply.reapply_reaches).
+
+THE SWITCH. The lab setting ``added_steps.run_in_normal_processing`` (default: on) turns them off for normal processing without a new install.
+
+VIDEOS ALREADY WAITING IN TRIAGE do not move by themselves; a person sends them through with the take-back (watcher/rerun_from_segmentation.py,
+``--added-steps``). The take-back leaves a run marker beside the video (``<video>_run_added_steps.json``, pipeline/fsutil.py: RUN_MARKER_SUFFIXES), and a
+video with that marker passes the steps whatever the switch says. The marker belongs to the run and never leaves Processing with the video's files.
+
+ASCII-only text (it is printed on Windows consoles).
+"""
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Optional
+
+from mousereach.pipeline.fsutil import ADDED_STEPS_MARKER_SUFFIX as MARKER_SUFFIX      # "_run_added_steps.json": one definition
+
+logger = logging.getLogger(__name__)
+
+# The key a file these steps wrote carries, and the name of the frozen chain that decided.
+STEPS_KEY = "added_steps"
+RUN_KEY = "added_steps_run"
+CHAIN_NAME = "best_v6_p15_prod3"
+
+
+def settings() -> dict:
+    """The ``added_steps`` section of the settings (the person's, else the lab's); {} when there is none."""
+    try:
+        from mousereach.config import lab_setting
+        s = lab_setting("added_steps", {})
+    except Exception as e:
+        logger.warning("the added outcome / reach steps' settings could not be read (%s); they are not set up", e)
+        return {}
+    return s if isinstance(s, dict) else {}
+
+
+def ordered_for(folder, video_id: str) -> bool:
+    """True when a person's take-back ordered this video through the added steps (its marker lies beside the video's files)."""
+    return (Path(folder) / ("%s%s" % (video_id, MARKER_SUFFIX))).is_file()
+
+
+def enabled_for(folder, video_id: str, cfg: dict) -> bool:
+    """Do the added steps run for this video? Yes when a person ordered it (the marker), else as the switch says (default: on)."""
+    return ordered_for(folder, video_id) or cfg.get("run_in_normal_processing", True) is not False
+
+
+def already_ran(folder, video_id: str) -> bool:
+    """True when the video's outcomes file says the added steps had their turn on it (``added_steps_run``). A file that is missing or cannot be read has
+    not been through them -- and gives them nothing to work on."""
+    try:
+        doc = json.loads((Path(folder) / ("%s_pellet_outcomes.json" % video_id)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and isinstance(doc.get(RUN_KEY), dict)
+
+
+def open_pellets(folder, video_id: str) -> int:
+    """How many pellets of the video the tool's own rule calls open for a person."""
+    from mousereach.review.triage_status import triage_status
+    return len(triage_status(Path(folder), video_id).unresolved)
+
+
+def run_step(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) -> Optional[str]:
+    """The pipeline step, called by the orchestrator after reach assignment. Returns one sentence for the log, or None when there was nothing to do or say.
+    Never raises, and never fails the video: steps that cannot run leave the files as the earlier steps wrote them and the video goes on to the checks.
+
+      * switched off in the settings and not ordered by a person's take-back: nothing;
+      * the outcomes file says the steps ran on it: only the reaches they named are put back on the assignments file (apply.reapply_reaches);
+      * no pellet is open for a person: the chain is not called (the outcomes file is noted, so it is not asked again);
+      * else the chain is called (runner.run_chain) and its sure calls are written (apply.write_decisions).
+
+    ``run_chain`` is the test seam for the chain call."""
+    from . import apply
+    folder = Path(folder)
+    try:
+        if not (folder / ("%s_pellet_outcomes.json" % video_id)).is_file() or not (folder / ("%s_reach_assignments.json" % video_id)).is_file():
+            return None
+        if already_ran(folder, video_id):
+            n = apply.reapply_reaches(folder, video_id)
+            return ("added outcome / reach steps: the causal reach of %d pellet(s) they decided earlier put back on the assignments file" % n) if n else None
+        from . import runner
+        cfg = settings() if cfg is None else cfg
+        if not enabled_for(folder, video_id, cfg):
+            return None
+        n_open = open_pellets(folder, video_id)
+        if n_open == 0:
+            apply.note_run(folder, video_id, {"open_pellets": 0, "decided": 0, "left_with_a_person": []})
+            return None
+        try:
+            result = (run_chain or runner.run_chain)(folder, video_id, cfg)
+        except runner.StepsUnavailable as e:
+            return "added outcome / reach steps could not run, the video goes on as without them (%s)" % e
+        summary = apply.write_decisions(folder, video_id, result)
+        return ("added outcome / reach steps (%s): %d open pellet(s), %d decided, %d left with a person"
+                % (CHAIN_NAME, summary["n_open"], len(summary["decided"]), len(summary["left"])))
+    except Exception as e:
+        logger.exception("%s: added outcome / reach steps", video_id)
+        return "added outcome / reach steps failed; the video goes on (%s)" % e
