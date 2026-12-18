@@ -214,6 +214,23 @@ def _kept_reasons_line(folder, stem) -> str:
     return "<b>Earlier:</b> %s" % _html.escape(kept)
 
 
+def _only_the_suggestion(widget, record) -> bool:
+    """True when ``record`` is a checker's suggestion the pickers opened on
+    and the person has not touched. WHY: Prev, Next and the whole-review save
+    read the pickers of the pellet on screen and keep what they show. For a
+    suggestion that would make the checker's statement a person's answer
+    without the person saving that pellet. Only "Save Segment + Next", or
+    touching a picker first (the pickers clear ``_suggestion_untouched``),
+    makes it the person's."""
+    if not record or not getattr(widget, "_suggestion_untouched", False):
+        return False
+    try:
+        seg = widget._segment_list[widget._current_seg_idx]
+    except Exception:
+        return False
+    return ta.is_suggestion_as_shown(seg, record)
+
+
 class CausalReviewWidget(QWidget):
     """Per-segment causal-reach review tool.
 
@@ -1970,7 +1987,8 @@ The notes box travels with the video.
             if 0 <= rid < len(ordered):
                 self._goto_frame(ordered[rid]["start"])
         reach_group.buttonClicked.connect(_on_reach_selected)
-        reach_group.buttonClicked.connect(self._suggestion_touched)
+        reach_group.buttonClicked.connect(
+            lambda *_a: setattr(self, "_suggestion_untouched", False))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(reaches_box)
@@ -2220,7 +2238,8 @@ The notes box travels with the video.
         combo.addItems(OUTCOME_CHOICES)
         if preselected is not None:
             combo.setCurrentText(preselected)
-        combo.activated.connect(self._suggestion_touched)
+        combo.activated.connect(
+            lambda *_a: setattr(self, "_suggestion_untouched", False))
         layout.addWidget(combo)
         if require_pick and (seg.get(ta.SUGGESTION_KEY) or {}).get("outcome") == preselected:
             note = QLabel("suggested by checker")
@@ -3148,7 +3167,7 @@ The notes box travels with the video.
 
         # Collect current segment's answers if not already saved
         record = self._collect_answers()
-        if self._only_the_suggestion(record):
+        if _only_the_suggestion(self, record):
             record = None       # shown, not answered: stays open
         if record is not None:
             if not self._passes_double_check(record):
@@ -3288,25 +3307,10 @@ The notes box travels with the video.
     # Navigation
     # ===================================================================
 
-    def _suggestion_touched(self, *_args) -> None:
-        self._suggestion_untouched = False
-
-    def _only_the_suggestion(self, record) -> bool:
-        """True when ``record`` is a checker's suggestion the pickers opened
-        on and the person has not touched. WHY: Prev, Next and the whole-review
-        save read the pickers of the pellet on screen and keep what they show.
-        For a suggestion that would make the checker's statement a person's
-        answer without the person saving that pellet. Only "Save Segment +
-        Next", or touching a picker first, makes it the person's."""
-        if not record or not getattr(self, "_suggestion_untouched", False):
-            return False
-        seg = self._segment_list[self._current_seg_idx]
-        return ta.is_suggestion_as_shown(seg, record)
-
     def _prev_segment(self):
         # Save current before leaving
         record = self._collect_answers()
-        if self._only_the_suggestion(record):
+        if _only_the_suggestion(self, record):
             record = None
         if record is not None:
             if not self._passes_double_check(record):
@@ -3321,7 +3325,7 @@ The notes box travels with the video.
 
     def _next_segment(self):
         record = self._collect_answers()
-        if self._only_the_suggestion(record):
+        if _only_the_suggestion(self, record):
             record = None
         if record is not None:
             if not self._passes_double_check(record):
