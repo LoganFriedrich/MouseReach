@@ -653,6 +653,8 @@ class TriagePanel(QWidget):
         text = "Algorithm: outcome %s; %s" % (algo, rs)
         if st.get("flag_reason"):
             text += " - %s" % st["flag_reason"]
+        if st.get("checker_suggestion"):
+            text += "\n%s" % st["checker_suggestion"]
         self.sugg.setText(text)
         self.earlier_btn.setVisible(bool(st.get("earlier")))
         self.outcome = st.get("outcome_preselected") or None
@@ -740,6 +742,8 @@ class TriagePanel(QWidget):
         for r in self.S["reaches"]:
             tag = ("nearest interaction" if r["likely"]
                    else "" if r["candidate"] else "ruled out as miss")
+            if r.get("suggested"):
+                tag = "suggested by checker"
             rows.append((r["index"], "Reach %s: %d-%d" % (
                 r["reach_id"] if r["reach_id"] is not None else r["index"],
                 r["start"], r["end"]), tag))

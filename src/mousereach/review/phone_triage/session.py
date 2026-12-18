@@ -182,6 +182,9 @@ class TriageSession:
         self.segment_list, _other = ta.build_segment_list(
             self.algo["segments"], self.algo["reaches"], self.algo["outcomes"],
             self.algo["assignments"])
+        # A checker's suggestions for the open pellets: what the window starts
+        # on, never an answer (as the desktop, attach_video_suggestions).
+        ta.attach_video_suggestions(self.segment_list, self.stem, _other)
         candidates = [self.bundle]
         if self.video_path.parent not in candidates:
             candidates.append(self.video_path.parent)
@@ -278,7 +281,8 @@ class TriageSession:
                 reaches.append({"index": i, "start": r["start"], "end": r["end"],
                                 "reach_id": r.get("reach_id"),
                                 "candidate": i < choices.n_candidates,
-                                "likely": i == choices.best})
+                                "likely": i == choices.best,
+                                "suggested": i == choices.suggested})
             cr = seg.get("causal_reach")
             likely = choices.ordered[choices.best] if choices.best is not None else None
             suggestion_reach = cr or pinned or likely
@@ -302,6 +306,7 @@ class TriageSession:
                                      "reach_id": suggestion_reach.get("reach_id")}
                                     if suggestion_reach else None),
                 "suggestion_is_algo_call": bool(cr),
+                "checker_suggestion": ta.suggestion_label(seg) or None,
                 "outcome_choices": list(ta.OUTCOME_CHOICES),
                 "outcome_required": bool(sentinel),
                 "outcome_preselected": preselected,

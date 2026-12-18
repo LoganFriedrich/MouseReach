@@ -875,6 +875,9 @@ The notes box travels with the video.
             why = plain_flag_reason(seg.get("flag_reason")) if seg.get("flag_reason") else ""
             lines.append("<b>Open:</b> %s%s" % (self._TRIAGE_KIND_WORDS.get(kind, "open"),
                                                 " (%s)" % why if why else ""))
+            suggested = ta.suggestion_label(seg)
+            if suggested:
+                lines.append("<span style='color:#fc6'>%s</span>" % suggested)
             import html as _html
             try:
                 span = (int(seg.get("start_frame")), int(seg.get("end_frame")))
@@ -1383,6 +1386,9 @@ The notes box travels with the video.
             self._segments_data, self._reaches_data, self._outcomes_data,
             self._assignments_data)
         self._algo_on_other_cuts = other_cuts
+        # A checker's suggestions for the open pellets: what the pickers start
+        # on, never an answer (triage_answers.attach_video_suggestions).
+        ta.attach_video_suggestions(self._segment_list, self._video_stem, other_cuts)
         if not self._segment_list:
             self._status_label.setText("No segments found in algo data")
             return
@@ -1594,6 +1600,10 @@ The notes box travels with the video.
         kind, cand_reaches = self._segment_triage(seg)
         self._panel_kind = kind
         self._pinned_reach = None
+        # The pickers may open on a checker's suggestion. Until the person
+        # touches a picker, what they show is the checker's statement
+        # (_only_the_suggestion).
+        self._suggestion_untouched = bool(seg.get(ta.SUGGESTION_KEY))
 
         def _hdr(text):
             lbl = QLabel(text)
@@ -1927,6 +1937,8 @@ The notes box travels with the video.
                 label += "   * nearest interaction frame"
             elif is_other:
                 label += "   (ruled out as miss)"
+            if i == choices.suggested:
+                label += "   << suggested by checker"
             rb = QRadioButton(label)
             rb.setProperty("reach_data", r)
             if i == best_i:
@@ -1942,7 +1954,8 @@ The notes box travels with the video.
         # unless the outcome on record cannot have a causal reach, in which case
         # pre-picking one would be asserting something impossible.
         if choices.default is None:
-            if seg.get("outcome") in OUTCOMES_WITHOUT_A_REACH:
+            suggested_outcome = (seg.get(ta.SUGGESTION_KEY) or {}).get("outcome")
+            if (suggested_outcome or seg.get("outcome")) in OUTCOMES_WITHOUT_A_REACH:
                 none_rb.setChecked(True)
         else:
             btn = reach_group.button(choices.default)
@@ -1957,6 +1970,7 @@ The notes box travels with the video.
             if 0 <= rid < len(ordered):
                 self._goto_frame(ordered[rid]["start"])
         reach_group.buttonClicked.connect(_on_reach_selected)
+        reach_group.buttonClicked.connect(self._suggestion_touched)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(reaches_box)
@@ -2206,7 +2220,12 @@ The notes box travels with the video.
         combo.addItems(OUTCOME_CHOICES)
         if preselected is not None:
             combo.setCurrentText(preselected)
+        combo.activated.connect(self._suggestion_touched)
         layout.addWidget(combo)
+        if require_pick and (seg.get(ta.SUGGESTION_KEY) or {}).get("outcome") == preselected:
+            note = QLabel("suggested by checker")
+            note.setStyleSheet("color: #fc6;")
+            layout.addWidget(note)
         layout.addStretch()
 
         self._q_widgets["_outcome_combo"] = combo
@@ -3129,6 +3148,8 @@ The notes box travels with the video.
 
         # Collect current segment's answers if not already saved
         record = self._collect_answers()
+        if self._only_the_suggestion(record):
+            record = None       # shown, not answered: stays open
         if record is not None:
             if not self._passes_double_check(record):
                 # "Take another look": nothing is saved -- not this answer and
@@ -3267,9 +3288,26 @@ The notes box travels with the video.
     # Navigation
     # ===================================================================
 
+    def _suggestion_touched(self, *_args) -> None:
+        self._suggestion_untouched = False
+
+    def _only_the_suggestion(self, record) -> bool:
+        """True when ``record`` is a checker's suggestion the pickers opened
+        on and the person has not touched. WHY: Prev, Next and the whole-review
+        save read the pickers of the pellet on screen and keep what they show.
+        For a suggestion that would make the checker's statement a person's
+        answer without the person saving that pellet. Only "Save Segment +
+        Next", or touching a picker first, makes it the person's."""
+        if not record or not getattr(self, "_suggestion_untouched", False):
+            return False
+        seg = self._segment_list[self._current_seg_idx]
+        return ta.is_suggestion_as_shown(seg, record)
+
     def _prev_segment(self):
         # Save current before leaving
         record = self._collect_answers()
+        if self._only_the_suggestion(record):
+            record = None
         if record is not None:
             if not self._passes_double_check(record):
                 return   # "Take another look": stay on this segment
@@ -3283,6 +3321,8 @@ The notes box travels with the video.
 
     def _next_segment(self):
         record = self._collect_answers()
+        if self._only_the_suggestion(record):
+            record = None
         if record is not None:
             if not self._passes_double_check(record):
                 return   # "Take another look": stay on this segment

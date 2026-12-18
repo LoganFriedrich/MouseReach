@@ -707,6 +707,41 @@ Before that date the record was saved with `human.outcome: "triaged"` and nothin
 
 The re-segmentation window's release-on-save, the bulk release button (`mousereach-review-release`) and the census use the same rule: a record counts as answered only when `is_answered` says so, never merely because an outcome is written in it.
 
+### A checker's suggestion: what the pickers start on, never an answer
+
+Open pellets can be looked at by automatic checkers before a person sees them. Their verdict is a **suggestion**. It is kept in its own file, one per video, beside the review records: `review_records/triage_suggestions/<video>_triage_suggestions.json` (`triage_answers.suggestion_path`). The file is written by a tool outside this package; MouseReach only reads it.
+
+```json
+{"type": "triage_suggestions", "schema_version": 1, "video_stem": "<video>", "source": "checker",
+ "suggestions": [
+   {"segment_span": {"start": 50, "end": 149}, "outcome": "displaced_sa",
+    "causal_reach": {"start": 80, "end": 95}, "source": "checker", "agreement": "3 of 3"},
+   {"segment_span": {"start": 150, "end": 249}, "outcome": "untouched",
+    "causal_reach": null, "source": "checker", "agreement": "2 of 3"}]}
+```
+
+When a video opens, both triage windows put each usable suggestion on its open pellet (`triage_answers.attach_video_suggestions`, called by the desktop's `_build_segment_list` and the phone's `TriageSession`). On such a pellet:
+
+- the outcome picker starts on the suggested outcome where the outcome is asked; "-- select outcome --" stays in the list (`outcome_default`);
+- the reach picker starts on the suggested reach, or on "No reach" for a suggested untouched (`reach_choices`; `ReachChoices.suggested` is its index), and the video opens on that reach, or near the segment's end for a suggested untouched (`relevant_reach`, `opens_at_end`);
+- the banner says "Suggested by checker (3 of 3): ..., ... Not an answer until you save.", the outcome picker and the suggested reach carry "suggested by checker" (`suggestion_label`). The mark "nearest interaction frame" stays on the reach it was on.
+
+A suggestion is used only where it cannot mislead (`_usable_suggestion`); otherwise the pellet opens exactly as without one:
+
+- its frames must be exactly the pellet's frames (a suggestion made on other cuts is another pellet's), and the pellet must be open;
+- its outcome must be untouched, retrieved, displaced_sa or displaced_outside;
+- a touched outcome must name exactly one of the pellet's detected reaches by its first and last frame; untouched must name none;
+- where the algorithm committed an outcome and only the reach is asked, a suggestion with another outcome is not used;
+- a pellet back from the hand-score check never gets one (it opens on the algorithm's answer, below);
+- two suggestions for one pellet are no suggestion; a file that cannot be read, or that names another video, is no suggestions (logged, never an error);
+- when the algorithm's files describe other cuts than the segments file, none is used.
+
+**It is not an answer.** A pellet with a suggestion is as open as before: nothing that decides whether a video leaves the queue, and nothing in the results, reads the suggestion file (`tests/test_triage_checker_suggestions.py` fails when any module but `triage_answers.py` and the two windows names it). The saved record is the same record, byte for byte, as the one saved for the same answer without a suggestion: it does not say a suggestion was shown, because a saved answer is the person's whatever the window started on. The file is left where it is after the answer.
+
+On the desktop, Prev, Next and the whole-review save read the pickers of the pellet on screen (see "Two ways an unanswered question becomes an answer"). For a suggestion nobody touched that would turn the checker's statement into an answer, so those three do not record it (`_only_the_suggestion`, `triage_answers.is_suggestion_as_shown`): the pellet stays open. It becomes the person's answer with "Save Segment + Next", or once the person has clicked a reach or chosen in the outcome list. On the phone the only way to save is "Save + Next"; tapping the suggested outcome again un-picks it, as for any required outcome.
+
+Deleting a suggestion file puts both windows back as they were.
+
 ### What is written
 
 `_save_review` (`:2844`) writes `{stem}_causal_review.json` into the bundle directory (`_review_dir`, `:880`) **and, a durable copy at `{NAS}/review_records/reviews/{stem}_causal_review.json` first**. The bundle copy is the one the reviewer edits; the durable copy is the one nothing regenerates. Before this, a bundle-resident review was destroyed by any reprocess that recreated the bundle, and such a review had no other copy anywhere. It contains **one record per segment in the video**, not per reviewed segment: segments the reviewer never visited get a placeholder with `answers: {"reviewed": false}` (`:2867-2880`). It also calls `update_corpus_index` (`causal_review_io.py:690`), which appends to `{NAS}/review_records/causal_review_index.json`. If the index cannot be updated, the window shows a warning saying the answers are saved and the index was not updated; the review copies are already written by then. The video's index entries are written again only when the video is saved again -- nothing retries on its own -- so the warning asks for one more Save; a video that leaves the queue without another save keeps its answers in both review copies (which is what the pipeline reads) but stays missing from the shared index (a console print nobody saw would not be enough). Both review copies are replaced in one step (temporary file, then one rename -- `_write_json`, see "How review files are written" below): a failed write never leaves a cut-off copy. If the **working copy** (the one in the bundle) cannot be written, the save stops with an error (napari shows it as an error message) and the earlier copies are complete; nothing is moved or cleared on a failed save. If only the **durable copy** cannot be written, the save still goes ahead -- refusing would lose the answers outright -- and the window shows a warning that the lasting copy could not be written and the review is saved only in the bundle folder, which reprocessing can replace. Save again; if the warning keeps coming back, the `review_records/reviews/` folder is unreachable and whoever looks after the pipeline must be told (it is also written to the log).
