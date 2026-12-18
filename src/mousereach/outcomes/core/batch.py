@@ -168,7 +168,7 @@ def process_single(
 ) -> Dict:
     """Detect pellet outcomes for one video.
 
-    Uses the v6 cascade (VERSION 6.1.0) by DEFAULT -- the current, DLC-4.0-
+    Uses the v6 cascade (VERSION 6.2.0) by DEFAULT -- the current, DLC-4.0-
     calibrated detector that pipeline_versions.json declares and that the review
     tool + kinematics expect. This entrypoint (the one the watcher /
     reprocess path calls) defaults to v6 like the CLI, so the pipeline does not

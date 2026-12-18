@@ -24,7 +24,7 @@ There are two implementations in the tree and they are not both live.
 
 | Path | Version | Where it runs |
 |---|---|---|
-| `assignment/v2/assign.py` → `assign_reaches_v2` | `2.1.0` (`v2/assign.py:40`) | **Everything in production.** |
+| `assignment/v2/assign.py` → `assign_reaches_v2` | `2.2.0` (`v2/assign.py:40`; `2.1.0` before the added steps) | **Everything in production.** |
 | `assignment/v1/assign.py` → `assign_reaches_v1` | `1.0.0` (`v1/__init__.py:25`) | Nothing. Retained for provenance; the command line tool does not call it. |
 
 The command line tool `mousereach-assign-reaches` (declared in `pyproject.toml`, implemented at `assignment/cli.py` `main_batch`) calls the same `assign_reaches_for_video` the pipeline calls, so it also runs **v2** — verified by re-running it on an archived video and getting the identical per-reach table. It does not call **v1**, which has no agreement test, commits whichever reach contains the interaction frame, and labels every reach in a triaged segment `triaged`; a v1 file carries `"detector": "assignment_v1"`, and any `_reach_assignments.json` stamped `1.0.0` was made by v1.
@@ -192,7 +192,7 @@ Written by `run.py:72-73` (and `staging.py:333`), pretty-printed with a trailing
 {
   "video_id": "20250101_CNT0101_P1",
   "detector": "assignment_v2",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "n_reaches": 385,
   "reaches": [ ... ]
 }
@@ -317,3 +317,47 @@ and a filed video's kinematics-only re-run never recomputes it (if the filed out
 re-run is given up and the filed results stand). To see how a new version would do on filed videos,
 use the evaluation tools (or bring-current without finalize); they write outside Analyzed and never
 replace a filed file. See docs/PIPELINE_AS_BUILT.md, "filed is final".
+
+## added steps name the causal reach of pellets sent to a person (2.2.0)
+
+From version 2.2.0 the causal reach assignment algorithm ends with added steps (`mousereach/added_steps`), run after this step's own pass, for every
+segment the tool still calls open for a person.
+
+**The reach steps and what each names** (names as recorded in the outcomes file):
+
+| step | names | from |
+|---|---|---|
+| `chain` | one detected reach | the picture readings around the departure bracket (calls made on lost footing are withdrawn) |
+| `forest_v3` | one detected reach, or "untouched" | a fitted chooser over the segment's candidate reaches |
+| `segstart_v3b` | one detected reach | a departure at the very start of the segment |
+| `arrival_v2` | one detected reach | where and when the pellet arrives after the reach |
+
+The reach is settled only when at least one step names a reach and all that do name the same one (identical start and end frame), and the outcome is
+settled (docs/ALGO_3_OUTCOME_CASCADE.md). **It stays with a person** when the steps name different reaches or none (reach open), when the outcome is
+open, when the named reach is not one of the segment's detected reaches, and always when a person has answered the pellet.
+
+**What is written**: the named reach becomes `causal_<outcome>` with `is_causal` true and every other reach of the segment `miss`; for an untouched
+call every reach of the segment is `miss`. `segment_outcome` follows, `triage_reason` is dropped, `segment_ifr` is kept only inside the named reach,
+and each such reach record and the file carry `added_steps: true`. Which steps named the reach is recorded in the outcomes file (the segment's
+`added_steps` block, `reach_decided_by`), so when this step runs again for the video (a return from triage resumes here) the reaches are put back on
+the new file (`added_steps/apply.py: reapply_reaches`).
+
+`version` in this file is this step's own stamp (2.1.0) until the added steps had a complete turn on the video, which raises it to 2.2.0; a video
+they could not run on keeps 2.1.0 (docs/ALGO_3_OUTCOME_CASCADE.md says what "could not run" is and how it differs from "not sure").
+
+**Where the chain lives, the switch, the fallback**: as for the outcome steps (docs/ALGO_3_OUTCOME_CASCADE.md): the lab settings' section
+`added_steps`, hash lists verified before each run, `run_in_normal_processing` on unless false; when the chain cannot run this file is exactly this
+step's own. The previous algorithm is the tagged commit before this version; filed videos are not re-run by the version change.
+
+**Record of the previous version against this one** (unknown = sent to a person; counted by the lab on its own videos, figures and counts archived
+in the `progress_report/history` folder of the lab's algorithm-improvement workspace):
+
+| set | sent to a person before | settled by the added steps | differ from the person |
+|---|---|---|---|
+| 600-video sample (every pellet) | 1,002 | 452 (550 still sent) | 0 with the owner's rulings |
+| sealed test set of two newer projects (308 videos, 55,669 reaches) | 986 | 426 | 12 pellets = 19 reaches, 0.034% of all reaches |
+| test on the older project's videos | 400 | 188 | 0 |
+| sealed test set of the older project (378 videos, 72,967 reaches) | 1,656 | 624 (38%) | 4 pellets (2 outcome, 2 reach) = 6 reaches, 0.008% of all reaches |
+| the older project's open triage queue, first 1,120 videos | 5,089 | 1,699 | not scored (no answers) |
+
+See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.

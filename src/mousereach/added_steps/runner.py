@@ -1,0 +1,445 @@
+"""Call the frozen chain for ONE video and read what it decided.
+
+THE CHAIN IS CALLED WHERE IT LIES. It is a folder of scripts, models and thresholds frozen by a hash list; this module holds no rule of it. The lab's settings
+(section ``added_steps``) say where it is and how it is started:
+
+    chain_dir              the folder of the frozen chain
+    hash_file              its hash list ("<sha256>  <path>" per line); default: the one *.sha256 named FROZEN_*prod3* in chain_dir
+    python                 the command that starts one of its scripts, as a list (the lab's core-limiting wrapper, the chain's interpreter, its flags)
+    score_python           the command that starts the LAST stage, as a list: the chain's interpreter and flags with no wrapper (default: ``python``). The
+                           chain's own drivers start that stage this way, because its options hold characters a .cmd wrapper reads as its own ("|")
+    run_root               a LOCAL folder for run folders (default: the system's temporary folder)
+    score_options          the options of the chain's last stage (the joint count), as a list of strings
+    extra_hash_files       further hash lists in the same form, verified the same way before each run: the chain's inputs that lie outside its own list
+                           (caches and tables it reads by fixed paths)
+    video_lists            list files of the chain's own tree that name videos it knows from earlier work; the chain reads a NAMED video from the place
+                           the list gives, not from the folder it is handed. For such a video the runner gives the chain a copy of each list without
+                           the video (chain_launch.py), so it reads the bundle's own files like any other video; the chain's files are untouched
+    cached_video_lists     lists of videos the chain ALSO holds in its own per-video cache (its working list). The cache is read by parts of the chain
+                           the runner cannot redirect, so for a video named there the steps could not run (cause recorded; the video goes on)
+    attempts               how often a run is tried when a stage fails or runs out of time (default 2: a locked file or a share hiccup passes)
+    time_limit_s           the most one video may take (default 5400)
+    keep_run_folder        true: keep the whole run folder (default: only its logs and result tables are kept)
+
+WHAT A RUN DOES
+    1. every file of the hash list is hashed and compared: one difference and nothing runs (StepsUnavailable);
+    2. a run folder is made under run_root; the video's files (video, pose, segments, reaches, outcomes, assignments, review) are COPIED into
+       ``<run>/q/<video>/``, the form the chain reads a queue video in. The bundle itself is never given to the chain;
+    3. the stages run in the frozen order (STAGES: the order of the chain's own queue drivers, one shard), each with its log in ``<run>/ep/logs``;
+       a stage that ends with an error stops the run: nothing is decided for the video;
+    4. the last stage's rows are read: per open pellet "freed" (outcome, reach, deciding steps) or the reason it stays with a person.
+
+The result is returned; writing it into the video's files is apply.py's.
+
+ASCII-only text.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import logging
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TIME_LIMIT_S = 5400.0
+RUN_TAG = "one"
+
+
+class StepsUnavailable(Exception):
+    """The chain could not be run for this video (not set up, not verified, a stage failed, no result). Nothing was changed."""
+
+
+class StageFailed(StepsUnavailable):
+    """A stage of the chain ended with an error or ran out of time: the kind of failure a second attempt can pass (a locked file, the share)."""
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ the frozen order
+# One entry per stage: (log name, how, arguments, extra environment). ``how``: "py" = the settings' python command + script; "py_table" = the same for the stage that lists the open pellets,
+# which ends with an error AFTER writing its table when the video has no open pellet (an empty table has no column for its last print): its exit
+# code is not asked, the table is (the next step fails when there is none, and an empty one means no open pellet); "cmd" = a .cmd of the chain through
+# cmd /c (the chain's own wrapper for its picture steps); "open_pellets" / "recover" = the two small steps the chain's drivers do inline; "features_check" = the
+# forest's feature table holds rows for a video that has reaches (see _features_check); "measure_columns" =
+# a table with a header and no row (see _measure_columns: the one thing a run of ONE video needs that a batch of a hundred has by itself). Placeholders: {EP} the
+# run's working folder, {O} its track-B output folder, {TAG}. The order is that of the chain's queue drivers (stage A, then stage B), with one shard.
+_TB = {"PROD_TRACKB_OUT": "{O}", "PROD_TRACKB_EXTRACT": "{EP}\\trackb\\extract"}
+STAGES = (
+    ("v1_0", "py", ["extract_v1_prod.py", "1", "0", "0", "1"], {"GOAL10_GROUP": "0"}),
+    ("today", "py_table", ["queue_today.py"], {}),
+    ("open_pellets", "open_pellets", [], {}),
+    ("ep_0", "py", ["ep_run_prod.py", "shard", "0", "1"], {}),
+    ("quiet_0", "py", ["quiet_run_prod.py", "shard", "0", "1"], {}),
+    ("recover", "recover", [], {}),
+    ("v1_repair", "py", ["v1_repair.py"], {}),
+    ("chain", "py", ["ep_chain_prod.py"], {}),
+    ("footing", "py", ["ep_footing_prod.py"], {}),
+    ("arrival", "py", ["arrival2_prod.py"], {}),
+    ("ssx_0", "py", ["ss_extract_prod.py", "0", "1"], {}),
+    ("ssx3b_0", "py", ["ss_extract3b_prod.py", "0", "1"], {}),
+    ("features", "py", ["forest/piles_features_prod.py"], {}),
+    ("features_check", "features_check", [], {}),
+    ("u1b", "py", ["-B", "forest/u1b_prod.py"], {}),
+    ("tb_extract_0", "cmd", ["trackb\\sb_prod.cmd", "trackb\\extract_prod.py", "--shard", "0/1"], _TB),
+    ("tb_pellets", "py", ["trackb/finish_prod.py", "pellets"], _TB),
+    ("tb_chain", "cmd", ["trackb\\sb_prod.cmd", "trackb\\run_chain_prod.py", "{EP}\\trackb\\extract", "{EP}\\trackb\\pellets.txt", "{O}", "prod_{TAG}",
+                         "--workers", "2"], _TB),
+    ("tb_gone2", "py", ["trackb/prod_exec.py", "trackB_rule_gone_v2.py", "{O}\\measure.csv", "{O}\\pose.csv", "{O}\\calls_gone2.csv"], _TB),
+    ("tb_gone3", "py", ["trackb/trackB_rule_gone_v3_prod.py", "{O}\\calls_gone2.csv", "{O}\\calls_gone3.csv"], _TB),
+    ("tb_finish", "py", ["trackb/finish_prod.py", "calls"], _TB),
+    ("ss_reach", "py", ["ss_run3b_prod.py", "reach"], _TB),
+    ("ss_outcome", "py", ["ss_run3b_prod.py", "outcome"], _TB),
+    ("measure_columns", "measure_columns", [], {}),
+    ("ssret", "py", ["ss_ret_prod.py", "{EP}\\calls_ssret_v1.csv"], dict(_TB, PROD_MEASURE="{O}\\measure.csv,{EP}\\measure_columns.csv")),
+    ("forest_calls", "py", ["forest/forest_calls_prod.py", "run"], _TB),
+    ("score_calls_prod", "score", ["joint_count_prod.py", "trackb\\calls_incell.csv", "--today-csv", "{EP}\\queue_today.csv", "--today-stage8"],
+     dict(_TB, PROD_FOREST="calls_prod.csv")),
+)
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ settings and verification
+def _chain_dir(cfg: dict) -> Path:
+    d = cfg.get("chain_dir")
+    if not d:
+        raise StepsUnavailable("the settings name no frozen chain (added_steps.chain_dir)")
+    d = Path(d)
+    if not d.is_dir():
+        raise StepsUnavailable("the frozen chain's folder cannot be reached (%s)" % d)
+    return d
+
+
+def hash_file_of(cfg: dict) -> Path:
+    chain = _chain_dir(cfg)
+    if cfg.get("hash_file"):
+        return Path(cfg["hash_file"])
+    found = sorted(chain.glob("FROZEN_*prod3*.sha256"))
+    if len(found) != 1:
+        raise StepsUnavailable("the settings name no hash list (added_steps.hash_file) and %s holds %d candidate(s)" % (chain, len(found)))
+    return found[0]
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _verify_list(hf: Path) -> int:
+    """Hash every file a hash list names and compare. Returns how many files it names; raises StepsUnavailable naming the first that differ or are missing."""
+    try:
+        lines = Path(hf).read_text(encoding="utf-8-sig").splitlines()
+    except OSError as e:
+        raise StepsUnavailable("the hash list %s cannot be read (%s)" % (hf, e))
+    bad: List[str] = []
+    n = 0
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        want, _, name = line.partition(" ")
+        name = name.strip().lstrip("*")
+        if len(want) != 64 or not name:
+            raise StepsUnavailable("a line of the hash list %s cannot be read (%s)" % (Path(hf).name, line[:80]))
+        n += 1
+        try:
+            have = _sha256(Path(name))
+        except OSError:
+            have = "missing"
+        if have.lower() != want.lower():
+            bad.append("%s (%s)" % (name, "missing" if have == "missing" else "changed"))
+    if n == 0:
+        raise StepsUnavailable("the hash list %s names no file" % hf)
+    if bad:
+        raise StepsUnavailable("%d of the %d files of the hash list %s differ from it: %s" % (len(bad), n, Path(hf).name, "; ".join(bad[:5])))
+    return n
+
+
+def hash_label(cfg: dict) -> str:
+    """The sha256 of the chain's hash list (the label of which chain's calls are written), or "" when it cannot be read. Verifies nothing."""
+    try:
+        return _sha256(hash_file_of(cfg))
+    except Exception:
+        return ""
+
+
+def verify_chain(cfg: dict) -> str:
+    """Verify the chain's own hash list and every further one the settings name (``extra_hash_files``). Returns the sha256 of the chain's hash list (the
+    label of what ran). Raises StepsUnavailable when a file differs or is missing: a chain that is not the frozen one, or whose inputs moved, never runs."""
+    hf = hash_file_of(cfg)
+    _verify_list(hf)
+    for extra in cfg.get("extra_hash_files") or []:
+        _verify_list(Path(extra))
+    return _sha256(hf)
+
+
+def _names(video_id: str, path) -> bool:
+    try:
+        return video_id in Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        raise StepsUnavailable("the chain's list %s cannot be read (%s)" % (path, e))
+
+
+def cached_elsewhere(video_id: str, cfg: dict) -> Optional[str]:
+    """The cached-video list that names this video (the chain would read parts of it from its own cache, not from the bundle), or None."""
+    for p in cfg.get("cached_video_lists") or []:
+        if _names(video_id, p):
+            return str(p)
+    return None
+
+
+def lists_without(video_id: str, cfg: dict, dest: Path) -> dict:
+    """For every list of ``video_lists`` that names the video: a copy without it, written into ``dest``. Returns ``{original: copy}`` ({} when no list
+    names it: the chain is then started exactly as its own drivers start it). A .json list is a mapping keyed by video; any other list is lines, and
+    every line that holds the video's name is left out."""
+    out = {}
+    for i, p in enumerate(cfg.get("video_lists") or []):
+        if not _names(video_id, p):
+            continue
+        src = Path(p)
+        dest.mkdir(parents=True, exist_ok=True)
+        copy = dest / ("%d_%s" % (i, src.name))
+        if src.suffix.lower() == ".json":
+            doc = json.loads(src.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                raise StepsUnavailable("the chain's list %s is not a mapping by video; the video cannot be taken out of a copy of it" % src.name)
+            doc.pop(video_id, None)
+            copy.write_text(json.dumps(doc), encoding="utf-8")
+        else:
+            with open(src, encoding="utf-8", errors="replace", newline="") as f, open(copy, "w", encoding="utf-8", newline="") as g:
+                for line in f:
+                    if video_id not in line:
+                        g.write(line)
+        out[str(src)] = str(copy)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ one run
+def _stage_files(folder: Path, video_id: str, dest: Path) -> None:
+    """Copy the video's files into ``dest`` (the chain's queue-video form). Run markers and leftovers of a write are not the video's files."""
+    from mousereach.pipeline.fsutil import files_of_video, without_run_markers
+    dest.mkdir(parents=True, exist_ok=True)
+    files = without_run_markers(files_of_video(folder, video_id), video_id)
+    if not files:
+        raise StepsUnavailable("no file of %s in %s" % (video_id, folder))
+    for f in files:
+        f = Path(f)
+        if f.is_file() and not f.name.endswith(".tmp"):
+            shutil.copy2(f, dest / f.name)
+
+
+def _fill(text: str, ep: Path, tag: str) -> str:
+    return text.replace("{O}", str(ep / "trackb" / "chain_out")).replace("{EP}", str(ep)).replace("{TAG}", tag)
+
+
+def _through_launcher(args: List[str]) -> List[str]:
+    """``args`` (interpreter flags, script, arguments) with the launcher put before the script (chain_launch.py)."""
+    k = next((i for i, a in enumerate(args) if not a.startswith("-")), 0)
+    return args[:k] + [str(Path(__file__).with_name("chain_launch.py"))] + args[k:]
+
+
+def _command(how: str, args: List[str], cfg: dict, chain: Path, launcher: bool = False) -> List[str]:
+    if how == "cmd":
+        return ["cmd", "/c", args[0]] + (_through_launcher(args[1:]) if launcher else args[1:])
+    if launcher:
+        args = _through_launcher(args)
+    py = (cfg.get("score_python") if how == "score" else None) or cfg.get("python")
+    if isinstance(py, str):
+        py = [py]
+    if not py:
+        raise StepsUnavailable("the settings name no command to start the chain's scripts (added_steps.python)")
+    extra = [str(x) for x in (cfg.get("score_options") or [])] + ["--tag", RUN_TAG] if how == "score" else []
+    return [str(x) for x in py] + args + extra
+
+
+def _open_pellets(ep: Path) -> int:
+    """The chain driver's inline step: the pellet ids of queue_today.csv, one per line, into open_pellets.txt. Returns how many."""
+    p = ep / "queue_today.csv"
+    if not p.is_file():
+        raise StageFailed("the chain wrote no list of open pellets (queue_today.csv; log: %s)" % (ep / "logs" / "today.log"))
+    with open(p, newline="", encoding="utf-8") as f:
+        ids = [row["pellet_id"] for row in csv.DictReader(f) if row.get("pellet_id")]
+    (ep / "open_pellets.txt").write_text("\n".join(ids) + "\n", encoding="utf-8")
+    return len(ids)
+
+
+def _recover(ep: Path) -> None:
+    """The chain driver's inline step: a full-resolution file left as .tmp.npz by a failed rename is loaded (it must be whole) and renamed."""
+    for p in (ep / "fullres").glob("*.tmp.npz") if (ep / "fullres").is_dir() else []:
+        final = Path(str(p)[:-8] + ".npz")
+        if final.exists():
+            continue
+        import numpy as np
+        np.load(p).close()
+        os.replace(p, final)
+
+
+def _measure_columns(ep: Path) -> None:
+    """A measure table with the columns ``pellet_id, stop, tracks`` and no row, given to the chain's ssret stage beside the run's own measure table (the stage
+    takes a comma list and joins the tables).
+
+    WHY: the track-B measure table has a ``stop`` column only when at least one pellet of the run was stopped early; the ssret stage reads that column for
+    every pellet it checks. A batch of a hundred videos always has a stopped pellet; one video often has none, and the stage then ends with an error on the
+    missing column. Joined with this table the column is there and empty for every pellet, which is what the batch's table says for a pellet that was not
+    stopped: the stage's reading of each pellet is the same, and no file of the chain is changed."""
+    (ep / "measure_columns.csv").write_text("pellet_id,stop,tracks\n", encoding="utf-8")
+
+
+def _features_check(ep: Path, staged: Path, video_id: str) -> None:
+    """The forest's feature table must hold rows for a video that has detected reaches.
+
+    WHY: the table has one row per detected reach, and the features stage ends without an error when it wrote none. For a video with NO detected reach
+    that is right -- there is no reach for the forest to choose, it says nothing, and the chain's other steps judge the pellets (in the lab's sealed
+    runs every video without feature rows was such a video). For a video WITH reaches, no rows means the stage did not do its work: the pellets would
+    be judged with the forest silently absent. That is a stage that failed (the run is tried again, then the steps could not run), not a judgement."""
+    try:
+        doc = json.loads((staged / ("%s_reach_assignments.json" % video_id)).read_text(encoding="utf-8"))
+        n_reaches = sum(1 for r in doc.get("reaches") or [] if isinstance(r, dict) and r.get("segment_num") is not None)
+    except (OSError, ValueError):
+        n_reaches = 0
+    if n_reaches == 0:
+        return
+    table = ep / "forest" / "features.parquet"
+    try:
+        import pandas as pd
+        n_rows = int((pd.read_parquet(table, columns=["video"]).video == video_id).sum()) if table.is_file() else 0
+    except Exception as e:
+        raise StageFailed("the forest's feature table could not be read (%s)" % e)
+    if n_rows == 0:
+        raise StageFailed("the forest features stage wrote no row for %s although the video has %d detected reach(es) (log: %s)"
+                          % (video_id, n_reaches, ep / "logs" / "features.log"))
+
+
+def _run_stage(cmd: List[str], env: dict, cwd: Path, log: Path, limit_s: float) -> int:
+    with open(log, "w", encoding="utf-8", errors="replace") as out:
+        proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        try:
+            return proc.wait(timeout=max(1.0, limit_s))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise StageFailed("stage %s ran past the time limit and was stopped" % log.stem)
+
+
+def read_rows(rows_csv: Path) -> Dict[str, dict]:
+    """The chain's result table as ``{pellet_id: row}``; a freed row gains ``outcome`` (untouched / displaced / retrieved), ``reach`` ((start, end) or None),
+    ``outcome_by`` / ``reach_by`` (the chain's step names that decided the outcome and named the reach, joined by "+") and ``deciding_step`` (both, in
+    the words of the chain's own final table)."""
+    out: Dict[str, dict] = {}
+    with open(rows_csv, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            pid = row.get("pellet_id") or ""
+            if not pid:
+                continue
+            rec = {"pellet_id": pid, "state": row.get("state") or "", "sent_reason_today": row.get("reason_group") or ""}
+            if rec["state"] == "freed":
+                rc = (row.get("reach_call") or "").strip()
+                rec["outcome"] = row.get("outcome_call") or ""
+                rec["reach"] = tuple(int(float(x)) for x in rc.split("-")) if rc else None
+                rb = (row.get("reach_by") or "").strip()
+                rec["outcome_by"] = (row.get("outcome_by") or "").strip()
+                rec["reach_by"] = rb
+                rec["deciding_step"] = "outcome: " + rec["outcome_by"] + ("; reach: " + rb if rb else "")
+            out[pid] = rec
+    return out
+
+
+def preflight(cfg: dict) -> Optional[str]:
+    """None when the chain is set up and verified on this machine (its folder, its hash lists, a command to start it), else why not. What a lot asks
+    once before it sends any video."""
+    try:
+        _chain_dir(cfg)
+        if not cfg.get("python"):
+            raise StepsUnavailable("the settings name no command to start the chain's scripts (added_steps.python)")
+        verify_chain(cfg)
+    except StepsUnavailable as e:
+        return str(e)
+    return None
+
+
+def run_chain(folder, video_id: str, cfg: dict, stages=STAGES) -> dict:
+    """Run the frozen chain on the files of ``video_id`` in ``folder``. Returns ``{"rows": {pellet_id: row}, "chain_sha256": ..., "run_folder": ...,
+    "seconds": ...}``; an empty ``rows`` means the chain found no open pellet. Raises StepsUnavailable (nothing to write) on anything else. A stage
+    that fails or runs out of time is tried again in a fresh run folder (``attempts``)."""
+    attempts = max(1, int(cfg.get("attempts") or 2))
+    for k in range(attempts):
+        try:
+            return _run_once(folder, video_id, cfg, stages)
+        except StageFailed as e:
+            if k + 1 >= attempts:
+                raise StepsUnavailable("%s; tried %d time(s)" % (e, attempts))
+            logger.warning("%s: %s; trying the chain again", video_id, e)
+            time.sleep(float(cfg.get("retry_wait_s") or 5))
+
+
+def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
+    folder = Path(folder)
+    chain = _chain_dir(cfg)
+    cached = cached_elsewhere(video_id, cfg)
+    if cached:
+        raise StepsUnavailable("the chain holds %s in its own per-video cache (%s names it) and would read parts of it from there, not from the "
+                               "bundle's own files" % (video_id, Path(cached).name))
+    label = verify_chain(cfg)
+    t0 = time.time()
+    limit = float(cfg.get("time_limit_s") or DEFAULT_TIME_LIMIT_S)
+    root = Path(cfg.get("run_root") or tempfile.gettempdir())
+    run = root / ("added_steps_%s_%s" % (video_id, datetime.now().strftime("%Y%m%dT%H%M%S_%f")))
+    ep, q, outd = run / "ep", run / "q", run / "out"
+    for d in (ep / "logs", ep / "trackb" / "logs", outd):
+        d.mkdir(parents=True, exist_ok=True)
+    try:
+        _stage_files(folder, video_id, q / video_id)
+        (run / "videos.txt").write_text(video_id + "\n", encoding="utf-8")
+        replaced = lists_without(video_id, cfg, run / "lists")
+        if replaced:
+            (run / "overlay.json").write_text(json.dumps({"replace": replaced}), encoding="utf-8")
+        env = dict(os.environ, PROD_EP=str(ep), PROD_VIDEOS=str(run / "videos.txt"), PROD_QUEUE="1", PROD_QDIR=str(q), PROD_OUT=str(outd),
+                   EXTRACT_THREADS="2")
+        for k in ("PROD_FILED_LISTING", "PROD_FILED_ONLY", "PROD_QUEUE_ONLY", "PROD_PELLETS", "PROD_FOREST", "PROD_MEASURE", "ADDED_STEPS_OVERLAY"):
+            env.pop(k, None)
+        if replaced:
+            env["ADDED_STEPS_OVERLAY"] = str(run / "overlay.json")
+        n_open = None
+        for name, how, args, extra in stages:
+            if how == "open_pellets":
+                n_open = _open_pellets(ep)
+                env["PROD_PELLETS"] = str(ep / "open_pellets.txt")
+                if n_open == 0:
+                    return {"rows": {}, "chain_sha256": label, "run_folder": str(run), "seconds": time.time() - t0}
+                continue
+            if how == "recover":
+                _recover(ep)
+                continue
+            if how == "features_check":
+                _features_check(ep, q / video_id, video_id)
+                continue
+            if how == "measure_columns":
+                _measure_columns(ep)
+                continue
+            stage_env = dict(env, **{k: _fill(v, ep, RUN_TAG) for k, v in extra.items()})
+            cmd = _command("py" if how == "py_table" else how, [_fill(a, ep, RUN_TAG) for a in args], cfg, chain, launcher=bool(replaced))
+            code = _run_stage(cmd, stage_env, chain, ep / "logs" / (name + ".log"), limit - (time.time() - t0))
+            if code != 0 and how != "py_table":
+                raise StageFailed("stage %s of the chain ended with error %s (log: %s)" % (name, code, ep / "logs" / (name + ".log")))
+        found = sorted(outd.glob("JOINTS_rows*.csv"))
+        if len(found) != 1:
+            raise StepsUnavailable("the chain's last stage left %d result table(s) in %s" % (len(found), outd))
+        rows = read_rows(found[0])
+        return {"rows": rows, "chain_sha256": label, "run_folder": str(run), "seconds": time.time() - t0, "lists_replaced": sorted(replaced)}
+    finally:
+        if not cfg.get("keep_run_folder"):
+            _trim(run, ep)
+
+
+def _trim(run: Path, ep: Path) -> None:
+    """Keep the run's logs and result tables, remove the copies of the video's files and the picture stores."""
+    for d in [run / "q"] + [p for p in (ep.iterdir() if ep.is_dir() else []) if p.is_dir() and p.name != "logs"]:
+        shutil.rmtree(d, ignore_errors=True)

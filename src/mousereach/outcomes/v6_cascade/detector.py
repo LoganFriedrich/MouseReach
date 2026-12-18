@@ -46,7 +46,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from . import VERSION
+from . import VERSION, VERSION_BEFORE_ADDED_STEPS
 from .stage_base import SegmentInput, StageDecision
 
 # ---------------------------------------------------------------------------
@@ -310,7 +310,7 @@ def _detect_outcomes_v6_cascade_impl(
     return {
         "video_id": video_id,
         "detector": "v6_cascade",
-        "detector_version": VERSION,
+        "detector_version": VERSION_BEFORE_ADDED_STEPS,     # raised to VERSION by the added steps (see __init__)
         "cv_video": cv_video,
         "segments": output_segments,
     }

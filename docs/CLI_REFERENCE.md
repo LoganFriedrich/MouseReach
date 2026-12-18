@@ -2020,11 +2020,13 @@ It runs on the processing machine or on a single machine (`watcher.mode`
 
 ### `mousereach-rerun-from-segmentation`
 
-*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue whose boundaries no person set or confirmed there. Written by hand; a regenerated file must keep it.*
+*Take videos that wait in the TRIAGE queue back and run them again from the segmentation step (the command-line twin of "Re-run triage videos from segmentation..." on the Run Pipeline tab); with `--from-resegmentation`, also named videos of the RE-SEGMENTATION queue whose boundaries no person set or confirmed there. With `--added-steps` the videos taken back pass the added steps of the pellet outcome algorithm and the causal reach assignment algorithm: one the trial segmenter already cut runs only those steps (cuts, reaches, outcomes and assignments kept), any other is first re-run from segmentation; with `--calls-from FOLDER` the calls a bulk run of the chain already stored are written instead of running the chain, when they belong to the video's present files. After a lot it prints what the steps did (videos run, pellets decided, pellets not sure by rule, videos that could not run by cause) and ends with an error when a video could not run; `--lot-report` prints and writes that for videos a running watcher has done since. Written by hand; a regenerated file must keep it.*
 
 ```
 usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
                                           [--project GROUP] [--preview]
+                                          [--added-steps]
+                                          [--calls-from FOLDER] [--lot-report]
                                           [--from-resegmentation]
                                           [videos ...]
 
@@ -2055,6 +2057,34 @@ options:
                         every triage video of this project (or cohort)
   --preview             only say which videos would be taken back; move
                         nothing
+  --added-steps         send the videos through the ADDED STEPS of the pellet
+                        outcome algorithm and the causal reach assignment
+                        algorithm (videos waiting in triage do not pass them
+                        by themselves): a video the trial segmenter already
+                        cut keeps its cuts, reaches, outcomes and assignments
+                        and runs only those steps, the checks and the gate;
+                        any other video is first re-run from segmentation as
+                        without this flag, then passes them. --preview says
+                        which of the two each video would be. The refusals are
+                        unchanged
+  --calls-from FOLDER   with --added-steps: a folder of calls the frozen chain
+                        already made in a bulk run (DECIDED_all.csv,
+                        LEFT_WITH_PERSON_all.csv). For a video that is not cut
+                        again, the stored calls are written instead of running
+                        the chain (seconds instead of minutes) when they
+                        belong to the video's present files: its pellets are
+                        the stored pellets, every open pellet has a stored
+                        call, each stored reach is one of the pellet's
+                        reaches, and no input file changed after the stored
+                        run scored the video. Otherwise the chain is run.
+                        --preview says which
+  --lot-report          send nothing: say what the added outcome and reach
+                        steps did for the named videos, read from their own
+                        files wherever they are now (videos run, pellets
+                        decided, pellets NOT SURE by rule, videos that COULD
+                        NOT RUN by cause, videos not run yet); with --list the
+                        report is also written beside the list file. Exit code
+                        1 when a video could not run or has not been run yet
   --from-resegmentation
                         also take NAMED videos that wait in the re-
                         segmentation queue, when no person set or confirmed

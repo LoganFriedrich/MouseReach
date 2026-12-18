@@ -86,6 +86,42 @@ def _scan(nas, db):
 
 # --- the version scan -------------------------------------------------------
 
+def test_raising_segmenter_outcome_and_assignment_together_reruns_no_filed_video(archive):
+    """The three versions raised for the new segmenter and the added outcome and
+    reach steps (segmenter 3.0.0, outcome 6.2.0, assignment 2.2.0), declared at
+    once: a video filed with the versions before them (2.2.4, 6.1.0, 2.1.0) is
+    not marked, not re-run and not changed."""
+    nas, cohort = archive
+    before = {"segmenter": "2.2.4", "reach_detector": "8.1.0", "outcome_detector": "6.1.0",
+              "assignment": "2.1.0", "kinematic_extractor": "5.0"}
+    raised = dict(before, segmenter="3.0.0", outcome_detector="6.2.0", assignment="2.2.0")
+    (nas / "pipeline_versions.json").write_text(json.dumps({
+        "versions": dict(raised, dlc_scorer=SCORER)}), encoding="utf-8")      # no minimum_versions: the floors are the tool's own
+    _filed(cohort, before)
+    filed = {p.name: p.read_bytes() for p in cohort.iterdir()}
+    db = DB(archived=[STEM])
+    summary = _scan(nas, db)
+    assert db.rows[STEM]["state"] == "archived" and summary["outdated"] == 0
+    # older outputs at or above the floors are not even a difference; were one seen, filed-is-final keeps the video
+    assert summary["filed_final_kept_videos"] in ([], [{"video_id": STEM, "components": ["segmenter", "outcome_detector", "assignment"]}])
+    assert {p.name: p.read_bytes() for p in cohort.iterdir()} == filed
+
+
+def test_the_raised_versions_do_not_raise_the_floors():
+    """A floor (the oldest output a step keeps for a video returning from a
+    queue) rises only by an edit of minimum_versions, never with the version
+    the code stamps: outputs the versions before these made stay accepted."""
+    from mousereach.pipeline import versions
+    from mousereach.outcomes import v6_cascade
+    from mousereach.assignment.v2 import assign
+    assert versions.DEFAULT_MINIMUM_VERSIONS == {"segmenter": "2.2.3", "reach_detector": "8.1.0",
+                                                 "outcome_detector": "6.1.0", "assignment": "2.1.0"}
+    assert (v6_cascade.VERSION, assign.VERSION) == ("6.2.0", "2.2.0")
+    declared = {"versions": {"segmenter": "3.0.0", "outcome_detector": "6.2.0", "assignment": "2.2.0"}}
+    for component, old in (("segmenter", "2.2.4"), ("outcome_detector", "6.1.0"), ("assignment", "2.1.0")):
+        assert versions.version_acceptable(declared, component, old)
+
+
 @pytest.mark.parametrize("component", ["segmenter", "reach_detector",
                                        "outcome_detector", "assignment"])
 def test_a_newer_algorithm_never_marks_a_filed_video(archive, component):

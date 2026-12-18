@@ -37,7 +37,10 @@ import pandas as pd
 # second copy in __init__.py let the two drift: the constant said 2.0.0 while
 # every file this code wrote said 2.1.0, and the declared pipeline version
 # followed the wrong one.
-VERSION = "2.1.0"
+VERSION = "2.2.0"
+# What this step stamps into the file it writes: the algorithm before its added last steps (mousereach/added_steps), which raise the stamp to VERSION when
+# they have had their turn on the video completely.
+VERSION_BEFORE_ADDED_STEPS = "2.1.0"
 
 
 # ---------------------------------------------------------------------------
@@ -465,7 +468,7 @@ def assign_reaches_v2(
     return {
         "video_id": video_id,
         "detector": "assignment_v2",
-        "version": VERSION,
+        "version": VERSION_BEFORE_ADDED_STEPS,
         "n_reaches": len(out_reaches),
         "reaches": out_reaches,
     }

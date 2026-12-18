@@ -20,7 +20,7 @@ It reads the video's pixels in only two narrow places (described below). Everyth
 
 There are two detectors in this directory.
 
-**v6 cascade** (`v6_cascade/`, version string `6.1.0` at `v6_cascade/__init__.py:16`). This is what the batch pipeline and the watcher run:
+**v6 cascade** (`v6_cascade/`, version string `6.2.0` at `v6_cascade/__init__.py:16`). This is what the batch pipeline and the watcher run:
 
 - `outcomes/core/batch.py:154` `process_single()` runs v6 unless the caller passes `legacy=True`. Every caller of it uses the default: `watcher/orchestrator.py:1068` and `:1981` (also the Run Pipeline tab's "Run chosen videos...", `pipeline/run_all.py`, which runs the watcher's own handlers through `watcher/run_one.py`), `pipeline/reprocess_to_current.py:213`.
 - `mousereach-detect-outcomes` runs v6 through the same `process_batch` -> `process_single` path (`outcomes/cli.py` `main_batch`). It has no detection or input-reading code of its own.
@@ -302,7 +302,7 @@ Written by `process_single` in `core/batch.py` (both the pipeline and `mousereac
 {
   "video_id": "20250101_CNT0101_P1",
   "detector": "v6_cascade",
-  "detector_version": "6.1.0",
+  "detector_version": "6.2.0",
   "cv_video": "found",
   "segments": [
     {
@@ -323,7 +323,7 @@ Top level -- five keys: `video_id`, `detector`, `detector_version`, `cv_video`, 
 |---|---|
 | `video_id` | whatever the caller passed; the pipeline derives it from the pose filename by splitting on `"DLC"` (`core/batch.py:193`) |
 | `detector` | the constant string `"v6_cascade"` |
-| `detector_version` | `"6.1.0"`. Read by `pipeline/manifest.py:152-158` to decide whether a video needs reprocessing |
+| `detector_version` | `"6.2.0"` (`"6.1.0"` in files written before the added steps). Read by `pipeline/manifest.py:152-158` to decide whether a video needs reprocessing |
 | `cv_video` | `"found"` or `"missing"`: whether the video file was beside the pose, i.e. whether the two pixel-reading checks (the CV-artifact guard and Stage 98) could run. Files written before this field existed do not carry it. The watcher never runs a Pillar tray's cascade without the video (it fetches a copy, or records the video as unresolvable); a hand run of `mousereach-detect-outcomes` without the video still runs, writes `"missing"` and logs a warning |
 | `segments` | the list |
 
@@ -379,7 +379,7 @@ In practice it appears nowhere: a scan of every `_pellet_outcomes.json` under `A
 **Docstrings and names that describe something other than what the code does.** Each checked individually against the code at this commit:
 
 - `v6_cascade/__init__.py:4` and `detector.py:7` say "30 stages". There are 33 (stage 6b is extra, and 0/98/99 are outside the 0–29 numbering).
-- `detector.py:27` says `detector_version` is `"6.0.0"`. It is `6.1.0`.
+- `detector.py:27` says `detector_version` is `"6.0.0"`. It is `6.2.0`.
 - Three stage files open with the wrong stage number: `stage_2_...py:2` says "Stage 1", `stage_5_...py:2` says "Stage 4", `stage_8_...py:2` says "Stage 5". The cascade was renumbered and these three headers were not. Files 1, 3, 4, 6, 6b and 7 are correctly headed.
 - `stage_10_pillar_revealed_after_reach.py` has nothing to do with the pillar being revealed, and `stage_11_single_reach_clean_displacement.py` commits `retrieved`. In both cases the **filename** is the stale part; the docstrings describe the real behaviour.
 - `stage_5_pellet_off_pillar_throughout.py:35-42` says co-detection of pellet and pillar at the same place is triaged. The code defers instead (`:306-322`), with an inline comment explaining the change. The docstring above it was not updated.
@@ -426,3 +426,59 @@ and a filed video's kinematics-only re-run never recomputes it (if the filed out
 re-run is given up and the filed results stand). To see how a new version would do on filed videos,
 use the evaluation tools (or bring-current without finalize); they write outside Analyzed and never
 replace a filed file. See docs/PIPELINE_AS_BUILT.md, "filed is final".
+
+## added steps decide pellets the cascade sent to a person (6.2.0)
+
+From version 6.2.0 the pellet outcome algorithm ends with added steps (`mousereach/added_steps`). After reach assignment a frozen chain of checks
+looks at every segment the tool still calls open for a person (`review/triage_status.py`) and settles it or leaves it.
+
+**The outcome steps and what each decides** (names as recorded in the file):
+
+| step | says | from |
+|---|---|---|
+| `today` | the cascade's own outcome | only where the assignment step, not the cascade, sent the pellet, and the cascade's stage was stage 8 |
+| `incell_v1` | displaced | a pellet-like object seen resting in the cell after the departure (stored pictures; several measures, in cell if any says so) |
+| `gone_v2` | retrieved | nothing pellet-like left anywhere on the tray after the departure (with the later refusals of gone_v3) |
+| `segstart_v3b` | displaced or retrieved | the pellet point and the picture at the segment's end; a "retrieved" stands only when the wide picture shows no new resting object |
+| `U1b` | untouched | every sign of a miss |
+| `forest_v3` | untouched | the reach chooser found no reach that moved the pellet |
+
+A pellet's outcome is settled only when every step that speaks names the same class (untouched / displaced / retrieved) and, for a touched class, the
+reach steps name one reach (docs/ALGO_4_REACH_ASSIGNMENT.md). **It stays with a person** when the steps disagree or none speaks (outcome open), when no
+reach is agreed (reach open), when the cascade flagged it for a hand-score (bench) disagreement or it was reopened by rule, when a step could not run
+for the video, and always when a person has answered it (it is then not open and not looked at).
+
+**What a settled segment reads**: `outcome` = `untouched`, `displaced_sa` or `retrieved`; `flagged_for_review` false and no `flag_reason`; `stage` =
+`added_steps:<the outcome steps, joined by +>`; `interaction_frame` kept only when it lies inside the named reach, else empty; and an `added_steps`
+block with `outcome_decided_by` (`algorithm`: pellet outcome algorithm, `steps`), `reach_decided_by` (`algorithm`: causal reach assignment algorithm,
+`steps`; empty for untouched), `reach` and `before` (what the cascade wrote). The file carries `added_steps_run`: the chain's name and hash, where the
+calls came from (`calls`: computed, or precomputed with folder, batch and table hashes), when, how many pellets were open, how many were settled, and
+why each other one stays with a person. A segment the steps do not settle is left as the cascade wrote it.
+
+**A pellet without a call has one of two kinds of reason, never mixed.** NOT SURE: the chain judged it and a rule held it back (outcome open, reach
+open, floor); the designed result, recorded per pellet with the rule in `added_steps_run.left_with_a_person` (`kind: "not sure"`), and the video is done.
+COULD NOT RUN: nothing was judged (the chain not set up or not the frozen one, the drive or a file missing, a stage that failed twice, a stage that
+left out a pellet, the forest's feature table empty for a video that has reaches, a video the chain holds in its own cache). Then nothing is decided
+for the video at all, the cause is recorded per open pellet in `added_steps_could_not_run` (`kind: "could not run"`), the file keeps the version it
+had (`detector_version` 6.1.0, the cascade's own stamp: the steps raise it to 6.2.0 only when their turn was complete) and is not marked done, so
+the steps are tried again at the video's next pass or when it is sent again. The watcher logs a could-not-run as a WARNING and as a `failed` line of
+the `added_steps` step in the processing log; the take-back's lot report counts them by cause.
+
+**Where the chain lives.** Not in the package: the lab settings' section `added_steps` names its folder (`chain_dir`), its hash list (`hash_file`) and
+further hash lists for the inputs it reads elsewhere (`extra_hash_files`); every listed file is verified before each run. **The switch**:
+`added_steps.run_in_normal_processing` (on unless false). **The fallback**: when the chain cannot run nothing is written, the reason is logged as the
+`added_steps` step, and the file is exactly the cascade's; the steps are tried again at the video's next pass. The previous algorithm is the tagged
+commit before this version; filed videos are not re-run by the version change.
+
+**Record of the previous version against this one** (unknown = sent to a person; counted by the lab on its own videos, figures and counts archived
+in the `progress_report/history` folder of the lab's algorithm-improvement workspace):
+
+| set | sent to a person before | settled by the added steps | differ from the person |
+|---|---|---|---|
+| 600-video sample (every pellet) | 1,002 | 452 (550 still sent) | 0 with the owner's rulings |
+| sealed test set of two newer projects (308 videos, 55,669 reaches) | 986 | 426 | 12 pellets = 19 reaches, 0.034% of all reaches |
+| test on the older project's videos | 400 | 188 | 0 |
+| sealed test set of the older project (378 videos, 72,967 reaches) | 1,656 | 624 (38%) | 4 pellets (2 outcome, 2 reach) = 6 reaches, 0.008% of all reaches |
+| the older project's open triage queue, first 1,120 videos | 5,089 | 1,699 | not scored (no answers) |
+
+See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.

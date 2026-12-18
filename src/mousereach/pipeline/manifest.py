@@ -285,6 +285,18 @@ def create_processing_manifest(
     except Exception:
         pass
 
+    # A video whose outcomes file went through the added outcome and reach
+    # steps (mousereach/added_steps) says so: which chain, and how many
+    # pellets it decided.
+    try:
+        with open(processing_dir / f"{video_id}_pellet_outcomes.json") as f:
+            _out = json.load(f)
+        _ran = _out.get('added_steps_run') if isinstance(_out, dict) else None
+        if isinstance(_ran, dict):
+            manifest['added_steps'] = {k: _ran.get(k) for k in ('chain', 'chain_sha256', 'ran_at', 'open_pellets', 'decided')}
+    except Exception:
+        pass
+
     # Save manifest
     manifest_path = processing_dir / f"{video_id}_processing_manifest.json"
     with open(manifest_path, 'w') as f:
