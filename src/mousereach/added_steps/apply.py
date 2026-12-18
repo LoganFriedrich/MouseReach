@@ -119,7 +119,16 @@ def kind_of(state) -> str:
     """NOT_SURE or COULD_NOT_RUN for a chain row's state (None: the chain gave no row). The chain says "step could not run (...)" or "sent reason
     unreadable" for a pellet none of its rules judged; every other state is a rule that held the pellet back."""
     s = str(state or "")
+    if NO_READING in s:
+        return NOT_SURE
     return COULD_NOT_RUN if (not s or "could not run" in s or "sent reason unreadable" in s) else NOT_SURE
+
+
+# The chain's state for an open pellet whose id the picture step's own tables do not hold (its cut of the video differs by a few frames from the
+# bundle's, so it has no reading and no bracket row for it). Every run of the chain, in a batch or alone, gives it; nothing failed, the picture
+# step has nothing to read for that pellet: it is judged and not sure, never a reason to keep the whole video from being done.
+NO_READING = "no picture-net reading / bracket row"
+NO_READING_REASON = "no reading of the picture step for this pellet (its cut differs from the bundle's)"
 
 
 def _stamp_versions(out_doc: dict, asg_doc: Optional[dict]) -> None:
@@ -205,7 +214,9 @@ def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> di
         if row is None:
             left.append(dict(rec, kind=COULD_NOT_RUN, reason="the chain gave no row for it"))
         elif row.get("state") != "freed":
-            left.append(dict(rec, kind=kind_of(row.get("state")), reason=str(row.get("state") or "not decided").replace("person: ", "")))
+            kind = kind_of(row.get("state"))
+            reason = NO_READING_REASON if NO_READING in str(row.get("state") or "") else str(row.get("state") or "not decided").replace("person: ", "")
+            left.append(dict(rec, kind=kind, reason=reason))
         elif row.get("outcome") not in OUTCOME_WRITTEN:
             left.append(dict(rec, kind=COULD_NOT_RUN, reason="the chain's call (%s) is not an outcome" % row.get("outcome")))
         elif seg is None:

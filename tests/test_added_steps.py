@@ -177,15 +177,30 @@ def test_one_pellet_nobody_judged_keeps_the_whole_video_from_being_done(video, t
     """NOT SURE and COULD NOT RUN are never mixed: when the chain could not judge one open pellet, the calls it made for the others are not written
     either, and the video is tried again."""
     out0, asg0 = _docs(video)
-    result = _result(f100=FREED_1, f1900={"state": "person: step could not run (no picture-net reading / bracket row)"})
+    result = _result(f100=FREED_1, f1900={"state": "person: step could not run (no pose cache)"})
     status = added_steps.run_step_status(video, S, cfg={}, run_chain=lambda *a: result)
-    assert "no picture-net reading" in status["could_not_run"]
+    assert "no pose cache" in status["could_not_run"]
     out, asg = _docs(video)
     note = out.pop("added_steps_could_not_run")
     assert (out, asg) == (out0, asg0) and not added_steps.already_ran(video, S)
-    assert note["pellets"] == [{"segment_num": 2, "cause": "step could not run (no picture-net reading / bracket row)", "kind": "could not run"}]
+    assert note["pellets"] == [{"segment_num": 2, "cause": "step could not run (no pose cache)", "kind": "could not run"}]
     assert apply.kind_of("person: outcome open") == "not sure" and apply.kind_of("person: floor (bench / reopened)") == "not sure"
     assert apply.kind_of("person: sent reason unreadable") == "could not run" and apply.kind_of(None) == "could not run"
+
+
+def test_a_pellet_the_picture_step_has_no_reading_for_is_not_sure_not_a_could_not_run(video, tmp_path, monkeypatch):
+    """the chain's own tables do not hold every pellet id of the bundle (its cut differs by a few frames): the picture step has nothing to read for that
+    pellet. That is judged and not sure: the pellet stays with a person, the other calls are written and the video is done"""
+    monkeypatch.setattr(apply, "_keep_copies", lambda files, seg, archive_dir=None: tmp_path / "kept")
+    no_reading = {"state": "person: step could not run (no picture-net reading / bracket row)"}
+    assert apply.kind_of(no_reading["state"]) == "not sure"
+    status = added_steps.run_step_status(video, S, cfg={}, run_chain=lambda *a: _result(f100=FREED_1, f1900=no_reading))
+    out, asg = _docs(video)
+    assert status["could_not_run"] is None and status["decided"] == 1 and len(status["not_sure"]) == 1
+    assert "added_steps_could_not_run" not in out and added_steps.already_ran(video, S)
+    assert (out["detector_version"], asg["version"]) == ("6.2.0", "2.2.0")
+    left = out["added_steps_run"]["left_with_a_person"]
+    assert [(x["segment_num"], x["kind"]) for x in left] == [(2, "not sure")] and "no reading" in left[0]["reason"]
 
 
 def test_a_complete_turn_after_a_could_not_run_clears_the_record_and_raises_the_versions(video, tmp_path, monkeypatch):
