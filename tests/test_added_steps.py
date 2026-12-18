@@ -502,3 +502,18 @@ def test_forest_rows_missing_for_a_video_with_reaches_is_a_failed_stage_not_a_ju
     (video / ("%s_reach_assignments.json" % S)).write_text(json.dumps({"reaches": []}), encoding="utf-8")
     (ep / "forest" / "features.parquet").unlink()
     runner._features_check(ep, video, S)                                # no detected reach: no row is right, the forest has nothing to choose
+
+
+def test_the_stage_that_lists_open_pellets_is_judged_by_its_table_not_its_exit_code(video, tmp_path):
+    """the chain's own stage ends with an error after writing an EMPTY table (a video with no open pellet): that is "no open pellet", not a failure;
+    no table at all is a failed stage"""
+    body = "import os\nopen(os.path.join(os.environ['PROD_EP'], 'queue_today.csv'), 'w').write('\\n')\nraise SystemExit(1)\n"
+    cfg = dict(_fake_chain(tmp_path, body), retry_wait_s=0.01)
+    stages = (("today", "py_table", ["score.py"], {}), ("open_pellets", "open_pellets", [], {}))
+    assert runner.run_chain(video, S, cfg, stages=stages)["rows"] == {}
+    (tmp_path / "chain" / "score.py").write_bytes(b"raise SystemExit(1)\n")
+    import hashlib as h
+    (tmp_path / "chain" / "FROZEN_fake_prod3.sha256").write_text("%s  %s\n" % (h.sha256(b"raise SystemExit(1)\n").hexdigest(), tmp_path / "chain" / "score.py"),
+                                                                 encoding="utf-8")
+    with pytest.raises(runner.StepsUnavailable, match="no list of open pellets"):
+        runner.run_chain(video, S, cfg, stages=stages)

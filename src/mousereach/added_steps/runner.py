@@ -63,7 +63,9 @@ class StageFailed(StepsUnavailable):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ the frozen order
-# One entry per stage: (log name, how, arguments, extra environment). ``how``: "py" = the settings' python command + script; "cmd" = a .cmd of the chain through
+# One entry per stage: (log name, how, arguments, extra environment). ``how``: "py" = the settings' python command + script; "py_table" = the same for the stage that lists the open pellets,
+# which ends with an error AFTER writing its table when the video has no open pellet (an empty table has no column for its last print): its exit
+# code is not asked, the table is (the next step fails when there is none, and an empty one means no open pellet); "cmd" = a .cmd of the chain through
 # cmd /c (the chain's own wrapper for its picture steps); "open_pellets" / "recover" = the two small steps the chain's drivers do inline; "features_check" = the
 # forest's feature table holds rows for a video that has reaches (see _features_check); "measure_columns" =
 # a table with a header and no row (see _measure_columns: the one thing a run of ONE video needs that a batch of a hundred has by itself). Placeholders: {EP} the
@@ -71,7 +73,7 @@ class StageFailed(StepsUnavailable):
 _TB = {"PROD_TRACKB_OUT": "{O}", "PROD_TRACKB_EXTRACT": "{EP}\\trackb\\extract"}
 STAGES = (
     ("v1_0", "py", ["extract_v1_prod.py", "1", "0", "0", "1"], {"GOAL10_GROUP": "0"}),
-    ("today", "py", ["queue_today.py"], {}),
+    ("today", "py_table", ["queue_today.py"], {}),
     ("open_pellets", "open_pellets", [], {}),
     ("ep_0", "py", ["ep_run_prod.py", "shard", "0", "1"], {}),
     ("quiet_0", "py", ["quiet_run_prod.py", "shard", "0", "1"], {}),
@@ -262,7 +264,7 @@ def _open_pellets(ep: Path) -> int:
     """The chain driver's inline step: the pellet ids of queue_today.csv, one per line, into open_pellets.txt. Returns how many."""
     p = ep / "queue_today.csv"
     if not p.is_file():
-        raise StepsUnavailable("the chain wrote no list of open pellets (queue_today.csv)")
+        raise StageFailed("the chain wrote no list of open pellets (queue_today.csv; log: %s)" % (ep / "logs" / "today.log"))
     with open(p, newline="", encoding="utf-8") as f:
         ids = [row["pellet_id"] for row in csv.DictReader(f) if row.get("pellet_id")]
     (ep / "open_pellets.txt").write_text("\n".join(ids) + "\n", encoding="utf-8")
@@ -423,9 +425,9 @@ def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
                 _measure_columns(ep)
                 continue
             stage_env = dict(env, **{k: _fill(v, ep, RUN_TAG) for k, v in extra.items()})
-            cmd = _command(how, [_fill(a, ep, RUN_TAG) for a in args], cfg, chain, launcher=bool(replaced))
+            cmd = _command("py" if how == "py_table" else how, [_fill(a, ep, RUN_TAG) for a in args], cfg, chain, launcher=bool(replaced))
             code = _run_stage(cmd, stage_env, chain, ep / "logs" / (name + ".log"), limit - (time.time() - t0))
-            if code != 0:
+            if code != 0 and how != "py_table":
                 raise StageFailed("stage %s of the chain ended with error %s (log: %s)" % (name, code, ep / "logs" / (name + ".log")))
         found = sorted(outd.glob("JOINTS_rows*.csv"))
         if len(found) != 1:
