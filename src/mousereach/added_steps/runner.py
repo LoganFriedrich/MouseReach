@@ -80,7 +80,7 @@ STAGES = (
     ("recover", "recover", [], {}),
     ("v1_repair", "py", ["v1_repair.py"], {}),
     ("chain", "py", ["ep_chain_prod.py"], {}),
-    ("footing", "py", ["ep_footing_prod.py"], {}),
+    ("footing", "py_footing", ["ep_footing_prod.py"], {}),
     ("arrival", "py", ["arrival2_prod.py"], {}),
     ("ssx_0", "py", ["ss_extract_prod.py", "0", "1"], {}),
     ("ssx3b_0", "py", ["ss_extract3b_prod.py", "0", "1"], {}),
@@ -282,6 +282,30 @@ def _recover(ep: Path) -> None:
         os.replace(p, final)
 
 
+FOOTING_COLUMNS = ("pellet_id,n_bad_a,n_bad_b,step_base,cs_base,step_a,cs_a,step_b,cs_b,step_ab,cs_ab,group,step,cs,result")
+
+
+def _footing_without_calls(ep: Path) -> bool:
+    """True, and an empty footing table written, when the chain's footing stage failed ONLY because the bracket chain named no reach in this run.
+
+    WHY: the footing stage re-checks each call of the bracket chain (the rows of chain.csv that carry a step) and joins its rows to that table. A batch of a
+    hundred videos always has such a call; one video often has none, and the stage then ends with an error on a table without columns. In a batch that
+    video adds no row to footing.csv, and the scoring step reads footing.csv only for the pellets whose call lost its footing: a table with the columns
+    and no row says exactly that for this video. Any other failure of the stage stays a failure."""
+    try:
+        import pandas as pd
+        chain = pd.read_csv(ep / "chain.csv")
+    except Exception:
+        return False
+    if "step" not in chain.columns:
+        return False
+    step = chain["step"]
+    if (step.notna() & (step.astype(str) != "")).any():
+        return False
+    (ep / "footing.csv").write_text(FOOTING_COLUMNS + "\n", encoding="utf-8")
+    return True
+
+
 def _measure_columns(ep: Path) -> None:
     """A measure table with the columns ``pellet_id, stop, tracks`` and no row, given to the chain's ssret stage beside the run's own measure table (the stage
     takes a comma list and joins the tables).
@@ -425,8 +449,11 @@ def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
                 _measure_columns(ep)
                 continue
             stage_env = dict(env, **{k: _fill(v, ep, RUN_TAG) for k, v in extra.items()})
-            cmd = _command("py" if how == "py_table" else how, [_fill(a, ep, RUN_TAG) for a in args], cfg, chain, launcher=bool(replaced))
+            cmd = _command("py" if how in ("py_table", "py_footing") else how, [_fill(a, ep, RUN_TAG) for a in args], cfg, chain, launcher=bool(replaced))
             code = _run_stage(cmd, stage_env, chain, ep / "logs" / (name + ".log"), limit - (time.time() - t0))
+            if code != 0 and how == "py_footing" and _footing_without_calls(ep):
+                logger.info("%s: the bracket chain named no reach; the footing stage has nothing to check (empty table written)", video_id)
+                continue
             if code != 0 and how != "py_table":
                 raise StageFailed("stage %s of the chain ended with error %s (log: %s)" % (name, code, ep / "logs" / (name + ".log")))
         found = sorted(outd.glob("JOINTS_rows*.csv"))

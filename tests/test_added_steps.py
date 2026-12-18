@@ -517,3 +517,36 @@ def test_the_stage_that_lists_open_pellets_is_judged_by_its_table_not_its_exit_c
                                                                  encoding="utf-8")
     with pytest.raises(runner.StepsUnavailable, match="no list of open pellets"):
         runner.run_chain(video, S, cfg, stages=stages)
+
+
+def _footing_chain(tmp_path, chain_rows):
+    """a fake chain whose footing stage writes chain.csv (the bracket chain's table) and then ends with an error, as the frozen stage does on a
+    table without a step; the scoring stage asserts what the footing table holds"""
+    body = ("import os, sys\n"
+            "if sys.argv[1:] == ['foot']:\n"
+            "    open(os.path.join(os.environ['PROD_EP'], 'chain.csv'), 'w').write(%r)\n"
+            "    raise SystemExit(1)\n"
+            "if sys.argv[1:] == ['score']:\n"
+            "    t = open(os.path.join(os.environ['PROD_EP'], 'footing.csv')).read()\n"
+            "    assert t == %r, t\n"
+            "    raise SystemExit(0)\n" % (chain_rows, ",".join(runner.FOOTING_COLUMNS.split(",")) + "\n")) + SCORE
+    return dict(_fake_chain(tmp_path, body), retry_wait_s=0.01)
+
+
+FOOT_STAGES = (("footing", "py_footing", ["score.py", "foot"], {}), ("check", "py", ["score.py", "score"], {}),
+               ("score_calls_prod", "score", ["score.py"], {}))
+
+
+def test_a_footing_stage_that_fails_because_the_bracket_chain_named_no_reach_adds_no_row(video, tmp_path):
+    """one video often has no reach the bracket chain named (a batch always has one): the frozen stage then ends with an error on a table without a
+    step. That video adds no row to footing.csv, so an empty table with the real header is what the scoring step reads"""
+    cfg = _footing_chain(tmp_path, "pellet_id,step\n%s|100,\n" % S)
+    res = runner.run_chain(video, S, cfg, stages=FOOT_STAGES)
+    assert res["rows"]["%s|100" % S]["outcome"] == "displaced"
+    assert runner.FOOTING_COLUMNS.split(",")[0] == "pellet_id" and "step_ab" in runner.FOOTING_COLUMNS.split(",")
+
+
+def test_a_footing_stage_that_fails_with_a_named_reach_is_still_a_failed_stage(video, tmp_path):
+    cfg = _footing_chain(tmp_path, "pellet_id,step\n%s|100,12\n" % S)
+    with pytest.raises(runner.StepsUnavailable, match=r"stage footing of the chain ended with error 1 .*tried 2 time"):
+        runner.run_chain(video, S, cfg, stages=FOOT_STAGES)
