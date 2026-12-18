@@ -285,6 +285,19 @@ def create_processing_manifest(
     except Exception:
         pass
 
+    # A video the TRIAL outcome / causal-reach layer decided pellets of says so
+    # the same way (its outcomes file carries trial_layer); the declared
+    # outcome and assignment versions above are unchanged by it.
+    try:
+        with open(processing_dir / f"{video_id}_pellet_outcomes.json") as f:
+            _out = json.load(f)
+        if isinstance(_out, dict) and _out.get('trial_layer') is True:
+            manifest['trial_layer'] = True
+            manifest['trial_layer_name'] = _out.get('trial_layer_name', '')
+            manifest['trial_layer_version'] = _out.get('trial_layer_version', '')
+    except Exception:
+        pass
+
     # Save manifest
     manifest_path = processing_dir / f"{video_id}_processing_manifest.json"
     with open(manifest_path, 'w') as f:

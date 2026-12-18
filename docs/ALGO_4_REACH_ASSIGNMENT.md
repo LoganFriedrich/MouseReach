@@ -317,3 +317,13 @@ and a filed video's kinematics-only re-run never recomputes it (if the filed out
 re-run is given up and the filed results stand). To see how a new version would do on filed videos,
 use the evaluation tools (or bring-current without finalize); they write outside Analyzed and never
 replace a filed file. See docs/PIPELINE_AS_BUILT.md, "filed is final".
+
+## a trial layer may name the causal reach of a pellet sent to a person
+
+Only for a video a person ordered through it (`mousereach-rerun-from-segmentation --trial-layer`), the trial outcome / causal-reach layer
+(`mousereach/trial_layer`) runs after this step. For a segment it decides, the reach it names (always one of the segment's detected reaches, by
+identical start and end frame) becomes `causal_<outcome>` with `is_causal` true and every other reach of the segment `miss`; for an untouched
+call every reach of the segment is `miss`. `segment_outcome` follows, `triage_reason` is dropped, `segment_ifr` is kept only inside the named
+reach, and each such reach record and the file carry `trial_layer: true` (the file also the layer's name and version). `version` is unchanged.
+The decision is recorded in the outcomes file, so when this step runs again for the video (a return from triage resumes here) the layer's
+reaches are put back on the new file (`trial_layer/apply.py: reapply_reaches`). See docs/PIPELINE_AS_BUILT.md, the paragraph on the trial layer.

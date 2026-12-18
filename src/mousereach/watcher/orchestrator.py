@@ -10501,6 +10501,18 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 # (_hold_for_failed_assignment says how).
                 self._hold_for_failed_assignment(video_id, self.processing_dir, str(e))
 
+        # --- Step 3.6: the TRIAL outcome / causal-reach layer (mousereach/trial_layer) ---
+        # Off for every normal run: it calls its chain only for a video a person
+        # ordered through it (the take-back's marker beside the video's files),
+        # as the trial segmenter is reached only through its marker. Without a
+        # marker the one thing it does is put the reaches of an earlier layer
+        # run back on the assignments file the step above may just have written
+        # anew. Its calls are algorithm output in the outcome and assignment
+        # files; the manifest, the quality check, the hand-score check and the
+        # gate below then read those files as they read any other.
+        if not skip_outcomes:
+            self._trial_layer_step(video_id, video_data.get('current_path'))
+
         # --- Provenance manifest (travels with the bundle if the video is held) ---
         pipeline_duration = time.time() - pipeline_start
         try:
@@ -10557,6 +10569,31 @@ class ProcessingOrchestrator(BaseOrchestrator):
         self._extract_features_and_finish(video_id, dlc_path, skip_outcomes,
                                           pipeline_duration,
                                           keep_filed_decisions=_reuses_analysis)
+
+    def _trial_layer_step(self, video_id: str, raw=None) -> None:
+        """The trial outcome / causal-reach layer's turn (trial_layer.run_step
+        says what it does and when). Never raises and never fails or parks the
+        video: a layer that cannot run leaves the files as the steps before it
+        wrote them, and the checks and the gate decide as they always do."""
+        step_start = time.time()
+        try:
+            from mousereach import trial_layer
+            if (trial_layer.ordered_for(self.processing_dir, video_id)
+                    and not trial_layer.marker_says_done(self.processing_dir, video_id)):
+                self.db.log_step(video_id, 'trial_layer', 'started')
+                why = self._video_beside_pose(video_id, raw, step='trial layer')
+                if why:
+                    logger.warning(f"{video_id}: {why}")
+            said = trial_layer.run_step(self.processing_dir, video_id)
+        except Exception as e:
+            said = f"trial layer could not be asked ({e}); nothing changed"
+        if said:
+            logger.info(f"{video_id}: {said}")
+            try:
+                self.db.log_step(video_id, 'trial_layer', 'completed', message=said,
+                                 duration=time.time() - step_start)
+            except Exception:
+                pass
 
     def _park_for_missing_video(self, video_id: str, why: str, step: str) -> None:
         """A step needs the video and this node has none: the row is

@@ -426,3 +426,15 @@ and a filed video's kinematics-only re-run never recomputes it (if the filed out
 re-run is given up and the filed results stand). To see how a new version would do on filed videos,
 use the evaluation tools (or bring-current without finalize); they write outside Analyzed and never
 replace a filed file. See docs/PIPELINE_AS_BUILT.md, "filed is final".
+
+## a trial layer may decide a pellet the cascade sent to a person
+
+Only for a video a person ordered through it (`mousereach-rerun-from-segmentation --trial-layer`), the trial outcome / causal-reach layer
+(`mousereach/trial_layer`) runs after reach assignment and may decide a segment this cascade left `triaged` or flagged. The segment then reads:
+`outcome` = `untouched`, `displaced_sa` or `retrieved`; `flagged_for_review` false and no `flag_reason`; `stage` = `trial_layer_<name>`;
+`interaction_frame` kept only when it lies inside the reach the layer names, else empty; and a `trial_layer` block with `decided_by` (the deciding
+steps), `reach` (start and end frame, empty for untouched) and `before` (the outcome, stage, flag, reason and frames the cascade wrote). The file
+carries `trial_layer: true`, `trial_layer_name`, `trial_layer_version`, `trial_layer_chain_sha256` and `trial_layer_run` (how many pellets were open,
+how many it decided, and why each other one stays with a person). `detector_version` is unchanged: the cascade's version is not raised, and no
+normal run passes the layer. A segment the layer does not decide is left exactly as the cascade wrote it. A later run of the cascade writes a new
+file without these decisions. See docs/PIPELINE_AS_BUILT.md, the paragraph on the trial layer.

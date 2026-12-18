@@ -427,7 +427,10 @@ def is_file_of_video(name: str, video_id: str, include_temp: bool = False) -> bo
 # out of Processing with the video's files -- not into a queue's bundle, not into the filed folder -- so the movers that take a video's files leave it out
 # (review_routing._bundle_files, archive.core) and the end of the run removes it (remove_run_markers).
 RERUN_MARKER_SUFFIX = "_rerun_from_segmentation.json"
-RUN_MARKER_SUFFIXES = (RERUN_MARKER_SUFFIX,)
+# The second run marker: a person ordered this video through the TRIAL outcome / causal-reach layer (mousereach/trial_layer; written by the same take-back,
+# read by the orchestrator after reach assignment). The same rules hold for it: it belongs to the run and never leaves Processing with the video's files.
+TRIAL_LAYER_MARKER_SUFFIX = "_run_trial_layer.json"
+RUN_MARKER_SUFFIXES = (RERUN_MARKER_SUFFIX, TRIAL_LAYER_MARKER_SUFFIX)
 
 
 def is_run_marker(name: str, video_id: str) -> bool:

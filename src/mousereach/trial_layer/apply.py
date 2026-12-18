@@ -1,0 +1,210 @@
+"""Write the trial layer's sure calls into a video's own outcome and reach-assignment files, as algorithm output.
+
+WHAT IS WRITTEN, AND ONLY THIS
+    For a pellet the chain freed, that the tool's own rule still calls open (review/triage_status.triage_status: the one definition the gate, the return scan and
+    the triage windows share; a pellet a person answered is not open), and whose named reach is one of the segment's detected reaches:
+      * outcomes file, that segment: ``outcome`` = the call ("displaced" is written as displaced_sa: the chain's displaced means in the scoring area or not
+        retrieved, and the tool never needs to call displaced-outside), ``flagged_for_review`` false, ``stage`` = the layer, and a ``trial_layer`` block: the
+        deciding steps in the chain's words, the reach, and everything the segment said before (outcome, stage, flag, reason, frames);
+      * assignments file, that segment's reaches: the named reach ``causal_<outcome>`` / ``is_causal``, every other reach of the segment "miss"; for an
+        untouched call every reach of the segment is a miss.
+    The interaction frame is kept only when it lies inside the named reach; otherwise it is empty (the chain names a reach, not a frame; an invented frame
+    would be read downstream as a fact).
+    Both files carry the label ``trial_layer: true`` with the layer's name, version and the chain's hash, and ``trial_layer_run`` (the outcomes file) lists every
+    open pellet the layer left with a person and why.
+
+WHAT IS NEVER WRITTEN
+    A review record. A segment a person answered, or that is not open. A segment whose file says a person checked it. Anything for a pellet the chain left open:
+    its records stay byte for byte what today's steps wrote.
+
+THE FILES REPLACED ARE KEPT FIRST (review/hand_cuts.archive_dir_for, ``outcomes_before_trial_layer_<time>``); when the copy cannot be kept nothing is written.
+
+ASCII-only text.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from . import LAYER_NAME, LAYER_VERSION, TRIAL_KEY
+
+logger = logging.getLogger(__name__)
+
+OUTCOME_WRITTEN = {"untouched": "untouched", "displaced": "displaced_sa", "retrieved": "retrieved"}
+STAGE_LABEL = "trial_layer_%s" % LAYER_NAME
+ARCHIVE_KIND = "outcomes_before_trial_layer"
+_KEPT_FIELDS = ("outcome", "stage", "flagged_for_review", "flag_reason", "interaction_frame", "outcome_known_frame")
+
+
+def _read(path: Path) -> dict:
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError("%s is not a record" % Path(path).name)
+    return doc
+
+
+def _paths(folder: Path, video_id: str):
+    return (folder / ("%s_segments.json" % video_id), folder / ("%s_pellet_outcomes.json" % video_id),
+            folder / ("%s_reach_assignments.json" % video_id))
+
+
+def _bounds(seg_doc: dict) -> List[int]:
+    return [int(b) if not isinstance(b, dict) else int(b.get("frame", 0)) for b in (seg_doc.get("boundaries") or [])]
+
+
+def segment_of(pellet_id: str, video_id: str, bounds: List[int]) -> Optional[int]:
+    """The segment number of a chain pellet id (``<video>|<first frame of the segment>``) on these cuts, or None when no segment starts there."""
+    vid, _, frame = pellet_id.partition("|")
+    if vid != video_id or not frame.lstrip("-").isdigit():
+        return None
+    try:
+        n = bounds.index(int(frame)) + 1
+    except ValueError:
+        return None
+    return n if n <= len(bounds) - 1 else None
+
+
+def _keep_copies(files: List[Path], seg_path: Path, archive_dir=None) -> Path:
+    from mousereach.review.hand_cuts import archive_dir_for
+    dest = Path(archive_dir) if archive_dir is not None else archive_dir_for(seg_path, kind=ARCHIVE_KIND)
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        shutil.copy2(f, dest / f.name)
+        if (dest / f.name).stat().st_size != f.stat().st_size:
+            raise OSError("the copy of %s is not the same size" % f.name)
+    return dest
+
+
+def _set_reaches(assign_doc: dict, seg_num: int, outcome: str, reach) -> bool:
+    """Label the reaches of ``seg_num`` for a layer decision. False (nothing changed) when a touched outcome's reach is not one of the segment's reaches."""
+    mine = [r for r in (assign_doc.get("reaches") or []) if isinstance(r, dict) and r.get("segment_num") == seg_num and not r.get("before_first_cut")]
+    causal = None
+    if outcome != "untouched":
+        hits = [r for r in mine if reach is not None and (r.get("start_frame"), r.get("end_frame")) == (int(reach[0]), int(reach[1]))]
+        if len(hits) != 1:
+            return False
+        causal = hits[0]
+    for r in mine:
+        is_c = r is causal
+        r["label"] = ("causal_%s" % outcome) if is_c else "miss"
+        r["is_causal"] = bool(is_c)
+        r["segment_outcome"] = outcome
+        ifr = r.get("segment_ifr")
+        if causal is None or ifr is None or not (int(causal["start_frame"]) <= int(ifr) <= int(causal["end_frame"])):
+            r["segment_ifr"] = None
+        r.pop("triage_reason", None)
+        r[TRIAL_KEY] = True
+    return True
+
+
+def _label(doc: dict, chain_sha256: str = "") -> None:
+    doc[TRIAL_KEY] = True
+    doc["trial_layer_name"] = LAYER_NAME
+    doc["trial_layer_version"] = LAYER_VERSION
+    if chain_sha256:
+        doc["trial_layer_chain_sha256"] = chain_sha256
+
+
+def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> dict:
+    """Write the chain's freed pellets (``result`` of runner.run_chain) into the video's files in ``folder``. Returns ``{"n_open", "decided": [...],
+    "left": [...], "kept_in"}``: one dict per open pellet with ``segment_num``, ``pellet_id`` and, decided, ``outcome`` / ``reach`` / ``deciding_step``, or,
+    left, ``reason``. Raises when a file cannot be read, kept or written; the outcomes file is written last-but-one and is the record (reapply_reaches finishes
+    an interrupted write)."""
+    from mousereach.pipeline.fsutil import write_json_atomic
+    from mousereach.review.triage_status import triage_status
+    folder = Path(folder)
+    seg_path, out_path, asg_path = _paths(folder, video_id)
+    seg_doc, out_doc, asg_doc = _read(seg_path), _read(out_path), _read(asg_path)
+    bounds = _bounds(seg_doc)
+    open_now = {int(n) for n in triage_status(folder, video_id).unresolved}
+    by_seg: Dict[int, dict] = {}
+    stray: List[dict] = []
+    for pid, row in (result.get("rows") or {}).items():
+        n = segment_of(pid, video_id, bounds)
+        if n is None:
+            stray.append({"pellet_id": pid, "reason": "the chain's pellet is not a segment of these cuts"})
+        else:
+            by_seg[n] = row
+    segs = {int(s["segment_num"]): s for s in (out_doc.get("segments") or []) if isinstance(s, dict) and s.get("segment_num") is not None}
+    decided: List[dict] = []
+    left: List[dict] = []
+    for n in sorted(open_now):
+        row = by_seg.get(n)
+        pid = "%s|%s" % (video_id, bounds[n - 1]) if 1 <= n <= len(bounds) - 1 else "%s|seg%d" % (video_id, n)
+        rec = {"segment_num": n, "pellet_id": pid}
+        seg = segs.get(n)
+        if row is None:
+            left.append(dict(rec, reason="the chain gave no row for it"))
+        elif row.get("state") != "freed":
+            left.append(dict(rec, reason=str(row.get("state") or "not decided").replace("person: ", "")))
+        elif row.get("outcome") not in OUTCOME_WRITTEN:
+            left.append(dict(rec, reason="the chain's call (%s) is not an outcome" % row.get("outcome")))
+        elif seg is None:
+            left.append(dict(rec, reason="the outcomes file has no record of the segment"))
+        elif any(seg.get(k) for k in ("human_verified", "human_corrected", "triage_cleared")):
+            left.append(dict(rec, reason="a person's check is saved on the segment"))
+        else:
+            outcome = OUTCOME_WRITTEN[row["outcome"]]
+            reach = row.get("reach") if outcome != "untouched" else None
+            if not _set_reaches(json.loads(json.dumps(asg_doc)), n, outcome, reach):       # asked on a copy: nothing changes unless every part can
+                left.append(dict(rec, reason="the reach the chain names (%s) is not one of the segment's detected reaches" % (reach,)))
+                continue
+            decided.append(dict(rec, outcome=outcome, reach=list(reach) if reach else None, deciding_step=row.get("deciding_step") or ""))
+    summary = {"n_open": len(open_now), "decided": decided, "left": left + stray, "kept_in": None}
+    run_note = {"layer": LAYER_NAME, "version": LAYER_VERSION, "ran_at": datetime.now().isoformat(timespec="seconds"),
+                "open_pellets": len(open_now), "decided": len(decided),
+                "left_with_a_person": [{"segment_num": x.get("segment_num"), "reason": x["reason"]} for x in left]}
+    if not decided:
+        return summary                      # nothing to write: the files stay byte for byte as they were
+    summary["kept_in"] = str(_keep_copies([out_path, asg_path], seg_path, archive_dir))
+    for d in decided:
+        seg = segs[d["segment_num"]]
+        before = {k: seg.get(k) for k in _KEPT_FIELDS if k in seg}
+        seg["outcome"] = d["outcome"]
+        seg["flagged_for_review"] = False
+        seg.pop("flag_reason", None)
+        seg["stage"] = STAGE_LABEL
+        ifr = seg.get("interaction_frame")
+        if d["reach"] is None or ifr is None or not (d["reach"][0] <= int(ifr) <= d["reach"][1]):
+            seg["interaction_frame"] = None
+        seg[TRIAL_KEY] = {"decided_by": d["deciding_step"], "reach": d["reach"], "before": before}
+    _label(out_doc, result.get("chain_sha256") or "")
+    out_doc["trial_layer_run"] = run_note
+    write_json_atomic(out_path, out_doc, indent=2)
+    reapply_reaches(folder, video_id)
+    return summary
+
+
+def reapply_reaches(folder, video_id: str) -> int:
+    """Put the layer's reach decisions, as the outcomes file records them, on the assignments file. Returns the number of segments set. 0 and no write when the
+    outcomes file carries no layer decision or the assignments file already agrees. Called after every pass of the assignment step (which writes the file anew
+    from the outcomes file and would otherwise name its own reach, or none, for a pellet the layer decided)."""
+    from mousereach.pipeline.fsutil import write_json_atomic
+    folder = Path(folder)
+    _seg_path, out_path, asg_path = _paths(folder, video_id)
+    if not out_path.is_file() or not asg_path.is_file():
+        return 0
+    out_doc = _read(out_path)
+    if out_doc.get(TRIAL_KEY) is not True:
+        return 0
+    asg_doc = _read(asg_path)
+    before = json.dumps(asg_doc, sort_keys=True)
+    n = 0
+    for seg in out_doc.get("segments") or []:
+        block = seg.get(TRIAL_KEY) if isinstance(seg, dict) else None
+        if not isinstance(block, dict) or seg.get("stage") != STAGE_LABEL:
+            continue
+        if _set_reaches(asg_doc, int(seg["segment_num"]), seg.get("outcome"), block.get("reach")):
+            n += 1
+        else:
+            logger.warning("%s: segment %s: the trial layer's reach %s is no longer one of its reaches; the assignment step's own call stands",
+                           video_id, seg.get("segment_num"), block.get("reach"))
+    if n:
+        _label(asg_doc, out_doc.get("trial_layer_chain_sha256") or "")
+    if json.dumps(asg_doc, sort_keys=True) != before:
+        write_json_atomic(asg_path, asg_doc, indent=2)
+    return n
