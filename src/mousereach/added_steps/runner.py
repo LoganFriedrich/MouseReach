@@ -391,7 +391,7 @@ def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
     t0 = time.time()
     limit = float(cfg.get("time_limit_s") or DEFAULT_TIME_LIMIT_S)
     root = Path(cfg.get("run_root") or tempfile.gettempdir())
-    run = root / ("added_steps_%s_%s" % (video_id, datetime.now().strftime("%Y%m%dT%H%M%S")))
+    run = root / ("added_steps_%s_%s" % (video_id, datetime.now().strftime("%Y%m%dT%H%M%S_%f")))
     ep, q, outd = run / "ep", run / "q", run / "out"
     for d in (ep / "logs", ep / "trackb" / "logs", outd):
         d.mkdir(parents=True, exist_ok=True)
