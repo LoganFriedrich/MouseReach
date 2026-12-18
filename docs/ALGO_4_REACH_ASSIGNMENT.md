@@ -320,10 +320,40 @@ replace a filed file. See docs/PIPELINE_AS_BUILT.md, "filed is final".
 
 ## added steps name the causal reach of pellets sent to a person (2.2.0)
 
-From version 2.2.0 the causal reach assignment algorithm ends with added steps (`mousereach/added_steps`), run after this step's own pass. For a
-segment they decide, the reach they name (always one of the segment's detected reaches, by identical start and end frame) becomes `causal_<outcome>`
-with `is_causal` true and every other reach of the segment `miss`; for an untouched call every reach of the segment is `miss`. `segment_outcome`
-follows, `triage_reason` is dropped, `segment_ifr` is kept only inside the named reach, and each such reach record and the file carry
-`added_steps: true`. Which steps named the reach is recorded in the outcomes file (the segment's `added_steps` block, `reach_decided_by`), so when
-this step runs again for the video (a return from triage resumes here) the reaches are put back on the new file
-(`added_steps/apply.py: reapply_reaches`). See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.
+From version 2.2.0 the causal reach assignment algorithm ends with added steps (`mousereach/added_steps`), run after this step's own pass, for every
+segment the tool still calls open for a person.
+
+**The reach steps and what each names** (names as recorded in the outcomes file):
+
+| step | names | from |
+|---|---|---|
+| `chain` | one detected reach | the picture readings around the departure bracket (calls made on lost footing are withdrawn) |
+| `forest_v3` | one detected reach, or "untouched" | a fitted chooser over the segment's candidate reaches |
+| `segstart_v3b` | one detected reach | a departure at the very start of the segment |
+| `arrival_v2` | one detected reach | where and when the pellet arrives after the reach |
+
+The reach is settled only when at least one step names a reach and all that do name the same one (identical start and end frame), and the outcome is
+settled (docs/ALGO_3_OUTCOME_CASCADE.md). **It stays with a person** when the steps name different reaches or none (reach open), when the outcome is
+open, when the named reach is not one of the segment's detected reaches, and always when a person has answered the pellet.
+
+**What is written**: the named reach becomes `causal_<outcome>` with `is_causal` true and every other reach of the segment `miss`; for an untouched
+call every reach of the segment is `miss`. `segment_outcome` follows, `triage_reason` is dropped, `segment_ifr` is kept only inside the named reach,
+and each such reach record and the file carry `added_steps: true`. Which steps named the reach is recorded in the outcomes file (the segment's
+`added_steps` block, `reach_decided_by`), so when this step runs again for the video (a return from triage resumes here) the reaches are put back on
+the new file (`added_steps/apply.py: reapply_reaches`).
+
+**Where the chain lives, the switch, the fallback**: as for the outcome steps (docs/ALGO_3_OUTCOME_CASCADE.md): the lab settings' section
+`added_steps`, hash lists verified before each run, `run_in_normal_processing` on unless false; when the chain cannot run this file is exactly this
+step's own. The previous algorithm is the tagged commit before this version; filed videos are not re-run by the version change.
+
+**Record of the previous version against this one** (unknown = sent to a person; counted by the lab on its own videos, figures and counts archived
+in the `progress_report/history` folder of the lab's algorithm-improvement workspace):
+
+| set | sent to a person before | settled by the added steps | differ from the person |
+|---|---|---|---|
+| 600-video sample (every pellet) | 1,002 | 452 (550 still sent) | 0 with the owner's rulings |
+| sealed test set of two newer projects (308 videos, 55,669 reaches) | 986 | 426 | 12 pellets = 19 reaches, 0.034% of all reaches |
+| test on the older project's videos | 400 | 188 | 0 |
+| the older project's open triage queue, first 1,120 videos | 5,089 | 1,699 | not scored (no answers) |
+
+See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.

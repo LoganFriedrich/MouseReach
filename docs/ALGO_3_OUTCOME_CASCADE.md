@@ -429,13 +429,46 @@ replace a filed file. See docs/PIPELINE_AS_BUILT.md, "filed is final".
 
 ## added steps decide pellets the cascade sent to a person (6.2.0)
 
-From version 6.2.0 the pellet outcome algorithm ends with added steps (`mousereach/added_steps`): after reach assignment a frozen chain of checks looks
-at every segment the tool still calls open for a person and decides it or leaves it. A decided segment reads: `outcome` = `untouched`, `displaced_sa`
-or `retrieved`; `flagged_for_review` false and no `flag_reason`; `stage` = `added_steps:<the outcome steps that decided, joined by +>`;
-`interaction_frame` kept only when it lies inside the reach named for the pellet, else empty; and an `added_steps` block with `outcome_decided_by`
-(`algorithm`: pellet outcome algorithm, `steps`), `reach_decided_by` (`algorithm`: causal reach assignment algorithm, `steps`; empty for untouched),
-`reach` (start and end frame) and `before` (the outcome, stage, flag, reason and frames the cascade wrote). The file carries `added_steps_run`: the
-chain's name and hash, when it ran, how many pellets were open, how many were decided, and why each other one stays with a person; that record also
-tells the pipeline the steps had their turn on this file. A segment the steps do not decide is left as the cascade wrote it. When the chain cannot run
-the file is exactly the cascade's. A later run of the cascade writes a new file and the steps run on it again. See docs/PIPELINE_AS_BUILT.md, the
-paragraph on the added steps.
+From version 6.2.0 the pellet outcome algorithm ends with added steps (`mousereach/added_steps`). After reach assignment a frozen chain of checks
+looks at every segment the tool still calls open for a person (`review/triage_status.py`) and settles it or leaves it.
+
+**The outcome steps and what each decides** (names as recorded in the file):
+
+| step | says | from |
+|---|---|---|
+| `today` | the cascade's own outcome | only where the assignment step, not the cascade, sent the pellet, and the cascade's stage was stage 8 |
+| `incell_v1` | displaced | a pellet-like object seen resting in the cell after the departure (stored pictures; several measures, in cell if any says so) |
+| `gone_v2` | retrieved | nothing pellet-like left anywhere on the tray after the departure (with the later refusals of gone_v3) |
+| `segstart_v3b` | displaced or retrieved | the pellet point and the picture at the segment's end; a "retrieved" stands only when the wide picture shows no new resting object |
+| `U1b` | untouched | every sign of a miss |
+| `forest_v3` | untouched | the reach chooser found no reach that moved the pellet |
+
+A pellet's outcome is settled only when every step that speaks names the same class (untouched / displaced / retrieved) and, for a touched class, the
+reach steps name one reach (docs/ALGO_4_REACH_ASSIGNMENT.md). **It stays with a person** when the steps disagree or none speaks (outcome open), when no
+reach is agreed (reach open), when the cascade flagged it for a hand-score (bench) disagreement or it was reopened by rule, when a step could not run
+for the video, and always when a person has answered it (it is then not open and not looked at).
+
+**What a settled segment reads**: `outcome` = `untouched`, `displaced_sa` or `retrieved`; `flagged_for_review` false and no `flag_reason`; `stage` =
+`added_steps:<the outcome steps, joined by +>`; `interaction_frame` kept only when it lies inside the named reach, else empty; and an `added_steps`
+block with `outcome_decided_by` (`algorithm`: pellet outcome algorithm, `steps`), `reach_decided_by` (`algorithm`: causal reach assignment algorithm,
+`steps`; empty for untouched), `reach` and `before` (what the cascade wrote). The file carries `added_steps_run`: the chain's name and hash, where the
+calls came from (`calls`: computed, or precomputed with folder, batch and table hashes), when, how many pellets were open, how many were settled, and
+why each other one stays with a person. A segment the steps do not settle is left as the cascade wrote it.
+
+**Where the chain lives.** Not in the package: the lab settings' section `added_steps` names its folder (`chain_dir`), its hash list (`hash_file`) and
+further hash lists for the inputs it reads elsewhere (`extra_hash_files`); every listed file is verified before each run. **The switch**:
+`added_steps.run_in_normal_processing` (on unless false). **The fallback**: when the chain cannot run nothing is written, the reason is logged as the
+`added_steps` step, and the file is exactly the cascade's; the steps are tried again at the video's next pass. The previous algorithm is the tagged
+commit before this version; filed videos are not re-run by the version change.
+
+**Record of the previous version against this one** (unknown = sent to a person; counted by the lab on its own videos, figures and counts archived
+in the `progress_report/history` folder of the lab's algorithm-improvement workspace):
+
+| set | sent to a person before | settled by the added steps | differ from the person |
+|---|---|---|---|
+| 600-video sample (every pellet) | 1,002 | 452 (550 still sent) | 0 with the owner's rulings |
+| sealed test set of two newer projects (308 videos, 55,669 reaches) | 986 | 426 | 12 pellets = 19 reaches, 0.034% of all reaches |
+| test on the older project's videos | 400 | 188 | 0 |
+| the older project's open triage queue, first 1,120 videos | 5,089 | 1,699 | not scored (no answers) |
+
+See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.
