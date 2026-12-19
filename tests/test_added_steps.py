@@ -608,3 +608,32 @@ def test_the_picture_cut_of_track_b_without_a_pellet_gives_its_stages_empty_tabl
     stages = (("tb_pellets", "py", ["score.py", "cut"], {"PELLETS": "%s|100\n" % S}),) + stages[1:]
     with pytest.raises(runner.StepsUnavailable, match=r"stage tb_chain of the chain ended with error 9"):
         runner.run_chain(video, S, cfg, stages=stages)                                  # a pellet to cut: the stage is run, and its failure counts
+
+
+def test_a_pose_table_without_position_columns_is_completed_and_the_picture_stage_run_again(video, tmp_path):
+    """one pellet without a confident pose point: the chain's pose table has no position columns and a later step ends with an error on them; a batch has
+    the columns (empty for that pellet). The runner gives the table the empty columns and runs the stage again; the same error twice is a failed stage"""
+    cfg = _fake_chain(tmp_path, SCORE)
+    cmd = tmp_path / "chain" / "tb.cmd"
+    pose = r"%PROD_EP%\trackb\chain_out\pose.csv"
+    cmd.write_text("@echo off\r\n"
+                   'if exist "%s" ( findstr /c:pose_x "%s" >nul && exit /b 0 )\r\n' % (pose, pose)
+                   + 'mkdir "%PROD_EP%\\trackb\\chain_out" 2>nul\r\n'
+                   + 'echo pellet_id,pose_n,pose_hi_frac> "' + pose + '"\r\n'
+                   + 'echo x^|1,3,0.0>> "' + pose + '"\r\n'
+                   + "echo AttributeError: 'Pandas' object has no attribute 'pose_x'\r\n" + "exit /b 1\r\n", encoding="utf-8")
+    cut = ("import os\nos.makedirs(os.path.join(os.environ['PROD_EP'], 'trackb'), exist_ok=True)\n"
+           "open(os.path.join(os.environ['PROD_EP'], 'trackb', 'pellets.txt'), 'w').write('x|1\\n')\n")
+    (tmp_path / "chain" / "cut.py").write_text(cut, encoding="utf-8")
+    import hashlib as h
+    with open(tmp_path / "chain" / "FROZEN_fake_prod3.sha256", "a", encoding="utf-8") as f:
+        for n in ("cut.py", "tb.cmd"):
+            f.write("%s  %s\n" % (h.sha256((tmp_path / "chain" / n).read_bytes()).hexdigest(), tmp_path / "chain" / n))
+    stages = (("tb_pellets", "py", ["cut.py"], {}), ("tb_chain", "cmd_trackb", [".\\tb.cmd"], {}), ("score_calls_prod", "score", ["score.py"], {}))
+    assert runner.run_chain(video, S, cfg, stages=stages)["rows"]
+    cmd.write_text(cmd.read_text(encoding="utf-8").replace("findstr /c:pose_x", "findstr /c:never_there"), encoding="utf-8")
+    with open(tmp_path / "chain" / "FROZEN_fake_prod3.sha256", "w", encoding="utf-8") as f:
+        for n in ("score.py", "cut.py", "tb.cmd"):
+            f.write("%s  %s\n" % (h.sha256((tmp_path / "chain" / n).read_bytes()).hexdigest(), tmp_path / "chain" / n))
+    with pytest.raises(runner.StepsUnavailable, match=r"stage tb_chain of the chain ended with error 1"):
+        runner.run_chain(video, S, dict(cfg, attempts=1), stages=stages)

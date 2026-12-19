@@ -365,6 +365,34 @@ def _trackb_without_pellets(ep: Path, outd_tb: Path, name: str) -> bool:
     return True
 
 
+POSE_COLUMNS = ("pose_x", "pose_y", "pose_spread", "pose_d_pillar")
+
+
+def _trackb_pose_columns(ep: Path, log: Path) -> bool:
+    """True, and the pose table given its position columns (empty for every pellet), when the track-B stage failed ONLY because that table lacks them.
+
+    WHY: the chain's pose step writes ``pose_x, pose_y, pose_spread, pose_d_pillar`` only for a pellet whose pose point was confident; the table has the columns only when
+    at least one pellet of the run had such a point, and a later step of the chain reads them for every pellet. A batch of a hundred videos always has one;
+    one video with a single pellet often has none, and the step then ends with an error on the missing column. In a batch the pellet without a confident
+    point has an empty value in those columns, which is what is written here: the step's reading of the pellet is the same, and no file of the chain is
+    changed (the chain's stage is run again and skips what it already wrote)."""
+    pose = Path(_fill("{O}", ep, RUN_TAG)) / "pose.csv"
+    try:
+        if not any("pose_x" in l for l in log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]):
+            return False
+        import pandas as pd
+        table = pd.read_csv(pose)
+    except Exception:
+        return False
+    missing = [c for c in POSE_COLUMNS if c not in table.columns]
+    if not missing or "pellet_id" not in table.columns:
+        return False
+    for c in missing:
+        table[c] = float("nan")
+    table.to_csv(pose, index=False)
+    return True
+
+
 def _measure_columns(ep: Path) -> None:
     """A measure table with the columns ``pellet_id, stop, tracks`` and no row, given to the chain's ssret stage beside the run's own measure table (the stage
     takes a comma list and joins the tables).
@@ -516,6 +544,9 @@ def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
                 continue
             cmd = _command({"py_table": "py", "py_footing": "py", "py_features": "py", "py_trackb": "py", "py_forest": "py", "cmd_trackb": "cmd"}.get(how, how), [_fill(a, ep, RUN_TAG) for a in args], cfg, chain, launcher=bool(replaced))
             code = _run_stage(cmd, stage_env, chain, ep / "logs" / (name + ".log"), limit - (time.time() - t0))
+            if code != 0 and how == "cmd_trackb" and _trackb_pose_columns(ep, ep / "logs" / (name + ".log")):
+                logger.info("%s: the pose table of the track-B picture step lacked its position columns (no confident pose point); given empty ones, the stage is run again", video_id)
+                code = _run_stage(cmd, stage_env, chain, ep / "logs" / (name + ".log"), limit - (time.time() - t0))
             if code != 0 and how == "py_footing" and _footing_without_calls(ep):
                 logger.info("%s: the bracket chain named no reach; the footing stage has nothing to check (empty table written)", video_id)
                 continue
