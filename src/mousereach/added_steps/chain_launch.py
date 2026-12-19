@@ -37,8 +37,15 @@ def install(replace):
     def swap(p):
         return table.get(_norm(p), p) if isinstance(p, (str, bytes, os.PathLike)) else p
 
-    def opened(file, *a, **k):
-        return real_open(swap(file), *a, **k)
+    class Opened:
+        """WHY a callable object and not a function: pathlib (Python 3.10) keeps ``io.open`` as an attribute of its accessor class, and it
+        does so when pandas first imports it -- which happens below, after io.open is replaced. A plain function there is bound to the
+        accessor, so every Path.read_text / Path.open of the script then fails with "open() argument 'mode' must be str, not
+        WindowsPath". An instance with __call__ is never bound."""
+
+        def __call__(self, file, *a, **k):
+            return real_open(swap(file), *a, **k)
+    opened = Opened()
     builtins.open = opened
     io.open = opened
     try:

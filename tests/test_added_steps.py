@@ -648,3 +648,25 @@ def test_a_pellet_with_an_open_are_you_sure_is_never_decided_by_the_steps(video,
     summ = apply.write_decisions(video, S, _result(f100=FREED_1, f1900=OPEN_2))
     assert summ["decided"] == [] and [x["segment_num"] for x in summ["left"]] == [1, 2]
     assert summ["left"][0]["kind"] == "not sure" and "still open" in summ["left"][0]["reason"]
+
+
+def test_the_launcher_that_redirects_the_chains_reads_leaves_path_reads_working(tmp_path):
+    """a video named in one of the chain's own lists runs its stages through chain_launch.py, which replaces io.open; a plain function there was bound to
+    pathlib's accessor and every Path.read_text of the stage failed ("open() argument 'mode' must be str, not WindowsPath"): the chain then gave no row.
+    With a redirect set, open() and Path reads both work, and a listed file is served from its copy."""
+    import subprocess
+    listed, copy = tmp_path / "listed.txt", tmp_path / "copy.txt"
+    listed.write_text("original", encoding="utf-8")
+    copy.write_text("copy", encoding="utf-8")
+    other = tmp_path / "other.txt"
+    other.write_text("other", encoding="utf-8")
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text(json.dumps({"replace": {str(listed): str(copy)}}), encoding="utf-8")
+    script = tmp_path / "stage.py"
+    script.write_text("from pathlib import Path\nimport sys\nL, O = sys.argv[1], sys.argv[2]\n"
+                      "print(open(L).read(), Path(L).read_text(encoding='utf-8'), open(O).read(), Path(O).read_text(encoding='utf-8'))\n", encoding="utf-8")
+    launcher = runner.Path(runner.__file__).with_name("chain_launch.py")
+    done = subprocess.run([sys.executable, "-I", str(launcher), str(script), str(listed), str(other)], capture_output=True, text=True,
+                          env={**__import__("os").environ, "ADDED_STEPS_OVERLAY": str(overlay)})
+    assert done.returncode == 0, done.stderr[-800:]
+    assert done.stdout.split() == ["copy", "copy", "other", "other"]
