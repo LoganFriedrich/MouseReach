@@ -223,3 +223,98 @@ def test_a_chain_that_is_not_set_up_sends_no_video_at_all(queues, monkeypatch):
     monkeypatch.setattr(rr, "_steps_preflight", lambda: "1 of the 164 files of the hash list differ from it")
     out = rr.rerun_from_segmentation([V], added_steps=True)
     assert out[0]["did"] == "not sent" and "hash list" in out[0]["said"] and _files(b) == before
+
+
+# ---------------------------------------------------------------- a person's boundaries and a person's work go through the new-steps-only entry
+
+def _persons_cuts(bundle, how="human", stem=V):
+    doc = {"overall_confidence": 1.0, "boundaries": []}
+    doc.update({"boundary_source": "human"} if how == "human" else {"cuts_confirmed": {"by": "tester", "at": "2026-12-01T10:00:00", "note": "uneven cadence"}})
+    (bundle / ("%s_segments.json" % stem)).write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _open_recheck(bundle, stem=V):
+    (bundle / ("%s_causal_review.json" % stem)).write_text(json.dumps({"segments": [
+        {"segment_num": 3, "segment_span": {"start": 100, "end": 199}, "answers": {"reviewed": False, "recheck": {"asked_at": "2026-12-01T10:00:00"}}}]}),
+        encoding="utf-8")
+
+
+@pytest.mark.parametrize("how", ["human", "confirmed"])
+def test_a_video_whose_boundaries_a_person_set_or_confirmed_runs_the_added_steps_only_and_is_not_cut_again(queues, monkeypatch, how):
+    env = queues
+    seen = _seen(env, monkeypatch)
+    b = triage_bundle(env, answered=False)
+    _persons_cuts(b, how)
+    _row(env, V, "triage")
+    out = rr.rerun_from_segmentation([V], added_steps=True)
+    assert out[0]["did"] == "taken back and run by hand" and out[0]["entry"] == rr.ENTRY_STEPS, out
+    assert seen == {"resume": "checks", "seg_marker": False, "steps_marker": True}
+
+
+def test_the_plain_command_still_refuses_a_persons_cuts(queues):
+    env = queues
+    b = triage_bundle(env, answered=False)
+    _persons_cuts(b)
+    _row(env, V, "triage")
+    before = _files(b)
+    out = rr.rerun_from_segmentation([V])
+    assert out[0]["did"] == "refused" and "holds a person's work" in out[0]["said"] and _files(b) == before
+
+
+def test_a_persons_mark_in_the_files_does_not_refuse_the_new_steps_only_entry_but_does_the_from_segmentation_entry(queues, monkeypatch):
+    env = queues
+    seen = _seen(env, monkeypatch)
+    b = triage_bundle(env, answered=False)
+    _trial_cut(b)
+    outc = b / ("%s_pellet_outcomes.json" % V)
+    outc.write_text(json.dumps({"segments": [{"segment_num": 3, "outcome": "retrieved", "human_verified": True}]}), encoding="utf-8")
+    _row(env, V, "triage")
+    out = rr.rerun_from_segmentation([V], preview=False, added_steps=True)
+    assert out[0]["entry"] == rr.ENTRY_STEPS and out[0]["did"].startswith("taken back"), out
+    assert "human_verified" in (env["roots"]["PROCESSING"] / ("%s_pellet_outcomes.json" % V)).read_text(encoding="utf-8")      # the person's mark travels as it was
+    # neither the trial's nor a person's cuts: the from-segmentation entry would replace the mark, so it refuses as before
+    env2_b = triage_bundle(env, stem="20200101_ABC9902_P1", answered=False)
+    (env2_b / "20200101_ABC9902_P1_pellet_outcomes.json").write_text(outc.read_text(encoding="utf-8") if outc.exists() else
+                                                                      json.dumps({"segments": [{"segment_num": 3, "human_verified": True}]}), encoding="utf-8")
+    _row(env, "20200101_ABC9902_P1", "triage")
+    out = rr.rerun_from_segmentation(["20200101_ABC9902_P1"], added_steps=True)
+    assert out[0]["did"] == "refused" and "holds a person's work" in out[0]["said"], out
+
+
+def test_an_open_are_you_sure_refuses_the_re_cut_but_not_the_new_steps_only_entry(queues, monkeypatch):
+    env = queues
+    seen = _seen(env, monkeypatch)
+    b = triage_bundle(env, answered=False)
+    _trial_cut(b)
+    _open_recheck(b)
+    _row(env, V, "triage")
+    out = rr.rerun_from_segmentation([V])
+    assert out[0]["did"] == "refused" and "are you sure" in out[0]["said"], out                   # the plain command, as it was
+    _persons_cuts(b)
+    out = rr.rerun_from_segmentation([V], added_steps=True)
+    assert out[0]["entry"] == rr.ENTRY_STEPS and out[0]["did"].startswith("taken back"), out
+
+
+def test_someone_at_work_on_the_video_still_refuses_the_new_steps_only_entry(queues, monkeypatch):
+    env = queues
+    b = triage_bundle(env, answered=False)
+    _persons_cuts(b)
+    _row(env, V, "triage")
+    from mousereach.review import review_claims
+    monkeypatch.setattr(review_claims, "holder", lambda bundle: "somepc/someone")
+    before = _files(b)
+    out = rr.rerun_from_segmentation([V], added_steps=True)
+    assert out[0]["did"] == "refused" and "open in a review window" in out[0]["said"] and _files(b) == before
+
+
+def test_preview_names_the_entry_and_why(queues):
+    env = queues
+    b = triage_bundle(env, answered=False)
+    _row(env, V, "triage")
+    for prep, entry, why in ((lambda: None, "FROM SEGMENTATION", "no person set or confirmed its boundaries"),
+                             (lambda: _trial_cut(b), "ADDED STEPS ONLY", "the trial segmenter's already"),
+                             (lambda: _persons_cuts(b, "human"), "ADDED STEPS ONLY", "set by a person"),
+                             (lambda: _persons_cuts(b, "confirmed"), "ADDED STEPS ONLY", "confirmed by a person")):
+        prep()
+        said = rr.rerun_from_segmentation([V], preview=True, added_steps=True)[0]["said"]
+        assert entry in said and why in said, said

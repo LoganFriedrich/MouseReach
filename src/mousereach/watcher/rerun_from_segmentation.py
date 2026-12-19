@@ -66,8 +66,15 @@ waiting in triage does not move by itself. With the flag every video taken back 
 run passes them after reach assignment and before the checks and the gate, whatever the settings' switch says. Where the run STARTS is read from the bundle's own segments file (entry_for):
   * cuts made by the trial segmenter already (``segmenter_trial``): the video is NOT cut again. It resumes at the checks (resume_point: 'checks'), so its cuts,
     reaches, outcomes and assignments are the ones in the bundle, and only the added steps, the checks and the gate run;
-  * any other cuts: the run of this command as it always was, from segmentation with the trial segmenter, then reach, outcome, assignment -- and then the added steps.
---preview says per video which of the two it would be. Every refusal is the same with and without the flag; a filed video is never taken (it is not in a queue).
+  * boundaries set or confirmed by a PERSON (``boundary_source: human`` or ``cuts_confirmed``): the same entry. A person's boundaries are the best there are and
+    the video must not be re-segmented; it is not cut again, and a person's answers, marks and open questions in its files stay as they are (the steps touch only
+    the pellets the tool calls open, never one a person marked, and never one on which a person's "are you sure?" is still open: apply.open_recheck_segments);
+  * neither a person's boundaries nor the trial segmenter's cuts: the run of this command as it always was, from segmentation with the trial segmenter, then
+    reach, outcome, assignment -- and then the added steps.
+--preview says per video which entry it would be and why. With the first two entries the refusal "a person's work in its files" and the refusal "its review
+still asks 'are you sure?'" do not apply (nothing is replaced and the question stays); every other refusal (someone at work on the video in a review window,
+an unreadable copy of its review, a watcher at work on it, a crystallized video) is the same with and without the flag, and the plain command without the
+flag refuses as it always did; a filed video is never taken (it is not in a queue).
 
 ASCII-only text (it is printed on Windows consoles).
 """
@@ -167,7 +174,7 @@ def _routing_record(bundle: Path, video_id: str):
     return doc, None
 
 
-def _review_records_of_a_person(bundle: Path, video_id: str):
+def _review_records_of_a_person(bundle: Path, video_id: str, rechecks_refuse: bool = True):
     """(the number of answered pellet records in every copy of the video's review -- the bundle's, the durable one, any other: causal_review_io.review_copies --,
     None) or (None, why a copy cannot be read).
 
@@ -192,7 +199,7 @@ def _review_records_of_a_person(bundle: Path, video_id: str):
     for doc in copies:
         records = (doc.get("segments") or []) if isinstance(doc, dict) else []
         answered += sum(1 for rec in records if isinstance(rec, dict) and is_answered(rec))
-    rechecks = _open_rechecks(copies)
+    rechecks = _open_rechecks(copies) if rechecks_refuse else []
     if rechecks:
         return answered, ("its review still asks \"are you sure?\" about frames %s and nobody has answered that since; open the video in the review window "
                           "of the queue it is in, answer the pellet(s) on those frames and save, then re-run it" % ", ".join(rechecks))
@@ -373,12 +380,14 @@ def _keep_reason(bundle: Path, video_id: str, routing: dict) -> Path:
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ one video
-def refusal(video_id: str, db, from_resegmentation: bool = False) -> Optional[str]:
+def refusal(video_id: str, db, from_resegmentation: bool = False, added_steps: bool = False) -> Optional[str]:
     """Why this video is not taken back, or None. Nothing is moved or written here.
 
     EVERY refusal is asked here, before the bundle leaves its queue: the video's own (crystallized, in flight, open in a window, a person's work in it) and the ones
     the chosen run makes about the machine (its role, a stop request, the one-watcher lock, the watcher database: run_one.preflight_refusal). A video refused here is
-    exactly where it was. ``from_resegmentation`` lets a video in the re-segmentation queue through when resegmentation_refusal finds nothing against it."""
+    exactly where it was. ``from_resegmentation`` lets a video in the re-segmentation queue through when resegmentation_refusal finds nothing against it.
+    ``added_steps``: a triage video whose entry is ENTRY_STEPS (entry_and_why: the trial's cuts or a person's boundaries) is not re-cut and nothing of it is replaced, so
+    neither "a person's work in its files" nor an open "are you sure?" refuses it; the claim of a review window and every other refusal stay."""
     from mousereach.watcher.db import crystallized_refusal
     from mousereach.watcher.route_cli import IN_FLIGHT_STATES
     from mousereach.watcher.review_routing import is_queue_bundle
@@ -418,12 +427,13 @@ def refusal(video_id: str, db, from_resegmentation: bool = False) -> Optional[st
     held = review_claims.holder(bundle)
     if held:
         return "%s is open in a review window (%s); close it there first" % (video_id, held)
-    work = persons_work(bundle, video_id)
+    steps_only = bool(added_steps) and entry_for(bundle, video_id) == ENTRY_STEPS and Path(bundle).parent == Path(triage_root)
+    work = [] if steps_only else persons_work(bundle, video_id)
     if work:
         return ("%s holds a person's work, which a re-run from segmentation would replace, so nothing was done (%s). Finish it from the Review Queues tab instead: the review "
                 "tools keep a person's cuts and marks." % (video_id, "; ".join(work)))
     # A copy of the review that cannot be read, or an open recheck, refuses in either queue (_review_records_of_a_person says why); answers and notes do not.
-    _answered, why = _review_records_of_a_person(bundle, video_id)
+    _answered, why = _review_records_of_a_person(bundle, video_id, rechecks_refuse=not steps_only)
     if why:
         return "%s was not taken back: %s." % (video_id, why)
     from mousereach.watcher import run_one
@@ -485,16 +495,31 @@ def _keep_copy_of_outputs(bundle: Path, video_id: str, processing_dir) -> Option
     return None
 
 
-def entry_for(bundle, video_id: str) -> str:
-    """Where a video ordered through the added outcome and reach steps starts, read from the bundle's own segments file: ENTRY_STEPS when its cuts are the trial segmenter's
-    already (``segmenter_trial``: it is not cut again), else ENTRY_SEGMENTATION (the trial segmenter cuts it first). A segments file that is missing or cannot
-    be read is not the trial's: the run starts at segmentation, where a missing file is made."""
+def entry_and_why(bundle, video_id: str):
+    """(where a video ordered through the added outcome and reach steps starts, why in words), read from the bundle's own segments file. ENTRY_STEPS when its cuts
+    are the trial segmenter's already (``segmenter_trial``) or its boundaries were set or confirmed by a person: it is not cut again and resumes at the checks.
+    Else ENTRY_SEGMENTATION (the trial segmenter cuts it first). A segments file that is missing or cannot be read is neither: the run starts at segmentation,
+    where a missing file is made."""
     from mousereach.segmentation.core.engine import TRIAL_KEY
+    from mousereach.review.causal_review_io import cuts_confirmed, segmentation_is_human
     try:
         doc = json.loads((Path(bundle) / ("%s_segments.json" % video_id)).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ENTRY_SEGMENTATION
-    return ENTRY_STEPS if isinstance(doc, dict) and doc.get(TRIAL_KEY) is True else ENTRY_SEGMENTATION
+        return ENTRY_SEGMENTATION, "its segments file is missing or cannot be read"
+    if not isinstance(doc, dict):
+        return ENTRY_SEGMENTATION, "its segments file is not a record"
+    if segmentation_is_human(doc):
+        return ENTRY_STEPS, "its boundaries were set by a person, who is never overruled by a re-cut"
+    if cuts_confirmed(doc):
+        return ENTRY_STEPS, "its boundaries were confirmed by a person, who is never overruled by a re-cut"
+    if doc.get(TRIAL_KEY) is True:
+        return ENTRY_STEPS, "its cuts are the trial segmenter's already"
+    return ENTRY_SEGMENTATION, "no person set or confirmed its boundaries and the trial segmenter has not cut it"
+
+
+def entry_for(bundle, video_id: str) -> str:
+    """The entry of entry_and_why alone."""
+    return entry_and_why(bundle, video_id)[0]
 
 
 def _write_steps_marker(bundle: Path, video_id: str, entry: str, calls_from=None) -> Path:
@@ -584,7 +609,7 @@ def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = Fal
     re-segmentation queue). None on success, else why not (nothing moved). ``added_steps``: the video also carries the added steps' marker, and one whose cuts
     are the trial segmenter's already starts at the checks instead (entry_for)."""
     from mousereach.watcher import review_return
-    why = refusal(video_id, db, from_resegmentation=from_resegmentation)
+    why = refusal(video_id, db, from_resegmentation=from_resegmentation, added_steps=added_steps)
     if why:
         return why
     bundle = _queue_bundle(video_id)
@@ -688,11 +713,13 @@ def _lot_paused(sent: List[str], lot_size: int) -> Optional[str]:
 def _preview_words(vid: str, from_deep: bool, added_steps: bool = False) -> str:
     if not from_deep and added_steps:
         from mousereach.config import Paths
-        if entry_for(Path(Paths.TRIAGE_REVIEW) / vid, vid) == ENTRY_STEPS:
-            return ("%s is in the triage queue and its cuts are the trial segmenter's already: it can be taken back to run the ADDED OUTCOME AND REACH STEPS ONLY (its "
-                    "cuts, reaches, outcomes and assignments are kept; then the checks and the gate)." % vid)
-        return ("%s is in the triage queue and the trial segmenter has not cut it yet: it can be taken back to run FROM SEGMENTATION with the trial "
-                "segmenter (then reach, outcome, assignment), THEN THE ADDED OUTCOME AND REACH STEPS, the checks and the gate." % vid)
+        entry, why = entry_and_why(Path(Paths.TRIAGE_REVIEW) / vid, vid)
+        if entry == ENTRY_STEPS:
+            return ("%s is in the triage queue and %s: entry ADDED STEPS ONLY, it is not cut again and can be taken back to run the ADDED OUTCOME AND REACH STEPS ONLY "
+                    "(its cuts, reaches, outcomes and assignments, and any person's answers, marks and open questions, are kept; the steps touch only the pellets "
+                    "the tool calls open; then the checks and the gate)." % (vid, why))
+        return ("%s is in the triage queue and %s: entry FROM SEGMENTATION, it can be taken back to run FROM SEGMENTATION with the trial "
+                "segmenter (then reach, outcome, assignment), THEN THE ADDED OUTCOME AND REACH STEPS, the checks and the gate." % (vid, why))
     if not from_deep:
         return "%s is in the triage queue and can be taken back to run from segmentation." % vid
     from mousereach.config import Paths
@@ -762,7 +789,7 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
             if stop:
                 rec.update(did="not sent", said="%s was not sent: %s" % (vid, stop))
                 continue
-            why = refusal(vid, db, from_resegmentation=from_resegmentation)
+            why = refusal(vid, db, from_resegmentation=from_resegmentation, added_steps=added_steps)
             if why:
                 rec["said"] = why
                 _say(vid, why)

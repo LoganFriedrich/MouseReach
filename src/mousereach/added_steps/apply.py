@@ -115,6 +115,28 @@ def _set_reaches(assign_doc: dict, seg_num: int, outcome: str, reach) -> bool:
     return True
 
 
+def open_recheck_segments(folder, video_id: str, bounds: List[int]) -> set:
+    """The segment numbers on which a person's "are you sure?" is still open in some copy of the video's review (nobody has answered it since). The steps
+    never decide such a pellet: a person is asking about it, and an algorithm's call must not close that question."""
+    try:
+        from mousereach.review.causal_review_io import review_copies, review_dirs, open_recheck, _span_of
+        copies = review_copies(video_id, review_dirs(video_id, folder))
+    except Exception:
+        return set()
+    n_seg, out = max(0, len(bounds) - 1), set()
+    for doc in copies:
+        for rec in (doc.get("segments") or []) if isinstance(doc, dict) else []:
+            if not open_recheck(rec):
+                continue
+            span = _span_of(rec)
+            if span is None:
+                if isinstance(rec.get("segment_num"), int):
+                    out.add(int(rec["segment_num"]))
+                continue
+            out |= {n for n in range(1, n_seg + 1) if bounds[n - 1] <= span[1] and span[0] < bounds[n]}
+    return out
+
+
 def kind_of(state) -> str:
     """NOT_SURE or COULD_NOT_RUN for a chain row's state (None: the chain gave no row). The chain says "step could not run (...)" or "sent reason
     unreadable" for a pellet none of its rules judged; every other state is a rule that held the pellet back."""
@@ -195,6 +217,7 @@ def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> di
     seg_doc, out_doc, asg_doc = _read(seg_path), _read(out_path), _read(asg_path)
     bounds = _bounds(seg_doc)
     open_now = {int(n) for n in triage_status(folder, video_id).unresolved}
+    asked = open_recheck_segments(folder, video_id, bounds)
     by_seg: Dict[int, dict] = {}
     stray: List[dict] = []
     for pid, row in (result.get("rows") or {}).items():
@@ -221,6 +244,8 @@ def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> di
             left.append(dict(rec, kind=COULD_NOT_RUN, reason="the chain's call (%s) is not an outcome" % row.get("outcome")))
         elif seg is None:
             left.append(dict(rec, kind=COULD_NOT_RUN, reason="the outcomes file has no record of the segment"))
+        elif n in asked:
+            left.append(dict(rec, kind=NOT_SURE, reason="a person's question (are you sure?) on it is still open"))
         elif any(seg.get(k) for k in ("human_verified", "human_corrected", "triage_cleared")):
             left.append(dict(rec, kind=NOT_SURE, reason="a person's check is saved on the segment"))
         else:

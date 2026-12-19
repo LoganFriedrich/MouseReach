@@ -637,3 +637,14 @@ def test_a_pose_table_without_position_columns_is_completed_and_the_picture_stag
             f.write("%s  %s\n" % (h.sha256((tmp_path / "chain" / n).read_bytes()).hexdigest(), tmp_path / "chain" / n))
     with pytest.raises(runner.StepsUnavailable, match=r"stage tb_chain of the chain ended with error 1"):
         runner.run_chain(video, S, dict(cfg, attempts=1), stages=stages)
+
+
+def test_a_pellet_with_an_open_are_you_sure_is_never_decided_by_the_steps(video, tmp_path, monkeypatch):
+    """a person's question on the pellet stays: the steps leave it (not sure), every other open pellet is decided as usual"""
+    monkeypatch.setattr(apply, "_keep_copies", lambda files, seg, archive_dir=None: tmp_path / "kept")
+    (video / ("%s_causal_review.json" % S)).write_text(json.dumps({"segments": [
+        {"segment_num": 1, "segment_span": {"start": 150, "end": 500}, "answers": {"reviewed": False, "recheck": {"asked_at": "2026-12-01T10:00:00"}}}]}),
+        encoding="utf-8")
+    summ = apply.write_decisions(video, S, _result(f100=FREED_1, f1900=OPEN_2))
+    assert summ["decided"] == [] and [x["segment_num"] for x in summ["left"]] == [1, 2]
+    assert summ["left"][0]["kind"] == "not sure" and "still open" in summ["left"][0]["reason"]
