@@ -1,6 +1,6 @@
 """The pipeline a graphics-card node runs when it also analyses (DLCOrchestrator._run_local_pipeline) treats a segmentation result the way the processing server's does:
 a step that broke is a failed row the watcher retries (never a queue entry), a video the segmenter left to a person goes whole to the re-segmentation queue, and a normal
-run asks for the current segmenter while a video carrying the re-run marker asks for the trial.
+run asks for the selected segmenter (the tray-chain one) while a video carrying the re-run marker names it.
 
 The segmentation step is replaced by a stand-in that returns a result (or the real step is run with the segmenter call recorded); the review routing is recorded, never
 run. Everything lives under tmp_path (the fixture of test_gpu_node_guards_orchestrator.py).
@@ -72,13 +72,13 @@ def real_step(node, monkeypatch):
     return node
 
 
-def test_a_normal_run_on_a_node_asks_for_the_current_segmenter(real_step):
+def test_a_normal_run_on_a_node_asks_for_the_selected_segmenter(real_step):
     assert _run(real_step) is False
-    assert real_step.seen == [None]                                   # no algorithm named: the selected one, which is the current segmenter
+    assert real_step.seen == [None]                                   # no algorithm named: the selected one, the tray-chain segmenter unless a setting says otherwise
     assert real_step.db.get_video(KID1)["state"] == "failed" and real_step.routed == []
 
 
-def test_a_node_runs_the_trial_for_a_video_that_carries_the_rerun_marker(real_step):
+def test_a_node_names_the_tray_chain_segmenter_for_a_video_that_carries_the_rerun_marker(real_step):
     (real_step.processing / ("%s%s" % (KID1, batch.RERUN_MARKER_SUFFIX))).write_text("{}", encoding="utf-8")
     assert _run(real_step) is False
     assert real_step.seen == ["tray_chain"]

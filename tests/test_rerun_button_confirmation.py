@@ -1,7 +1,7 @@
 """The Run Pipeline tab's "Re-run triage videos from segmentation..." button asks before it takes anything back.
 
 Choosing a PROJECT takes back every video of it that waits in the triage queue, so the question says how many and says plainly that each is taken back and re-cut with the
-trial segmenter; the default answer is Cancel, so pressing Enter changes nothing. Built with stand-ins for the dialogs (no window is opened) and invented project names.
+segmenter; the default answer is Cancel, so pressing Enter changes nothing. Built with stand-ins for the dialogs (no window is opened) and invented project names.
 """
 from types import SimpleNamespace
 
@@ -29,16 +29,16 @@ def _fresh_box():
 
 # ---------------------------------------------------------------- what the question says
 
-def test_a_project_question_gives_the_count_and_says_every_matching_video_is_taken_back_and_re_cut_with_the_trial_segmenter():
+def test_a_project_question_gives_the_count_and_says_every_matching_video_is_taken_back_and_re_cut_by_the_segmenter():
     text = bw.rerun_confirmation(37, "project PROJECT_A", by_project=True)
     assert "37" in text
     assert "every" in text.lower() and "triage queue" in text and "PROJECT_A" in text
-    assert "taken back" in text and "re-cut" in text and "trial segmenter" in text
+    assert "taken back" in text and "re-cut" in text and "by the segmenter" in text and "trial" not in text
 
 
-def test_a_list_question_still_gives_the_count_and_names_the_trial_segmenter():
+def test_a_list_question_still_gives_the_count_and_names_the_segmenter():
     text = bw.rerun_confirmation(3, "the list C:/x/list.txt", by_project=False)
-    assert "3" in text and "taken back" in text and "trial segmenter" in text
+    assert "3" in text and "taken back" in text and "by the segmenter" in text and "trial" not in text
     assert "every video" not in text.lower()                      # a list names its videos; it is not "every matching video"
 
 
@@ -54,7 +54,7 @@ def test_the_confirmation_offers_yes_and_cancel_and_cancel_is_the_default():
     assert ok is False                                            # the stand-in answers Cancel
     ask = _Box.asked[0]
     assert ask["buttons"] == _Box.Yes | _Box.Cancel and ask["default"] == _Box.Cancel
-    assert "5" in ask["text"] and "trial segmenter" in ask["text"] and ask["title"] == bw.RERUN_BUTTON_TEXT
+    assert "5" in ask["text"] and "by the segmenter" in ask["text"] and ask["title"] == bw.RERUN_BUTTON_TEXT
 
 
 def test_only_yes_goes_on():
@@ -83,7 +83,7 @@ def test_choosing_a_project_and_cancelling_takes_nothing_back(monkeypatch):
     taken, stub = _press(monkeypatch, "PROJECT_A", ["20990101_ABC9901_P1", "20990101_ABC9902_P1"], lambda box: box.Cancel)
     assert taken == []
     ask = _Box.asked[0]
-    assert "2 videos" in ask["text"] and "trial segmenter" in ask["text"] and "every" in ask["text"].lower()
+    assert "2 videos" in ask["text"] and "by the segmenter" in ask["text"] and "every" in ask["text"].lower()
     assert ask["default"] == qw.QMessageBox.Cancel and ask["buttons"] == qw.QMessageBox.Yes | qw.QMessageBox.Cancel
 
 

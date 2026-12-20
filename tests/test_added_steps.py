@@ -14,6 +14,7 @@ Built under tmp_path with invented ids; the chain is a stand-in (a real one is n
 """
 import hashlib
 import json
+import shutil
 import sys
 
 import pytest
@@ -386,6 +387,71 @@ def test_the_chains_inputs_outside_its_own_list_are_verified_too(video, tmp_path
     cache.unlink()                                                      # the cache the chain reads by a fixed path is gone
     with pytest.raises(runner.StepsUnavailable, match="INPUTS.sha256 differ"):
         runner.run_chain(video, S, cfg, stages=STAGES)
+
+
+def _chain_with_a_scratch_input(tmp_path):
+    """the fake chain plus one input it reads by a fixed path in a folder that can be cleaned (``scratch``), the hash list that names it and its permanent copy"""
+    cfg = _fake_chain(tmp_path, SCORE)
+    scratch, kept = tmp_path / "scratch" / "pack" / "index.bin", tmp_path / "permanent" / "pack" / "index.bin"
+    for p in (scratch, kept):
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"the frozen input")
+    extra = tmp_path / "INPUTS.sha256"
+    extra.write_text("%s  %s\n" % (hashlib.sha256(b"the frozen input").hexdigest(), scratch), encoding="utf-8")
+    return dict(cfg, extra_hash_files=[str(extra)], restore_missing_inputs={str(scratch): str(kept)}), scratch, kept
+
+
+def test_a_missing_input_of_the_chain_is_restored_from_its_permanent_copy_and_the_run_goes_on(video, tmp_path, caplog):
+    cfg, scratch, kept = _chain_with_a_scratch_input(tmp_path)
+    assert runner.restore_missing_inputs(cfg) == []                     # nothing missing: nothing done
+    shutil.rmtree(tmp_path / "scratch")                                 # the folder was cleaned
+    with caplog.at_level("WARNING", logger=runner.logger.name):
+        assert runner.run_chain(video, S, cfg, stages=STAGES)["rows"]
+        assert runner.run_chain(video, S, cfg, stages=STAGES)["rows"]   # the second run finds the file in place
+    assert scratch.read_bytes() == b"the frozen input" and kept.read_bytes() == b"the frozen input"
+    said = [r.getMessage() for r in caplog.records if "restored from the permanent copy" in r.getMessage()]
+    assert len(said) == 1 and str(scratch) in said[0]                   # one WARNING, naming the file
+    assert not [p for p in scratch.parent.iterdir() if p.name != scratch.name]      # no half-written file left beside it
+
+
+def test_a_missing_list_of_cached_videos_is_restored_before_it_is_read(video, tmp_path):
+    cfg, scratch, kept = _chain_with_a_scratch_input(tmp_path)
+    cfg["cached_video_lists"] = [str(scratch)]                          # the list the runner itself reads is among the files that can go missing
+    scratch.unlink()
+    assert runner.run_chain(video, S, cfg, stages=STAGES)["rows"]
+    assert runner.preflight(dict(cfg)) is None
+
+
+def test_a_permanent_copy_that_does_not_match_the_hash_list_restores_nothing_and_the_steps_could_not_run(video, tmp_path):
+    cfg, scratch, kept = _chain_with_a_scratch_input(tmp_path)
+    scratch.unlink()
+    kept.write_bytes(b"not the frozen input")
+    with pytest.raises(runner.StepsUnavailable, match="permanent copy .* does not match the hash list"):
+        runner.run_chain(video, S, cfg, stages=STAGES)
+    assert not scratch.exists() and not (tmp_path / "runs").exists()   # nothing restored, nothing run
+    assert "does not match the hash list" in runner.preflight(cfg)
+
+
+def test_a_missing_input_with_no_permanent_copy_or_no_recorded_hash_could_not_run_with_that_cause(video, tmp_path):
+    cfg, scratch, kept = _chain_with_a_scratch_input(tmp_path)
+    scratch.unlink()
+    kept.unlink()
+    with pytest.raises(runner.StepsUnavailable, match="permanent copy .* cannot be read"):
+        runner.run_chain(video, S, cfg, stages=STAGES)
+    kept.write_bytes(b"the frozen input")
+    with pytest.raises(runner.StepsUnavailable, match="no hash list of the settings names it"):
+        runner.run_chain(video, S, dict(cfg, extra_hash_files=[]), stages=STAGES)
+    assert not scratch.exists()
+
+
+def test_a_could_not_restore_is_recorded_on_the_video_as_could_not_run(video, tmp_path):
+    cfg, scratch, kept = _chain_with_a_scratch_input(tmp_path)
+    scratch.unlink()
+    kept.write_bytes(b"changed")
+    status = added_steps.run_step_status(video, S, cfg=cfg, run_chain=lambda folder, vid, c: runner.run_chain(folder, vid, c, stages=STAGES))
+    assert "COULD NOT RUN" in status["said"] and "does not match the hash list" in status["could_not_run"] and status["decided"] == 0
+    assert "does not match the hash list" in _docs(video)[0]["added_steps_could_not_run"]["cause"]
+    assert not added_steps.already_ran(video, S)                        # not done: tried again at the next pass
 
 
 def test_a_run_of_one_video_gives_the_ssret_stage_its_columns(tmp_path):

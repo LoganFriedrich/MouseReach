@@ -10278,13 +10278,17 @@ class ProcessingOrchestrator(BaseOrchestrator):
         _seg_out = self.processing_dir / f"{video_id}_segments.json"
         _reach_out = self.processing_dir / f"{video_id}_reaches.json"
         _outcome_out = self.processing_dir / f"{video_id}_pellet_outcomes.json"
+        # A step whose input was remade runs again: new cuts are never left
+        # under reaches, outcomes or assignments made on other cuts (a missing
+        # segments file is cut by the segmenter in use, which need not be the
+        # one that made the outputs after it).
         _run_seg = _start_idx <= 0 or not _seg_out.exists()
-        _run_reach = _start_idx <= 1 or not _reach_out.exists()
-        _run_outcome = _start_idx <= 2 or not _outcome_out.exists()
+        _run_reach = _run_seg or _start_idx <= 1 or not _reach_out.exists()
+        _run_outcome = _run_reach or _start_idx <= 2 or not _outcome_out.exists()
         # Reach assignment is its own step: a run resumed AT it (a triage
         # return of a video held at assignment) recomputes it even though the
         # outcomes are reused.
-        _run_assign = _start_idx <= _STAGE_IDX["assignment"]
+        _run_assign = _run_outcome or _start_idx <= _STAGE_IDX["assignment"]
         # A video held for its hand scores (_hand_score_precheck) is analysed
         # already; it is picked again only because the scores file changed,
         # to be checked again -- so every stage output it has is reused.
@@ -10331,15 +10335,14 @@ class ProcessingOrchestrator(BaseOrchestrator):
             _recomputed.append(stage)
 
         # --- Step 1: Segmentation ---
-        # The trial segmenter reads the video as well as the pose
-        # (segmentation/core/engine.py), and runs only for a video a person
-        # ordered re-run from segmentation (or where a setting selects it): then a
-        # Pillar tray's video is beside the pose before the step starts, fetched
-        # as the outcome step fetches it; a video this node has not got is
-        # 'unresolvable' (a file that is not here), never a step that failed or a
-        # question for a person. The current segmenter reads the pose only, so a
-        # normal run needs nothing fetched here.
-        if _run_seg and not is_outcome_free_tray(video_id) and _seg_engine.uses_trial(
+        # The segmenter reads the video as well as the pose
+        # (segmentation/core/engine.py): a Pillar tray's video is beside the
+        # pose before the step starts, fetched as the outcome step fetches it;
+        # a video this node has not got is 'unresolvable' (a file that is not
+        # here), never a step that failed or a question for a person. Only
+        # where a setting names the previous segmenter, which reads the pose
+        # alone, is nothing fetched here.
+        if _run_seg and not is_outcome_free_tray(video_id) and _seg_engine.uses_tray_chain(
                 _seg_batch.algorithm_for(self.processing_dir, video_id)):
             why = self._video_beside_pose(video_id, video_data.get('current_path'), step='segmentation')
             if why:

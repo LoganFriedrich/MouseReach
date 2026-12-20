@@ -53,7 +53,7 @@ Versions that run today (each is the version constant in the code):
 
 | Component | Version | Where it is described |
 |-----------|---------|-----------------------|
-| Segmentation | 2.2.4 (the multi-proposer segmenter; the tray-chain segmenter 3.0.0 is a trial, run only on videos a person orders re-run) | `docs/ALGO_1_SEGMENTATION.md` |
+| Segmentation | 3.0.0 (the tray-chain segmenter; the previous multi-proposer segmenter 2.2.4 is kept and runs only where a setting names it) | `docs/ALGO_1_SEGMENTATION.md` |
 | Reach Detection | 8.1.0 (v8 trained classifier) | `docs/ALGO_2_REACH_DETECTION.md` |
 | Outcome Classification | 6.1.0 (33-stage v6 cascade) | `docs/ALGO_3_OUTCOME_CASCADE.md` |
 | Reach Assignment | 2.1.0 | `docs/ALGO_4_REACH_ASSIGNMENT.md` |

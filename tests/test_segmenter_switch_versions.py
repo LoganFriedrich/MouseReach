@@ -1,5 +1,5 @@
 """The version scan leaves filed and queued videos alone, and a review return does not re-cut a video that was already segmented, whether the cuts were made by the
-current segmenter (2.2.4) or by the trial (3.0.0).
+previous segmenter (2.2.4) or by the tray-chain segmenter (3.0.0), before or after 3.0.0 became the declared version.
 
 Built under tmp_path with invented ids; the shared version index and the saved reviews are replaced as in test_version_scan_start_stage.py.
 """
@@ -17,22 +17,29 @@ from mousereach.watcher.resume_point import current_start, restored_hold_start
 SCORER = "DLC_resnet50_TestModelshuffle1_100"
 STEM = "20990101_ABC0101_P1"
 OTHER = "20990101_ABC0102_P1"
-# the declaration: the tool's segmenter version stays 2.2.4 (the trial is never declared)
+# the declaration as it stood before the tray-chain segmenter became the tool's (2.2.4); DECLARED_NOW is the one after
 DECLARED = {"segmenter": "2.2.4", "reach_detector": "8.1.0", "outcome_detector": "6.1.0", "assignment": "2.1.0", "kinematic_extractor": "2.6.0", "dlc_scorer": SCORER}
 OLD = {"segmenter": "2.2.4", "reach_detector": "8.1.0", "outcome_detector": "6.1.0", "assignment": "2.1.0", "kinematic_extractor": "2.6.0"}
+DECLARED_NOW = dict(DECLARED, segmenter="3.0.0")
 
 
-def test_the_running_code_stamps_the_current_segmenters_version_and_the_declaration_check_sees_no_drift(monkeypatch):
-    assert versions.code_stamped_versions()["segmenter"] == "2.2.4"
-    assert [d for d in versions.declaration_drift({"versions": dict(DECLARED)}) if d[0] == "segmenter"] == []
-    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")                  # the trial is never what the tool declares
-    assert versions.code_stamped_versions()["segmenter"] == "2.2.4"
+def test_the_running_code_stamps_3_0_0_and_the_declaration_check_sees_drift_until_the_file_says_so(monkeypatch):
+    assert versions.code_stamped_versions()["segmenter"] == "3.0.0"
+    assert [d for d in versions.declaration_drift({"versions": dict(DECLARED_NOW)}) if d[0] == "segmenter"] == []
+    assert [d for d in versions.declaration_drift({"versions": dict(DECLARED)}) if d[0] == "segmenter"] == [("segmenter", "2.2.4", "3.0.0")]
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "multi")                       # a machine set back to the previous segmenter does not change what the tool declares
+    assert versions.code_stamped_versions()["segmenter"] == "3.0.0"
 
 
-def test_a_trial_cut_and_an_older_cut_both_count_as_current(tmp_path):
+@pytest.mark.parametrize("declared", [DECLARED, DECLARED_NOW])
+def test_a_tray_chain_cut_and_a_2_2_4_cut_both_count_as_current_under_either_declaration(tmp_path, declared):
     man = {"pipeline_versions": dict(OLD, segmenter="3.0.0"), "dlc_model": {"dlc_scorer": SCORER}}
+    r = versions.compare_manifest_to_current(man, {"versions": declared})
+    assert r["is_current"] and r["stale_components"] == []
+    r = versions.compare_manifest_to_current({"pipeline_versions": dict(OLD), "dlc_model": {"dlc_scorer": SCORER}}, {"versions": declared})
+    assert r["is_current"] and r["stale_components"] == []     # a video cut by the previous segmenter is not outdated by the raise
     r = versions.compare_manifest_to_current(man, {"versions": DECLARED})
-    assert r["is_current"] and r["compat_used"] == ["segmenter"] and r["stale_components"] == []
+    assert r["compat_used"] == ["segmenter"]
     older = versions.compare_manifest_to_current({"pipeline_versions": dict(OLD, segmenter="2.1.3"), "dlc_model": {"dlc_scorer": SCORER}}, {"versions": DECLARED})
     assert "segmenter" in older["stale_components"]            # a version nobody declared compatible is not hidden
 
@@ -65,7 +72,7 @@ def test_a_triage_return_with_the_old_cuts_resumes_at_the_checks_and_keeps_them(
     assert current_start(d1, STEM, "checks", declared, SCORER)[0] == "segmentation"
 
 
-def test_a_new_cut_of_the_trial_is_current_too(tmp_path):
+def test_a_new_cut_of_the_tray_chain_segmenter_is_current_too(tmp_path):
     d = _folder(tmp_path, "3.0.0")
     assert current_start(d, STEM, "checks", {"versions": DECLARED}, SCORER)[0] == "checks"
 
@@ -121,6 +128,7 @@ def _filed(cohort, stem, seg_version):
 
 def test_the_scan_leaves_filed_and_queued_videos_alone_after_the_change(nas):
     root, cohort = nas
+    (root / "pipeline_versions.json").write_text(json.dumps({"versions": DECLARED_NOW}), encoding="utf-8")      # the segmenter raised to 3.0.0
     _filed(cohort, STEM, "2.2.4")                     # filed by the old segmenter
     _filed(cohort, OTHER, "2.1.3")                    # filed by one even older: not declared compatible, and still not re-run (filed is final)
     db = DB({STEM: "archived", OTHER: "archived", "20990101_ABC0103_P1": "triage", "20990101_ABC0104_P1": "deep_review", "20990101_ABC0105_P1": "processing",

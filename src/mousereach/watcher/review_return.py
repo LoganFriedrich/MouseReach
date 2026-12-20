@@ -1356,7 +1356,7 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
             # A run marker belongs to a run in Processing and is never a bundle's
             # file; one found in a bundle (an older one) is not carried back out
             # of it by an ordinary return, where it would send the video's next
-            # ordinary run to the trial. Dropped with the queue's records.
+            # ordinary run through a re-run's rules. Dropped with the queue's records.
             # (The person-started re-run puts its own marker into the bundle on
             # purpose: resume_from is set.)
             metadata.append(f)

@@ -17,11 +17,17 @@ THE CHAIN IS CALLED WHERE IT LIES. It is a folder of scripts, models and thresho
                            the video (chain_launch.py), so it reads the bundle's own files like any other video; the chain's files are untouched
     cached_video_lists     lists of videos the chain ALSO holds in its own per-video cache (its working list). The cache is read by parts of the chain
                            the runner cannot redirect, so for a video named there the steps could not run (cause recorded; the video goes on)
+    restore_missing_inputs a mapping {path the chain reads: permanent copy}. The chain reads a few small files by fixed paths in a folder that is not
+                           permanent (a session's scratch folder). Before each run a file of the mapping that is missing is put back from its permanent
+                           copy, but only when the copy's sha256 is the one a hash list of these settings records for the path the chain reads
+                           (restore_missing_inputs below); a copy that does not match, or a path no hash list names, restores nothing and the steps
+                           could not run, with that as the cause
     attempts               how often a run is tried when a stage fails or runs out of time (default 2: a locked file or a share hiccup passes)
     time_limit_s           the most one video may take (default 5400)
     keep_run_folder        true: keep the whole run folder (default: only its logs and result tables are kept)
 
 WHAT A RUN DOES
+    0. a file of ``restore_missing_inputs`` that is missing is put back from its permanent copy, verified by hash;
     1. every file of the hash list is hashed and compared: one difference and nothing runs (StepsUnavailable);
     2. a run folder is made under run_root; the video's files (video, pose, segments, reaches, outcomes, assignments, review) are COPIED into
        ``<run>/q/<video>/``, the form the chain reads a queue video in. The bundle itself is never given to the chain;
@@ -133,14 +139,13 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _verify_list(hf: Path) -> int:
-    """Hash every file a hash list names and compare. Returns how many files it names; raises StepsUnavailable naming the first that differ or are missing."""
+def _list_entries(hf: Path) -> List[tuple]:
+    """``[(sha256, path), ...]`` as a hash list names them. Raises StepsUnavailable when the list or one of its lines cannot be read."""
     try:
         lines = Path(hf).read_text(encoding="utf-8-sig").splitlines()
     except OSError as e:
         raise StepsUnavailable("the hash list %s cannot be read (%s)" % (hf, e))
-    bad: List[str] = []
-    n = 0
+    out = []
     for line in lines:
         line = line.strip()
         if not line or line.startswith("#"):
@@ -149,6 +154,69 @@ def _verify_list(hf: Path) -> int:
         name = name.strip().lstrip("*")
         if len(want) != 64 or not name:
             raise StepsUnavailable("a line of the hash list %s cannot be read (%s)" % (Path(hf).name, line[:80]))
+        out.append((want, name))
+    return out
+
+
+def _same_path(p) -> str:
+    return os.path.normcase(os.path.normpath(str(p)))
+
+
+def restore_missing_inputs(cfg: dict) -> List[str]:
+    """Put back the files of ``restore_missing_inputs`` that are missing where the chain reads them, each from its permanent copy. Returns the paths
+    restored ([] when none was missing or the settings name none).
+
+    A file is put back only when the copy's sha256 is the one a hash list of the settings (``hash_file``, ``extra_hash_files``) records for the path the
+    chain reads: the copy is hashed, copied beside the target, hashed again there and moved into place in one step. Anything else restores nothing
+    and raises StepsUnavailable with the cause (the steps could not run): a path no hash list names, a copy that cannot be read, a copy whose hash is
+    not the recorded one. A file that is present is left alone here; verify_chain judges it. One WARNING names what was restored."""
+    wanted = cfg.get("restore_missing_inputs") or {}
+    if not isinstance(wanted, dict):
+        raise StepsUnavailable("the setting added_steps.restore_missing_inputs is not a mapping of a path the chain reads to its permanent copy")
+    missing = [(Path(t), Path(s)) for t, s in wanted.items() if not Path(t).is_file()]
+    if not missing:
+        return []
+    recorded = {}
+    for hf in [hash_file_of(cfg)] + [Path(x) for x in cfg.get("extra_hash_files") or []]:
+        for want, name in _list_entries(hf):
+            recorded[_same_path(name)] = want.lower()
+    restored = []
+    for target, source in missing:
+        want = recorded.get(_same_path(target))
+        if not want:
+            raise StepsUnavailable("the chain's input %s is missing and no hash list of the settings names it, so its permanent copy (%s) cannot be "
+                                   "verified; nothing was restored" % (target, source))
+        try:
+            have = _sha256(source)
+        except OSError as e:
+            raise StepsUnavailable("the chain's input %s is missing and its permanent copy %s cannot be read (%s); nothing was restored" % (target, source, e))
+        if have.lower() != want:
+            raise StepsUnavailable("the chain's input %s is missing and its permanent copy %s does not match the hash list (the copy is not the "
+                                   "frozen file); nothing was restored" % (target, source))
+        tmp = target.with_name("%s.restoring_%d_%d" % (target.name, os.getpid(), time.time_ns()))
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(str(source), str(tmp))
+            if _sha256(tmp).lower() != want:
+                raise OSError("the restored file does not hash to the recorded value")
+            os.replace(str(tmp), str(target))
+        except OSError as e:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise StepsUnavailable("the chain's input %s is missing and could not be restored from %s (%s)" % (target, source, e))
+        restored.append(str(target))
+    logger.warning("the frozen chain's input file(s) were missing where it reads them and were restored from the permanent copy, each verified "
+                   "against the hash list: %s", "; ".join(restored))
+    return restored
+
+
+def _verify_list(hf: Path) -> int:
+    """Hash every file a hash list names and compare. Returns how many files it names; raises StepsUnavailable naming the first that differ or are missing."""
+    bad: List[str] = []
+    n = 0
+    for want, name in _list_entries(hf):
         n += 1
         try:
             have = _sha256(Path(name))
@@ -470,6 +538,7 @@ def preflight(cfg: dict) -> Optional[str]:
         _chain_dir(cfg)
         if not cfg.get("python"):
             raise StepsUnavailable("the settings name no command to start the chain's scripts (added_steps.python)")
+        restore_missing_inputs(cfg)
         verify_chain(cfg)
     except StepsUnavailable as e:
         return str(e)
@@ -494,6 +563,7 @@ def run_chain(folder, video_id: str, cfg: dict, stages=STAGES) -> dict:
 def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
     folder = Path(folder)
     chain = _chain_dir(cfg)
+    restore_missing_inputs(cfg)         # before the lists are read: one of them is among the files that can go missing
     cached = cached_elsewhere(video_id, cfg)
     if cached:
         raise StepsUnavailable("the chain holds %s in its own per-video cache (%s names it) and would read parts of it from there, not from the "

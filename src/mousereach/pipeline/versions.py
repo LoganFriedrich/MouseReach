@@ -41,11 +41,12 @@ def code_stamped_versions() -> dict:
     simply absent (never raises)."""
     out = {}
     try:
-        # The tool's own segmenter: the current one. The trial segmenter
-        # (segmentation.core.engine) is never the tool's declared version, even
-        # where a setting or the environment variable selects it.
-        from mousereach.segmentation.core.segmenter_multi import SEGMENTER_VERSION
-        out["segmenter"] = SEGMENTER_VERSION
+        # The tool's own segmenter: the tray-chain segmenter
+        # (segmentation.core.engine), whatever a setting or the environment
+        # variable selects on one machine. Its floor (DEFAULT_MINIMUM_VERSIONS)
+        # did not rise with it: cuts of the previous segmenter stay accepted.
+        from mousereach.segmentation.core.engine import declared_segmenter_version
+        out["segmenter"] = declared_segmenter_version()
     except Exception:
         pass
     try:

@@ -1,6 +1,6 @@
-"""The trial (tray-chain) segmenter behind one seam (segmentation/core/engine.py) for every caller, and what comes out of it.
+"""The tray-chain segmenter, the tool's segmenter, behind one seam (segmentation/core/engine.py) for every caller, and what comes out of it.
 
-The trial is selected here by the environment variable (the other way in, the re-run marker, is tested in test_trial_segmenter_scope.py). Everything is built under
+It is the default (test_tray_chain_segmenter_is_the_default.py); the environment variable names it here all the same. Everything is built under
 tmp_path with invented ids; the segmenter itself is replaced by a stub result (a real video is never read), and no live folder or database is touched.
 """
 import json
@@ -19,7 +19,7 @@ SCHEMA_KEYS = {"segmenter_version", "needs_human", "candidates", "segmenter_algo
 
 @pytest.fixture(autouse=True)
 def _no_settings_no_index(monkeypatch):
-    """no person's or lab's settings file is read, and the pipeline index is never written; the trial segmenter is selected by the environment variable"""
+    """no person's or lab's settings file is read, and the pipeline index is never written; the tray-chain segmenter is named by the environment variable"""
     monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")
     monkeypatch.setattr(engine, "settings", lambda: {})
     import mousereach.index as index
@@ -48,7 +48,7 @@ def _stub_segmenter(monkeypatch, result):
 
 # ---------------------------------------------------------------- a full tray the segmenter decided
 
-def test_a_full_tray_is_cut_by_the_trial_stamped_3_0_0_and_keeps_the_schema(tmp_path, monkeypatch):
+def test_a_full_tray_is_cut_stamped_3_0_0_and_keeps_the_schema(tmp_path, monkeypatch):
     pose, mp4 = _video(tmp_path)
     seen = _stub_segmenter(monkeypatch, make_result())
     out = batch.process_single(pose)
@@ -56,7 +56,7 @@ def test_a_full_tray_is_cut_by_the_trial_stamped_3_0_0_and_keeps_the_schema(tmp_
     assert seen == [(str(mp4), str(pose))]                    # the mp4 beside the pose is what the segmenter reads
     seg = _segments(tmp_path)
     assert SCHEMA_KEYS <= set(seg)                            # every key an older reader knows
-    assert seg["segmenter_version"] == "3.0.0" and seg["segmenter_algorithm"].startswith("tray_chain") and seg["segmenter_trial"] is True
+    assert seg["segmenter_version"] == "3.0.0" and seg["segmenter_algorithm"].startswith("tray_chain") and "segmenter_trial" not in seg
     assert len(seg["boundaries"]) == 21 and seg["boundaries"] == sorted(set(seg["boundaries"]))
     assert seg["needs_human"] == []
     # what the new segmenter knows, under keys of its own: per boundary decided or left to a person, why, the rule, the pellet read
@@ -164,21 +164,21 @@ def test_the_servers_pipeline_hands_the_result_to_that_decision(rig, monkeypatch
         assert row["state"] == state and "could not run" in row["error_message"]
 
 
-# ---------------------------------------------------------------- the current segmenter is the default
+# ---------------------------------------------------------------- the tray-chain segmenter is the default; the previous one needs an explicit setting
 
-def test_the_default_is_the_current_segmenter_and_the_trial_needs_an_explicit_selection(monkeypatch):
+def test_the_default_is_the_tray_chain_segmenter_and_the_previous_one_needs_an_explicit_selection(monkeypatch):
     monkeypatch.delenv("MOUSEREACH_SEGMENTER")
-    assert engine.selected_algorithm() == "multi" and engine.segmenter_version() == "2.2.4"
-    monkeypatch.setattr(engine, "settings", lambda: {"algorithm": "tray_chain"})
     assert engine.selected_algorithm() == "tray_chain" and engine.segmenter_version() == "3.0.0"
+    monkeypatch.setattr(engine, "settings", lambda: {"algorithm": "multi"})
+    assert engine.selected_algorithm() == "multi" and engine.segmenter_version() == "2.2.4"
     monkeypatch.setattr(engine, "settings", lambda: {"algorithm": "somethingelse"})
     with pytest.raises(engine.SegmenterUnavailable):
         engine.selected_algorithm()
 
 
-def test_the_current_segmenter_runs_when_nothing_selects_the_trial(tmp_path, monkeypatch):
+def test_the_previous_segmenter_runs_where_the_setting_names_it(tmp_path, monkeypatch):
     pose = write_pose(tmp_path)
-    monkeypatch.delenv("MOUSEREACH_SEGMENTER")
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "multi")
     from mousereach.segmentation.core import segmenter_multi
     from mousereach.segmentation.core.segmenter_robust import SegmentationDiagnostics
     diag = SegmentationDiagnostics(video_name=pose.stem, total_frames=40000, fps=60.0, box_center=0.0, boxl_std=0.0, boxr_std=0.0, reference_quality="good",
@@ -187,7 +187,7 @@ def test_the_current_segmenter_runs_when_nothing_selects_the_trial(tmp_path, mon
                                    interval_std=0.0, interval_cv=0.0)
     cuts = [100 + 1800 * j for j in range(21)]
     monkeypatch.setattr(segmenter_multi, "segment_video_multi", lambda p: (cuts, diag))
-    out = batch.process_single(pose)                               # no mp4 beside the pose: the current segmenter never read the video
+    out = batch.process_single(pose)                               # no mp4 beside the pose: the previous segmenter never read the video
     assert out["success"] is True
     seg = _segments(tmp_path)
     assert seg["segmenter_version"] == "2.2.4" and "boundary_decisions" not in seg and "segmenter_trial" not in seg
@@ -207,7 +207,7 @@ def test_a_persons_cuts_are_never_re_cut(tmp_path, monkeypatch):
     assert _segments(tmp_path)["boundaries"] == [10, 2000, 3900]
 
 
-def test_an_easy_or_flat_tray_is_one_span_that_carries_the_active_version(tmp_path, monkeypatch):
+def test_an_easy_or_flat_tray_is_one_span_that_carries_the_tools_segmenter_version(tmp_path, monkeypatch):
     stem = "20990101_ABC9901_E1"
     pose = write_pose(tmp_path, stem)
 
@@ -217,7 +217,7 @@ def test_an_easy_or_flat_tray_is_one_span_that_carries_the_active_version(tmp_pa
     out = batch.process_single(pose)
     assert out["success"] is True and out["n_boundaries"] == 1
     doc = json.loads((tmp_path / ("%s_segments.json" % stem)).read_text(encoding="utf-8"))
-    assert doc["segmenter_version"] == "2.2.4" and doc["boundaries"] == [0]
+    assert doc["segmenter_version"] == "3.0.0" and doc["boundaries"] == [0]
 
 
 # ---------------------------------------------------------------- the worker keeps the heavy libraries out of the watcher

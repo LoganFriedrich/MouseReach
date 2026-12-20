@@ -66,6 +66,8 @@ def archive(tmp_path, monkeypatch):
     import mousereach.pipeline.version_index as vi
     monkeypatch.setattr(vi, "VersionIndex", lambda *a, **k: SimpleNamespace(
         upsert_from_manifest=lambda *a, **k: None))
+    import mousereach.pipeline.versions as pv
+    monkeypatch.setattr(pv, "_last_good_file", lambda: None)   # the scan keeps a local copy of the declaration: not in this machine's real folder
     monkeypatch.setattr(crio, "review_path_index", lambda stems: {})
     monkeypatch.setattr(crio, "resolve_review_path", lambda *a, **k: None)
     return nas, cohort
@@ -105,6 +107,51 @@ def test_raising_segmenter_outcome_and_assignment_together_reruns_no_filed_video
     # older outputs at or above the floors are not even a difference; were one seen, filed-is-final keeps the video
     assert summary["filed_final_kept_videos"] in ([], [{"video_id": STEM, "components": ["segmenter", "outcome_detector", "assignment"]}])
     assert {p.name: p.read_bytes() for p in cohort.iterdir()} == filed
+
+
+@pytest.mark.parametrize("filed_with", ["2.2.4", "2.2.3", "3.0.0", "2.1.3", ""])
+def test_raising_the_segmenter_to_the_version_the_code_declares_reruns_no_filed_video(archive, filed_with):
+    """The tray-chain segmenter became the tool's segmenter and the declared version went to the one the code stamps (3.0.0). A video filed with cuts of the
+    previous segmenter (2.2.4, 2.2.3), of the tray-chain segmenter while it ran on ordered re-runs (3.0.0), of a version below the floor (2.1.3) or with no
+    segmenter version recorded is not marked, not re-run, not re-queued and not changed: only kinematics may ever be recalculated on a filed video."""
+    from mousereach.pipeline import versions
+    nas, cohort = archive
+    declared_by_code = versions.code_stamped_versions()["segmenter"]
+    assert declared_by_code == "3.0.0"
+    before = {"segmenter": "2.2.4", "reach_detector": "8.1.0", "outcome_detector": "6.2.0", "assignment": "2.2.0", "kinematic_extractor": "5.0"}
+    (nas / "pipeline_versions.json").write_text(json.dumps({
+        "versions": dict(before, segmenter=declared_by_code, dlc_scorer=SCORER),
+        "compatible_versions": {"segmenter": ["2.2.3"]}}), encoding="utf-8")                  # as the lab's file: no minimum_versions, the floors are the tool's own
+    _filed(cohort, dict(before, segmenter=filed_with))
+    filed = {p.name: p.read_bytes() for p in cohort.iterdir()}
+    db = DB(archived=[STEM])
+    summary = _scan(nas, db)
+    assert db.rows[STEM]["state"] == "archived" and summary["outdated"] == 0
+    assert not db.rows[STEM].get("reprocess_scope")
+    assert {p.name: p.read_bytes() for p in cohort.iterdir()} == filed
+    # at or above the floor the older cut is not even a difference; below it (or unrecorded) the difference is seen and the video is kept all the same
+    kept = [k["components"] for k in summary["filed_final_kept_videos"]]
+    assert kept == ([] if filed_with in ("2.2.4", "2.2.3", "3.0.0") else [["segmenter"]] if filed_with else [["segmenter (not recorded)"]])
+
+
+def test_a_filed_video_marked_for_kinematics_is_not_widened_to_segmentation_by_the_segmenter_raise(archive):
+    """the one thing the scan may redo on a filed video stays the one thing: a newer extractor marks it for kinematics only, though its cuts are 2.2.4"""
+    nas, cohort = archive
+    now = {"segmenter": "3.0.0", "reach_detector": "8.1.0", "outcome_detector": "6.2.0", "assignment": "2.2.0", "kinematic_extractor": "5.0"}
+    (nas / "pipeline_versions.json").write_text(json.dumps({"versions": dict(now, dlc_scorer=SCORER)}), encoding="utf-8")
+    _filed(cohort, dict(now, segmenter="2.2.4", kinematic_extractor="4.0"))
+    db = DB(archived=[STEM])
+    summary = _scan(nas, db)
+    assert summary["outdated"] == 1 and db.rows[STEM]["state"] == "outdated"
+    assert db.rows[STEM].get("reprocess_scope") == "kinematics"
+
+
+def test_the_segmenter_raise_does_not_raise_its_floor():
+    from mousereach.pipeline import versions
+    for declared in ({"versions": {"segmenter": "3.0.0"}}, {"versions": {"segmenter": "3.0.0"}, "compatible_versions": {"segmenter": ["2.2.3"]}}):
+        assert versions.floor_of(declared, "segmenter") == "2.2.3"
+        assert all(versions.version_acceptable(declared, "segmenter", v) for v in ("2.2.3", "2.2.4", "3.0.0"))
+        assert not versions.version_acceptable(declared, "segmenter", "2.1.3")
 
 
 def test_the_raised_versions_do_not_raise_the_floors():

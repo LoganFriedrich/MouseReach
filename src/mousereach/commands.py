@@ -222,7 +222,8 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
                               "'Run chosen videos...' does)"),
     "mousereach-rerun-from-segmentation": ("Watcher and pipeline runs",
                                            "Run triage-queue videos again from the "
-                                           "segmentation step (the trial segmenter)"),
+                                           "segmentation step, or through the added "
+                                           "outcome and reach steps only"),
     "mousereach-repose-videos": ("Watcher and pipeline runs",
                                  "Send named videos back to a GPU machine for a new pose"),
     "mousereach-send-recordings": ("Watcher and pipeline runs",

@@ -2031,7 +2031,7 @@ usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
                                           [videos ...]
 
 Take videos that wait in the TRIAGE queue back and run them again from the
-segmentation step: the trial segmenter (3.0.0) cuts them again, then reach
+segmentation step: the segmenter (3.0.0) cuts them again, then reach
 detection, outcomes, reach assignment, the quality check, the hand-score check
 and the review gate run, and each video ends filed or in a queue again.
 Answers a person already gave stay with the pellets their frames fall in; an
@@ -2060,7 +2060,7 @@ options:
   --added-steps         send the videos through the ADDED STEPS of the pellet
                         outcome algorithm and the causal reach assignment
                         algorithm (videos waiting in triage do not pass them
-                        by themselves): a video the trial segmenter already
+                        by themselves): a video the version 3 segmenter already
                         cut keeps its cuts, reaches, outcomes and assignments
                         and runs only those steps, the checks and the gate;
                         any other video is first re-run from segmentation as
@@ -2107,7 +2107,7 @@ still lists triage videos only) is taken back the same way when the reason it wa
 without the reviewer's note; `segmentation_failed`; cuts too close for a pellet to be answered) and no person set or confirmed its boundaries there. It stays in
 the queue, with the reason said, when its bundle holds a person's file (cuts set or confirmed by hand, a clear, an earlier clear set aside, ground truth, any
 unknown file), a copy of its review cannot be read, a review window or a mover holds it, a file in it changed in the last 30 minutes (by the file server's clock),
-it also has a folder in the triage queue, or the trial segmenter already cut it.
+it also has a folder in the triage queue, or the version 3 segmenter already cut it.
 
 A person's answers and notes do NOT keep a video in either queue (an answer, an "uncertain" call, a note, a segment-number statement or an ignore window, in any
 copy of its review): an answer is tied to the frames it was given on and says nothing about where the boundaries are. Two things in the review still refuse, in
@@ -2125,7 +2125,7 @@ until a person answers it again. Notes follow their frames the same way: a save 
 and its pellet is asked with the note shown; no save drops one (a note the person cleared on that pellet stays cleared; a note past every new pellet is kept on the
 nearest pellet's record without touching its answer). The command records the re-run at take-back (`answers_follow_frames_since`) in the video's segments
 file and in every copy of its review, and every writer keeps it, as a record only: the re-cut rule is the same on every video. Every later re-cut of it
-follows the answers and notes by their frames too -- the cuts a person sets in the segment fixer when the trial hands the video back to the
+follows the answers and notes by their frames too -- the cuts a person sets in the segment fixer when the segmenter hands the video back to the
 re-segmentation queue, and any later cuts of the segmenter -- as every re-cut of any video does. During the take-back the command holds the video's review claim, so a review window passes it by, and asks all of this once more. A video with a bundle in
 both queues is refused with or without the flag (the re-segmentation bundle supersedes the triage folder). Before the take-back the
 queue's reason is copied into `<video>_reason_before_rerun_<time>.json` beside the video; that file goes with it into Processing and on to the next queue or the

@@ -1,6 +1,6 @@
 """The take-back through the added outcome and reach steps (mousereach-rerun-from-segmentation --added-steps).
 
-One command, two entries, told apart by the bundle's own segments file: a video the trial segmenter already cut resumes at the checks with the added steps' marker
+One command, two entries, told apart by the bundle's own segments file: a video the tray-chain (version 3) segmenter already cut resumes at the checks with the added steps' marker
 alone and is not cut again; any other is re-run from segmentation as the command always did and then passes the added steps. --preview says which and moves nothing;
 the refusals are the command's own; without the flag nothing about the command changes.
 
@@ -49,12 +49,26 @@ def _seen(env, monkeypatch):
     return seen
 
 
-def _trial_cut(bundle, stem=V):
-    (bundle / ("%s_segments.json" % stem)).write_text(json.dumps({"overall_confidence": 1.0, "boundaries": [], "segmenter_trial": True,
-                                                                  "segmenter_version": "3.0.0"}), encoding="utf-8")
+def _trial_cut(bundle, stem=V, label=None):
+    """a segments file of the tray-chain segmenter: by default as written while it ran on ordered re-runs only (``segmenter_trial``)"""
+    (bundle / ("%s_segments.json" % stem)).write_text(json.dumps(dict({"overall_confidence": 1.0, "boundaries": [], "segmenter_version": "3.0.0"},
+                                                                      **(label or {"segmenter_trial": True}))), encoding="utf-8")
 
 
-def test_a_video_the_trial_segmenter_already_cut_runs_the_added_steps_only(queues, monkeypatch):
+def test_a_cut_written_now_without_the_earlier_key_takes_the_added_steps_only_entry_too(queues):
+    env = queues
+    b = triage_bundle(env, answered=False)
+    _row(env, V, "triage")
+    _trial_cut(b, label={"segmenter_algorithm": "tray_chain_v57a"})
+    said = rr.rerun_from_segmentation([V], preview=True, added_steps=True)[0]["said"]
+    assert "ADDED STEPS ONLY" in said and "version 3 segmenter's already" in said and "trial" not in said, said
+    (b / ("%s_segments.json" % V)).write_text(json.dumps({"overall_confidence": 1.0, "boundaries": [], "segmenter_version": "2.2.4",
+                                                          "segmenter_algorithm": "multi_proposer"}), encoding="utf-8")       # the previous segmenter's cut
+    said = rr.rerun_from_segmentation([V], preview=True, added_steps=True)[0]["said"]
+    assert "FROM SEGMENTATION" in said, said
+
+
+def test_a_video_the_tray_chain_segmenter_already_cut_runs_the_added_steps_only(queues, monkeypatch):
     env = queues
     seen = _seen(env, monkeypatch)
     b = triage_bundle(env, answered=False)
@@ -66,7 +80,7 @@ def test_a_video_the_trial_segmenter_already_cut_runs_the_added_steps_only(queue
     assert "the added outcome and reach steps" in out[0]["said"]
 
 
-def test_a_video_not_yet_cut_by_the_trial_segmenter_is_re_run_from_segmentation_and_then_passes_the_added_steps(queues, monkeypatch):
+def test_a_video_not_yet_cut_by_the_tray_chain_segmenter_is_re_run_from_segmentation_and_then_passes_the_added_steps(queues, monkeypatch):
     env = queues
     seen = _seen(env, monkeypatch)
     triage_bundle(env, answered=False)
@@ -272,7 +286,7 @@ def test_a_persons_mark_in_the_files_does_not_refuse_the_new_steps_only_entry_bu
     out = rr.rerun_from_segmentation([V], preview=False, added_steps=True)
     assert out[0]["entry"] == rr.ENTRY_STEPS and out[0]["did"].startswith("taken back"), out
     assert "human_verified" in (env["roots"]["PROCESSING"] / ("%s_pellet_outcomes.json" % V)).read_text(encoding="utf-8")      # the person's mark travels as it was
-    # neither the trial's nor a person's cuts: the from-segmentation entry would replace the mark, so it refuses as before
+    # neither the tray-chain segmenter's nor a person's cuts: the from-segmentation entry would replace the mark, so it refuses as before
     env2_b = triage_bundle(env, stem="20200101_ABC9902_P1", answered=False)
     (env2_b / "20200101_ABC9902_P1_pellet_outcomes.json").write_text(outc.read_text(encoding="utf-8") if outc.exists() else
                                                                       json.dumps({"segments": [{"segment_num": 3, "human_verified": True}]}), encoding="utf-8")
@@ -312,7 +326,7 @@ def test_preview_names_the_entry_and_why(queues):
     b = triage_bundle(env, answered=False)
     _row(env, V, "triage")
     for prep, entry, why in ((lambda: None, "FROM SEGMENTATION", "no person set or confirmed its boundaries"),
-                             (lambda: _trial_cut(b), "ADDED STEPS ONLY", "the trial segmenter's already"),
+                             (lambda: _trial_cut(b), "ADDED STEPS ONLY", "the version 3 segmenter's already"),
                              (lambda: _persons_cuts(b, "human"), "ADDED STEPS ONLY", "set by a person"),
                              (lambda: _persons_cuts(b, "confirmed"), "ADDED STEPS ONLY", "confirmed by a person")):
         prep()
