@@ -2,7 +2,7 @@
 
 Off by default: without the flag such a video is refused as before. With it, only a video whose boundaries no person set or confirmed there and that nobody is at
 work on is taken: a person's cuts, a clear, a claim, a recent change or a review copy that cannot be read keeps it in the queue, and so does a reason a new cut does
-not settle or a video the trial segmenter cut already. A person's answers and notes do NOT keep it there: they are kept and put back by frame. The
+not settle or a video the tray-chain (version 3) segmenter cut already. A person's answers and notes do NOT keep it there: they are kept and put back by frame. The
 reason it was in the queue (a reviewer's escalation note included) is kept in a file of its own that goes with the video wherever it ends, and the review windows
 show it.
 
@@ -61,7 +61,7 @@ def _unanswered(note=""):
 
 
 def _stand_in_pipeline(env, monkeypatch, end=None):
-    """The watcher's pipeline step stood in: records what it finds; ``end`` 'resegmentation' sends the video back to the re-segmentation queue as the trial's
+    """The watcher's pipeline step stood in: records what it finds; ``end`` 'resegmentation' sends the video back to the re-segmentation queue as the segmenter's
     hand-off does."""
     from mousereach.watcher.orchestrator import ProcessingOrchestrator as PO
     seen = {}
@@ -160,7 +160,7 @@ def test_a_preview_moves_nothing_and_says_what_would_happen(queues):
     out = rr.rerun_from_segmentation([V], preview=True, from_resegmentation=True)
     assert out[0]["did"] == "would take back"
     said = out[0]["said"]
-    assert "re-segmentation queue" in said and KEPT_REASON_INFIX in said and "trial segmenter" in said and "back to the re-segmentation queue" in said
+    assert "re-segmentation queue" in said and KEPT_REASON_INFIX in said and "version 3 segmenter" in said and "trial" not in said and "back to the re-segmentation queue" in said
     assert _files(b) == before and env["dispatched"] == []
     assert env["db"]().get_video(V)["state"] == "deep_review"
 
@@ -312,16 +312,18 @@ def test_a_recent_change_keeps_it_in_the_queue(queues):
     _refused_and_untouched(env, b, "changed 0 minute(s) ago")
 
 
-def test_a_video_the_trial_already_cut_stays(queues):
+def test_a_video_the_segmenter_already_ran_on_stays(queues):
     env = queues
     b = reseg_bundle(env, reason="segmentation_failed: the segmenter left it to a person: pellet(s) 4")
-    _refused_and_untouched(env, b, "trial segmenter already ran")
+    _refused_and_untouched(env, b, "version 3 segmenter already ran")
 
 
-def test_trial_cuts_in_the_segments_file_keep_it_in_the_queue(queues):
+@pytest.mark.parametrize("label", [{"segmenter_trial": True}, {"segmenter_algorithm": "tray_chain_v57a"}])
+def test_tray_chain_cuts_in_the_segments_file_keep_it_in_the_queue(queues, label):
+    """whether the file carries the key of the earlier ordered re-runs or names the algorithm as files written now do"""
     env = queues
-    b = reseg_bundle(env, segments={"boundaries": [100, 200, 300], "segmenter_trial": True, "segmenter_version": "3.0.0"})
-    _refused_and_untouched(env, b, "trial segmenter's already")
+    b = reseg_bundle(env, segments=dict({"boundaries": [100, 200, 300], "segmenter_version": "3.0.0"}, **label))
+    _refused_and_untouched(env, b, "version 3 segmenter's already")
 
 
 @pytest.mark.parametrize("reason", ["qc_needs_review", "reviewer flagged session 20200101_ABC9901 -- odd tray",

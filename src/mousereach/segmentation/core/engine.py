@@ -5,15 +5,20 @@ review stager (review/staging.py) and the old per-step review window (segmentati
 runs, which version it stamps, or what happens when it cannot decide.
 
 THE SEGMENTER IN USE
-    "multi" (the default): the multi-proposer segmenter of segmentation.core.segmenter_multi, version 2.2.4. It is the tool's segmenter: every video the pipeline
-        processes in the normal way, by the watcher or by hand, is cut by it, and it is the version the tool declares (pipeline_versions.json).
-    "tray_chain": the NEW segmenter of mousereach.segmentation.v3, version TRAY_CHAIN_VERSION. It is a TRIAL, not the tool's segmenter, and is never the default. It
-        cuts a video where the number the tray shows proves which pellet is in front, and says for every cut whether it decided it or left it to a person. It runs
-        only (a) for a video a person ordered re-run from the segmentation step (watcher/rerun_from_segmentation.py leaves a marker file beside the video, which the
-        segmentation step reads and passes here as ``algorithm``), and (b) where the setting ``segmentation.algorithm`` or the environment variable
-        MOUSEREACH_SEGMENTER says ``tray_chain``. Nothing else reaches it: not the watcher's normal runs, not a by-hand run, not the stager, not the old review window.
-        A video it cut says so in its segments file (``segmenter_trial: true``, version 3.0.0, the algorithm name) and in its processing manifest.
+    "tray_chain" (the default): the tray-chain segmenter of mousereach.segmentation.v3, version TRAY_CHAIN_VERSION. It is the tool's segmenter: every video the
+        pipeline processes, by the watcher, by hand, in the stager or in an ordered re-run, is cut by it, and its version is the one the tool declares
+        (pipeline_versions.json; pipeline.versions.code_stamped_versions). It cuts a video where the number the tray shows proves which pellet is in front, and says
+        for every cut whether it decided it or left it to a person. It reads the video as well as the pose. A video it cut says so in its segments file: version
+        3.0.0 and ``segmenter_algorithm`` "tray_chain_<chain version>".
+    "multi": the PREVIOUS segmenter (the multi-proposer segmenter of segmentation.core.segmenter_multi, version 2.2.4, pose only). Its code is kept so the lab can go
+        back; it runs only where the setting ``segmentation.algorithm`` or the environment variable MOUSEREACH_SEGMENTER says ``multi``. A video a person ordered
+        re-run from the segmentation step (its run marker, batch.algorithm_for) is cut by the tray-chain segmenter whatever the setting says.
 The setting is read with config.lab_setting, so it is a person's setting or the lab's, never a fact of this code.
+
+SEGMENTS FILES OF EARLIER RUNS
+    Before it became the default the tray-chain segmenter ran only on ordered re-runs, and marked its files ``segmenter_trial: true`` (TRIAL_KEY). Those are cuts of
+    this same segmenter: ``is_tray_chain_cut`` reads them as such, and no file is written with that key any more. Files of version 2.2.x are the previous
+    segmenter's cuts; they stay acceptable for a video that already has them (the step's floor in pipeline/versions.py does not rise with the declared version).
 
 WHAT COMES BACK (SegmenterRun)
     boundaries, diagnostics    what save_segmentation writes (the segments file keeps its schema)
@@ -56,16 +61,17 @@ logger = logging.getLogger(__name__)
 ALGORITHM_MULTI = "multi"
 ALGORITHM_TRAY_CHAIN = "tray_chain"
 ALGORITHMS = (ALGORITHM_TRAY_CHAIN, ALGORITHM_MULTI)
-DEFAULT_ALGORITHM = ALGORITHM_MULTI
+DEFAULT_ALGORITHM = ALGORITHM_TRAY_CHAIN
 
-# The version the tray-chain segmenter (the TRIAL) stamps into a segments file. It is not the tool's declared segmenter version and is never declared by the tool: the
-# tool's segmenter version stays that of the current segmenter (segmenter_multi.SEGMENTER_VERSION). A video the trial cut carries it in its segments file with the
-# marker ``segmenter_trial: true``, which tells it apart from a cut of the current segmenter.
+# The version the tray-chain segmenter stamps into a segments file, and the tool's declared segmenter version (pipeline.versions.code_stamped_versions reads it
+# here, whatever a setting selects for one machine).
 TRAY_CHAIN_VERSION = "3.0.0"
+# Read only: the key the tray-chain segmenter's files carried while it ran on ordered re-runs alone. Never written any more (is_tray_chain_cut).
 TRIAL_KEY = "segmenter_trial"
+TRAY_CHAIN_LABEL_PREFIX = "tray_chain"
 
-# The words a trial run that placed no usable cut leaves as the video's routing reason (segmentation/core/batch.py). Such a video goes to the re-segmentation queue
-# with no trial segments file, so these words are how a later reader (watcher/rerun_from_segmentation.py) tells that the trial already ran on it.
+# The words a tray-chain run that placed no usable cut leaves as the video's routing reason (segmentation/core/batch.py). Such a video goes to the re-segmentation
+# queue with no segments file of this segmenter, so these words are how a later reader (watcher/rerun_from_segmentation.py) tells that it already ran on the video.
 TO_A_PERSON_PREFIX = "the segmenter left it to a person: "
 PLACED_NO_CUT = "the segmenter placed no cut"
 
@@ -91,13 +97,28 @@ def settings() -> dict:
 
 
 def selected_algorithm(cfg: Optional[dict] = None) -> str:
-    """'multi' (the default: the current segmenter) or 'tray_chain' (the trial), by the environment variable MOUSEREACH_SEGMENTER or the setting
-    ``segmentation.algorithm``. An unknown value is a settings fault, said as one (SegmenterUnavailable), never guessed."""
+    """'tray_chain' (the default: the tool's segmenter) or 'multi' (the previous segmenter, only by an explicit choice), by the environment variable
+    MOUSEREACH_SEGMENTER or the setting ``segmentation.algorithm``. An unknown value is a settings fault, said as one (SegmenterUnavailable), never guessed."""
     cfg = settings() if cfg is None else cfg
     name = str(os.environ.get("MOUSEREACH_SEGMENTER") or cfg.get("algorithm") or DEFAULT_ALGORITHM).strip().lower()
     if name not in ALGORITHMS:
         raise SegmenterUnavailable("the setting segmentation.algorithm is %r; it must be one of %s" % (name, ", ".join(ALGORITHMS)))
     return name
+
+
+def declared_segmenter_version() -> str:
+    """the tool's segmenter version: the tray-chain segmenter's, whatever a setting selects on one machine"""
+    return TRAY_CHAIN_VERSION
+
+
+def is_tray_chain_cut(doc) -> bool:
+    """True when a segments file (its content) holds cuts the tray-chain segmenter made: its algorithm name says so, or it carries the key such files had while the
+    segmenter ran on ordered re-runs only (TRIAL_KEY). A person's later boundaries are asked elsewhere (causal_review_io.cuts_taken_as_made)."""
+    if not isinstance(doc, dict):
+        return False
+    if doc.get(TRIAL_KEY) is True:
+        return True
+    return str(doc.get("segmenter_algorithm") or "").startswith(TRAY_CHAIN_LABEL_PREFIX)
 
 
 def segmenter_version(algorithm: Optional[str] = None) -> str:
@@ -114,7 +135,7 @@ def segmenter_algorithm_label(algorithm: Optional[str] = None) -> str:
     algorithm = algorithm or selected_algorithm()
     if algorithm == ALGORITHM_TRAY_CHAIN:
         from mousereach.segmentation.v3.result import ALGORITHM_VERSION
-        return "tray_chain_%s" % ALGORITHM_VERSION
+        return "%s_%s" % (TRAY_CHAIN_LABEL_PREFIX, ALGORITHM_VERSION)
     from .segmenter_multi import SEGMENTER_ALGORITHM
     return SEGMENTER_ALGORITHM
 
@@ -143,20 +164,23 @@ def video_beside(dlc_path) -> Path:
     return p.with_name(p.name.split("DLC")[0] + ".mp4")
 
 
-def uses_trial(algorithm: Optional[str] = None) -> bool:
-    """True when a cut asked for with this ``algorithm`` (None: the selected one) is made by the trial segmenter. Never raises: a setting that cannot be read is
-    answered by the step itself when it runs (SegmenterUnavailable)."""
+def uses_tray_chain(algorithm: Optional[str] = None) -> bool:
+    """True when a cut asked for with this ``algorithm`` (None: the selected one) is made by the tray-chain segmenter, which reads the video. Never raises: a setting
+    that cannot be read is answered by the step itself when it runs (SegmenterUnavailable)."""
     try:
         return (algorithm or selected_algorithm()) == ALGORITHM_TRAY_CHAIN
     except SegmenterUnavailable:
         return False
 
 
+uses_trial = uses_tray_chain        # the earlier name, kept for callers outside this package
+
+
 def run_segmenter(dlc_path, video_path=None, progress: Optional[Callable[[str], None]] = None, use_precomputed: bool = True,
                   algorithm: Optional[str] = None) -> SegmenterRun:
-    """Cut one video. ``dlc_path`` is its pose file; ``video_path`` its mp4 (default: the one beside the pose; the trial segmenter reads the video).
-    ``algorithm`` names the segmenter (ALGORITHM_MULTI or ALGORITHM_TRAY_CHAIN); None is the selected one (selected_algorithm: the current segmenter unless the setting
-    or the environment variable says otherwise). The one caller that names the trial is the segmentation step, for a video a person ordered re-run
+    """Cut one video. ``dlc_path`` is its pose file; ``video_path`` its mp4 (default: the one beside the pose; the tray-chain segmenter reads the video).
+    ``algorithm`` names the segmenter (ALGORITHM_TRAY_CHAIN or ALGORITHM_MULTI); None is the selected one (selected_algorithm: the tray-chain segmenter unless the
+    setting or the environment variable names the previous one). The one caller that names it is the segmentation step, for a video a person ordered re-run
     (batch.process_single).
     Raises SegmenterUnavailable when the segmenter could not run (module docstring)."""
     dlc_path = Path(dlc_path)
@@ -191,7 +215,7 @@ def run_segmenter(dlc_path, video_path=None, progress: Optional[Callable[[str], 
 
 # ------------------------------------------------------------------------------------------------------------------------------ computing
 def compute(video_path, pose_path, cfg: Optional[dict] = None, progress: Optional[Callable[[str], None]] = None):
-    """the SegmentResult of the trial (tray-chain) segmenter for one video: from a worker process (the default), or in this process when the setting ``run_in_worker`` is false"""
+    """the SegmentResult of the tray-chain segmenter for one video: from a worker process (the default), or in this process when the setting ``run_in_worker`` is false"""
     cfg = settings() if cfg is None else cfg
     if progress is None:
         # a run takes minutes: its stage lines go to the log, with the video's name, so the watcher's log and the by-hand run's window (which shows the
@@ -373,7 +397,7 @@ def pose_quality(dlc_path) -> dict:
 
 
 def build_run(result, dlc_path, source="computed") -> SegmenterRun:
-    """The SegmenterRun for a SegmentResult of the trial (tray-chain) segmenter; its segments file says it was a trial cut (TRIAL_KEY)."""
+    """The SegmenterRun for a SegmentResult of the tray-chain segmenter; its segments file names it by version and algorithm (is_tray_chain_cut)."""
     import numpy as np
     from .segmenter_robust import SegmentationDiagnostics, detect_anomalies
     cuts, placed, reasons, short = judge(result)
@@ -403,7 +427,7 @@ def build_run(result, dlc_path, source="computed") -> SegmenterRun:
     detail = {"chain_version": result.version, "n_decided_pellets": int(result.n_decided_pellets), "fewer_presentations": bool(short),
               "pellets_presented": int(last_decided) if short else None, "source": source,
               "unplaced_pellets": [{"pellet": p.number, "reason": p.reason} for p in result.pellets if not p.decided and not (short and p.number > last_decided)]}
-    extra = {TRIAL_KEY: True, "boundary_decisions": decisions, "segmenter_detail": detail}
+    extra = {"boundary_decisions": decisions, "segmenter_detail": detail}
     if flags:
         extra["boundary_flags"] = flags
     return SegmenterRun(boundaries=cuts, diagnostics=diag, version=TRAY_CHAIN_VERSION, algorithm=segmenter_algorithm_label(ALGORITHM_TRAY_CHAIN), extra_fields=extra,

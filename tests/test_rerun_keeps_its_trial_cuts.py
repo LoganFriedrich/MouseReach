@@ -1,10 +1,10 @@
-"""A video a person ordered re-run from segmentation keeps its trial cuts for the rest of that run, and its re-run marker stays until the run has ended.
+"""A video a person ordered re-run from segmentation keeps the cuts of that run for the rest of it, and its re-run marker stays until the run has ended.
 
-The marker is what makes the step cut the video with the TRIAL segmenter. It used to be taken away the moment the trial's cuts were written, so a later failure (the step
-after it broke, the watcher stopped) made the retry an ordinary run: the current segmenter cut the video again over the trial's cuts. Now (1) trial cuts that are already
-written, labelled as the trial's (``segmenter_trial``) and at or above the segmenter's number, are kept on any later pass of the step -- a retry, a restart, a restored
-hold -- like any acceptable existing segmentation, and (2) the marker stays with the video until the run has reached its end state: filed, back in a review queue (the
-re-segmentation queue included). It never goes into the queue's bundle or into the filed folder.
+The marker marks a person's order. (1) Cuts of the run that are already written -- the tray-chain segmenter's (engine.is_tray_chain_cut), at or above the segmenter's
+number, with the marker saying they are written -- are kept on any later pass of the step: a retry, a restart, a restored hold, like any acceptable existing
+segmentation. (2) The marker stays with the video until the run has reached its end state: filed, or back in a review queue (the re-segmentation queue included). It
+never goes into the queue's bundle or into the filed folder. Where a setting names the previous segmenter, it never cuts over the tray-chain segmenter's cuts.
+(The file's name and the word "tray_chain" in a few internal names date from when the tray-chain segmenter ran on ordered re-runs only.)
 
 Built under tmp_path with invented ids; both segmenters are stood in (a real video is never read), and nothing here touches a live folder or database.
 """
@@ -17,7 +17,7 @@ from segswitch_support import STEM, make_result, write_pose, write_video
 from mousereach.segmentation.core import batch, engine
 from mousereach.pipeline import fsutil
 
-from test_trial_segmenter_scope import both, _no_settings_no_index, _marker, _segments, real_process_single  # noqa: F401  (fixtures and helpers)
+from test_tray_chain_segmenter_is_the_default import both, _no_settings_no_index, _marker, _segments, real_process_single  # noqa: F401  (fixtures and helpers)
 from test_filed_rerun_skips_checks import VID as RIG_VID, rig  # noqa: F401  (fixture: the watcher's pipeline with every step a recorder)
 
 
@@ -37,54 +37,68 @@ def _marker_doc(folder, stem=STEM):
 
 # ---------------------------------------------------------------- the step itself
 
-def test_the_marker_stays_after_the_trial_has_cut_and_says_the_cuts_are_written(both):
+def test_the_marker_stays_after_the_segmenter_has_cut_and_says_the_cuts_are_written(both):
     marker = _marker(both.dir)
     assert batch.process_single(both.pose)["success"] is True
-    assert both.ran == ["trial"] and marker.exists()
+    assert both.ran == ["tray_chain"] and marker.exists()
     assert batch.RERUN_CUTS_WRITTEN_KEY in _marker_doc(both.dir)
 
 
-def test_a_later_pass_of_the_same_run_keeps_the_trial_cuts_and_the_current_segmenter_never_cuts(both):
+def test_a_later_pass_of_the_same_run_keeps_the_cuts_and_nothing_cuts_again(both):
     _marker(both.dir)
     batch.process_single(both.pose)
     before = _seg_bytes(both.dir)
     for _ in range(2):                                             # a retry, and a retry of that
         out = batch.process_single(both.pose)
         assert out["success"] is True and out["status"] in ("good", "warning")
-    assert both.ran == ["trial"]                                   # not cut again by anything
+    assert both.ran == ["tray_chain"]                                   # not cut again by anything
     assert _seg_bytes(both.dir) == before
     seg = _segments(both.dir)
-    assert seg["segmenter_version"] == "3.0.0" and seg["segmenter_trial"] is True
+    assert seg["segmenter_version"] == "3.0.0" and engine.is_tray_chain_cut(seg) and "segmenter_trial" not in seg
 
 
-def test_trial_cuts_are_kept_even_when_the_marker_is_gone(both):
+def test_the_previous_segmenter_never_cuts_over_tray_chain_cuts_even_when_the_marker_is_gone(both, monkeypatch):
     marker = _marker(both.dir)
     batch.process_single(both.pose)
     marker.unlink()                                                # a route took it, then was refused, or a person removed it
     before = _seg_bytes(both.dir)
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "multi")           # this machine was set back to the previous segmenter
     out = batch.process_single(both.pose)
-    assert out["success"] is True and both.ran == ["trial"] and _seg_bytes(both.dir) == before        # the current segmenter did not cut over them
+    assert out["success"] is True and both.ran == ["tray_chain"] and _seg_bytes(both.dir) == before        # the previous segmenter did not cut over them
 
 
-def test_where_the_trial_is_selected_for_the_run_a_video_with_no_marker_is_cut_as_it_always_was(both, monkeypatch):
+def test_the_previous_segmenter_keeps_cuts_that_carry_the_key_of_the_earlier_ordered_reruns(both, monkeypatch):
+    batch.process_single(both.pose)
+    path = both.dir / ("%s_segments.json" % STEM)
+    seg = _segments(both.dir)
+    seg["segmenter_trial"] = True                                  # as a file written before the tray-chain segmenter became the default
+    seg.pop("segmenter_algorithm")
+    path.write_text(json.dumps(seg), encoding="utf-8")
+    before = _seg_bytes(both.dir)
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "multi")
+    assert batch.process_single(both.pose)["success"] is True
+    assert both.ran == ["tray_chain"] and _seg_bytes(both.dir) == before
+
+
+def test_on_an_ordinary_run_a_video_with_no_marker_is_cut_whenever_the_step_is_asked_to_run(both, monkeypatch):
     marker = _marker(both.dir)
     batch.process_single(both.pose)
     marker.unlink()
-    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")      # a setting (or this variable) selects the trial: no marker, so no keep
-    batch.process_single(both.pose)
-    assert both.ran == ["trial", "trial"]
+    batch.process_single(both.pose)                                # no marker: an ordinary run of the step, which cuts as a step always did
+    assert both.ran == ["tray_chain", "tray_chain"]
 
 
-def test_a_marker_that_says_its_cuts_are_written_keeps_them_even_where_the_trial_is_selected(both, monkeypatch):
+def test_a_marker_that_says_its_cuts_are_written_keeps_them_on_every_later_pass(both, monkeypatch):
     _marker(both.dir)
     batch.process_single(both.pose)
-    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")
     batch.process_single(both.pose)
-    assert both.ran == ["trial"]
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "multi")           # whatever a setting names meanwhile
+    batch.process_single(both.pose)
+    assert both.ran == ["tray_chain"]
 
 
 def test_the_kept_cuts_give_the_verdict_the_first_pass_gave(both, monkeypatch):
-    monkeypatch.setattr(engine, "compute", lambda *a, **k: (both.ran.append("trial"), make_result(undecided=(7,)))[1])
+    monkeypatch.setattr(engine, "compute", lambda *a, **k: (both.ran.append("tray_chain"), make_result(undecided=(7,)))[1])
     _marker(both.dir)
     first = batch.process_single(both.pose)
     assert first["success"] is False and first["error_kind"] == batch.ERROR_TO_A_PERSON
@@ -92,24 +106,25 @@ def test_the_kept_cuts_give_the_verdict_the_first_pass_gave(both, monkeypatch):
     again = batch.process_single(both.pose)
     assert again["success"] is False and again["error_kind"] == batch.ERROR_TO_A_PERSON      # undecided cuts never flow on as a success
     assert again["to_a_person"] == first["to_a_person"] and again["error"] == first["error"]
-    assert both.ran == ["trial"] and _seg_bytes(both.dir) == before
+    assert both.ran == ["tray_chain"] and _seg_bytes(both.dir) == before
 
 
-def test_a_new_person_ordered_rerun_of_a_video_the_trial_already_cut_cuts_it_again(both):
+def test_a_new_person_ordered_rerun_of_a_video_already_cut_cuts_it_again(both):
     _marker(both.dir)
     batch.process_single(both.pose)
     (both.dir / ("%s%s" % (STEM, batch.RERUN_MARKER_SUFFIX))).write_text("{}", encoding="utf-8")     # the second take-back writes a fresh marker
     batch.process_single(both.pose)
-    assert both.ran == ["trial", "trial"]
+    assert both.ran == ["tray_chain", "tray_chain"]
 
 
-def test_trial_cuts_below_the_declared_minimum_are_not_kept(both, monkeypatch):
+def test_cuts_below_the_declared_minimum_are_not_kept(both, monkeypatch):
     marker = _marker(both.dir)
     batch.process_single(both.pose)
     marker.unlink()
     monkeypatch.setattr(batch, "_declared_versions", lambda: {"minimum_versions": {"segmenter": "3.1.0"}})
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "multi")
     batch.process_single(both.pose)
-    assert both.ran == ["trial", "multi"]                          # older than what is accepted is redone, as for any step
+    assert both.ran == ["tray_chain", "multi"]                          # older than what is accepted is redone, as for any step, by the segmenter of the run
 
 
 def test_a_persons_cuts_and_an_easy_tray_still_end_the_marker(both, tmp_path):
@@ -129,7 +144,7 @@ def _what_the_cut_wrote(path):
 
 @pytest.fixture
 def trial_rig(rig, monkeypatch):
-    """the watcher's pipeline (every step after segmentation a recorder) with the REAL segmentation step and a stand-in trial segmenter, for a video the take-back has set to
+    """the watcher's pipeline (every step after segmentation a recorder) with the REAL segmentation step and a stand-in tray-chain segmenter, for a video the take-back has set to
     start at segmentation: the row's resume_stage is 'segmentation' and the marker is in the processing folder, as rerun_from_segmentation.take_back leaves them"""
     import mousereach.segmentation.core.batch as segb
     import mousereach.reach.core.batch as reachb
@@ -140,9 +155,9 @@ def trial_rig(rig, monkeypatch):
     import mousereach.pipeline.versions as pv
     monkeypatch.setattr(pv, "get_current_versions", lambda *a, **k: {})            # the declaration file is never read here
     ran = []
-    monkeypatch.setattr(engine, "compute", lambda *a, **k: (ran.append("trial"), make_result(stem=RIG_VID))[1])
+    monkeypatch.setattr(engine, "compute", lambda *a, **k: (ran.append("tray_chain"), make_result(stem=RIG_VID))[1])
     from mousereach.segmentation.core import segmenter_multi
-    monkeypatch.setattr(segmenter_multi, "segment_video_multi", lambda p: pytest.fail("the current segmenter cut a video of a re-run that has trial cuts"))
+    monkeypatch.setattr(segmenter_multi, "segment_video_multi", lambda p: pytest.fail("the previous segmenter cut a video of a re-run"))
     marker = rig.folder / ("%s%s" % (RIG_VID, batch.RERUN_MARKER_SUFFIX))
     marker.write_text(json.dumps({"what": "re-run from the segmentation step, started by a person"}), encoding="utf-8")
     rig.orch.db.force_state(RIG_VID, "processing", reason="take-back", resume_stage="segmentation")
@@ -162,24 +177,24 @@ def trial_rig(rig, monkeypatch):
                                  "seg": staticmethod(lambda: _what_the_cut_wrote(rig.folder / ("%s_segments.json" % RIG_VID)))})
 
 
-def test_a_failure_at_reach_detection_then_a_retry_keeps_the_trial_cuts(trial_rig):
+def test_a_failure_at_reach_detection_then_a_retry_keeps_the_cuts_of_the_run(trial_rig):
     t = trial_rig
     with pytest.raises(RuntimeError):
         t.go()
     row = t.rig.orch.db.get_video(RIG_VID)
     assert row["state"] == "failed" and row["resume_stage"] == "segmentation"      # what the watcher's failed-video retry meets
-    assert t.ran == ["trial"] and t.marker.exists()
+    assert t.ran == ["tray_chain"] and t.marker.exists()
     cuts = t.seg()
-    assert cuts["segmenter_version"] == "3.0.0" and cuts["segmenter_trial"] is True
+    assert cuts["segmenter_version"] == "3.0.0" and cuts["segmenter_algorithm"].startswith("tray_chain")
     t.rig.orch.db.force_state(RIG_VID, "processing", reason="retry")                # the retry
     t.go()
-    assert t.ran == ["trial"]                                                       # the trial did not cut again, and the current segmenter never did
+    assert t.ran == ["tray_chain"]                                                       # not cut again by anything
     assert t.seg() == cuts
     assert "reach" in t.rig.calls and "gate" in t.rig.calls                         # the run went on, to the checks
     assert t.marker.exists()                                                        # the run has not ended: it is held for its hand scores in Processing
 
 
-def test_a_retry_whose_row_no_longer_names_a_resume_point_keeps_the_trial_cuts_too(trial_rig):
+def test_a_retry_whose_row_no_longer_names_a_resume_point_keeps_the_cuts_of_the_run_too(trial_rig):
     t = trial_rig
     with pytest.raises(RuntimeError):
         t.go()
@@ -187,15 +202,15 @@ def test_a_retry_whose_row_no_longer_names_a_resume_point_keeps_the_trial_cuts_t
     t.rig.orch.db.force_state(RIG_VID, "processing", reason="a stale-outputs gate or a reset cleared the resume point", resume_stage=None)
     assert t.rig.orch.db.get_video(RIG_VID)["resume_stage"] is None
     t.go()                                                                          # starts at segmentation, as a fresh run does
-    assert t.ran == ["trial"] and t.seg() == cuts
+    assert t.ran == ["tray_chain"] and t.seg() == cuts
 
 
-def test_a_watcher_that_stopped_mid_run_keeps_the_trial_cuts_when_it_starts_again(trial_rig):
+def test_a_watcher_that_stopped_mid_run_keeps_the_cuts_of_the_run_when_it_starts_again(trial_rig):
     t = trial_rig
     t.reach["fail"][:] = [KeyboardInterrupt()]                                      # the process is ended while reach detection runs: nothing marks the row failed
     with pytest.raises(KeyboardInterrupt):
         t.go()
-    assert t.ran == ["trial"]
+    assert t.ran == ["tray_chain"]
     cuts = t.seg()
     import mousereach.watcher.orchestrator as o
     from mousereach.watcher.db import WatcherDB
@@ -204,20 +219,20 @@ def test_a_watcher_that_stopped_mid_run_keeps_the_trial_cuts_when_it_starts_agai
     restarted._hand_score_precheck = lambda video_id, folder_: (t.rig.calls.append("hand_scores"), True)[1]
     restarted._restore_filed_after_failed_rerun = t.rig.orch._restore_filed_after_failed_rerun
     t.go(restarted)
-    assert t.ran == ["trial"] and t.seg() == cuts
+    assert t.ran == ["tray_chain"] and t.seg() == cuts
     assert "reach" in t.rig.calls and t.marker.exists()
 
 
-def test_a_hold_restored_after_a_restart_keeps_the_trial_cuts(trial_rig):
+def test_a_hold_restored_after_a_restart_keeps_the_cuts_of_the_run(trial_rig):
     t = trial_rig
     t.reach["fail"].clear()
     t.go()                                                                           # the whole run: held for its hand scores in Processing
-    assert t.ran == ["trial"] and "hand_scores" in t.rig.calls
+    assert t.ran == ["tray_chain"] and "hand_scores" in t.rig.calls
     cuts = t.seg()
     t.rig.orch._score_waits = {RIG_VID: {"restored": True}}                          # what the watcher rebuilds from its list of holds after a restart
     t.rig.calls.clear()
     t.go()
-    assert t.ran == ["trial"] and t.seg() == cuts
+    assert t.ran == ["tray_chain"] and t.seg() == cuts
     assert t.marker.exists()
 
 

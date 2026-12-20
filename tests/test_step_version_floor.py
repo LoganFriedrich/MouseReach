@@ -178,9 +178,9 @@ def test_an_output_with_no_version_is_redone_even_when_the_declaration_names_no_
 
 def test_a_restored_hold_asks_the_number_of_the_step_and_not_the_version_the_running_code_stamps(tmp_path):
     decl = {"versions": dict(DECLARED)}
-    d = _folder(tmp_path, "2.2.3")                                              # older than what the code stamps (2.2.4), at the number
+    d = _folder(tmp_path, "2.2.3")                                              # older than what the code stamps (3.0.0), at the number
     assert restored_hold_start(d, STEM, decl, SCORER)[0] == "checks"
-    assert v.code_stamped_versions()["segmenter"] == "2.2.4"
+    assert v.code_stamped_versions()["segmenter"] == "3.0.0"
     raised = {"versions": dict(DECLARED), "minimum_versions": {"segmenter": "2.2.4"}}
     assert restored_hold_start(d, STEM, raised, SCORER)[0] == "segmentation"    # only the number being raised redoes it
 

@@ -255,9 +255,9 @@ def rerun_confirmation(n: int, what: str, by_project: bool) -> str:
     queue (not a list of named videos), and the text says so."""
     count = "%d video%s" % (n, "" if n == 1 else "s")
     if by_project:
-        return ("Every video of %s that waits in the triage queue will be taken back from it and re-cut with the trial segmenter, then run again from segmentation: "
+        return ("Every video of %s that waits in the triage queue will be taken back from it, re-cut by the segmenter and run again from segmentation: "
                 "%s in all. Answers already given stay with the pellets their frames fall in. Continue?" % (what, count))
-    return ("%s from %s will be taken back from the triage queue, re-cut with the trial segmenter and run again from segmentation. "
+    return ("%s from %s will be taken back from the triage queue, re-cut by the segmenter and run again from segmentation. "
             "Answers already given stay with the pellets their frames fall in. Continue?" % (count, what))
 
 

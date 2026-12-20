@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch):
-    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")      # the trial is the segmenter under test
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "tray_chain")      # the tray-chain segmenter is the one under test
     import mousereach.index as index
     monkeypatch.setattr(index.PipelineIndex, "load", lambda self: None, raising=False)
     monkeypatch.setattr(index.PipelineIndex, "save", lambda self: None, raising=False)

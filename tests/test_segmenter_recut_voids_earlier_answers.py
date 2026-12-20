@@ -166,8 +166,10 @@ def test_an_answer_given_after_the_recut_stands(tmp_path, segment):
     assert mapping[2]["human"]["outcome"] == "retrieved"
 
 
-def test_unreadable_earlier_cuts_place_only_the_unmoved_answer_and_ask_the_rest(tmp_path, segment):
-    # a NORMAL run (the current segmenter, no re-run marker) cuts the video again over a file it cannot read, as it always did.
+def test_unreadable_earlier_cuts_place_only_the_unmoved_answer_and_ask_the_rest(tmp_path, segment, monkeypatch):
+    # where a setting names the PREVIOUS segmenter, the step cuts the video again over a file it cannot read, as that segmenter always did
+    # (the tool's segmenter never does: test_segmentation_step_faults_are_infrastructure.py).
+    monkeypatch.setenv("MOUSEREACH_SEGMENTER", "multi")
     # With the replaced cuts unknown, a moved answer cannot be shown to be the same presentation: never placed on a guess, asked.
     work = _folder(tmp_path / "work", seg_text="{ not json")
     seg = segment(NEW_CUTS, work)
@@ -178,7 +180,7 @@ def test_unreadable_earlier_cuts_place_only_the_unmoved_answer_and_ask_the_rest(
 
 
 def test_unreadable_earlier_cuts_of_a_rerun_video_are_a_broken_step_and_nothing_is_cut_over_them(tmp_path, monkeypatch):
-    # a video a person ordered re-run (the trial segmenter): what the file holds cannot be told (it may be a person's cuts): the step fails and is retried, the file stays
+    # a video a person ordered re-run (as on any run of the tool's segmenter): what the file holds cannot be told (it may be a person's cuts): the step fails and is retried, the file stays
     # as it is, and no answer is voided
     work = _folder(tmp_path / "work", seg_text="{ not json")
     (work / f"{VID}{segb.RERUN_MARKER_SUFFIX}").write_text("{}", encoding="utf-8")

@@ -28,22 +28,24 @@ ERROR_TO_A_PERSON = "to_a_person"
 
 # A person-started re-run from the segmentation step leaves this file beside the
 # video's other files (watcher/rerun_from_segmentation.py). While it is there the
-# video is cut by the TRIAL segmenter (the only way a video reaches it besides the
-# setting and the environment variable, engine.selected_algorithm) and the earlier
-# answers of a person follow their frames onto the new cuts.
+# video is cut by the tray-chain segmenter (the tool's segmenter and the default of
+# every run, engine.selected_algorithm; the marker names it even where a setting
+# selects the previous segmenter) and the earlier answers of a person follow their
+# frames onto the new cuts.
 #
 # THE MARKER STAYS WITH THE VIDEO UNTIL ITS RUN HAS ENDED. The step does not take it
 # away when its cuts are written: it writes into it (RERUN_CUTS_WRITTEN_KEY) that
 # they are, and goes on. A later pass of the step in the same run -- the retry of a
-# step after it that broke, a restart of the watcher, a restored hold -- finds trial
-# cuts (``segmenter_trial``) at or above the segmenter's number and keeps them like any
-# acceptable existing segmentation (_kept_trial_cuts), so the current segmenter never
-# cuts over them. The marker is removed where the run ends: filed (archive.core),
+# step after it that broke, a restart of the watcher, a restored hold -- finds the
+# tray-chain segmenter's cuts (engine.is_tray_chain_cut) at or above the segmenter's
+# number and keeps them like any acceptable existing segmentation (_kept_trial_cuts),
+# so the run's own cuts are not made twice and the previous segmenter never cuts over
+# them. The marker is removed where the run ends: filed (archive.core),
 # back in a review queue, the re-segmentation queue included
 # (review_routing.move_video_bundle), or when a person's cuts are found or the video
 # is a tray that is not cut. It is never carried out of Processing with the video's
 # files (pipeline/fsutil.py: RUN_MARKER_SUFFIXES). A marker with no cuts written is a
-# person's NEW order for the video: it is cut with the trial again.
+# person's NEW order for the video: it is cut again.
 from mousereach.pipeline.fsutil import RERUN_MARKER_SUFFIX          # "_rerun_from_segmentation.json"
 RERUN_CUTS_WRITTEN_KEY = "trial_cuts_written_at"
 
@@ -92,7 +94,7 @@ def write_whole_video_span(dlc_path: Path, video_id: str, output_path: Path) -> 
     """Write the segmentation of an Easy or Flat tray video: one span, the
     whole video (a single boundary at frame 0). See process_single for why.
 
-    Carries the current segmenter version, so the version check does not
+    Carries the tool's segmenter version, so the version check does not
     count the video as needing segmentation again; ``segmenter_algorithm``
     and ``boundary_source`` say how the span was made.
     """
@@ -104,7 +106,7 @@ def write_whole_video_span(dlc_path: Path, video_id: str, output_path: Path) -> 
                 'error': f"could not read the pose file: {e}",
                 'dlc_path': dlc_path, 'success': False}
     data = {
-        'segmenter_version': engine.segmenter_version(engine.ALGORITHM_MULTI),
+        'segmenter_version': engine.declared_segmenter_version(),
         'segmenter_algorithm': WHOLE_VIDEO_ALGORITHM,
         'boundary_source': 'outcome_free_tray',
         'segmented_at': datetime.now().isoformat(),
@@ -165,8 +167,9 @@ def _rerun_marker(output_dir: Path, video_id: str) -> Path:
 
 
 def algorithm_for(output_dir: Path, video_id: str) -> Optional[str]:
-    """The segmenter this video is cut with when the step asks for it: the trial for a video a person ordered re-run from segmentation (its marker file is beside the
-    video), else None, which is the selected one (the current segmenter unless a setting or the environment variable says otherwise: engine.selected_algorithm)."""
+    """The segmenter this video is cut with when the step asks for it: the tray-chain segmenter by name for a video a person ordered re-run from segmentation (its
+    marker file is beside the video), else None, which is the selected one (the tray-chain segmenter too, unless a setting or the environment variable names the
+    previous one: engine.selected_algorithm)."""
     return engine.ALGORITHM_TRAY_CHAIN if _rerun_marker(output_dir, video_id).is_file() else None
 
 
@@ -181,7 +184,7 @@ def _declared_versions() -> dict:
 
 
 def _marker_says_cuts_written(marker: Path) -> bool:
-    """True when the re-run marker records that the trial's cuts of this run are written (``RERUN_CUTS_WRITTEN_KEY``)."""
+    """True when the re-run marker records that the cuts of this run are written (``RERUN_CUTS_WRITTEN_KEY``)."""
     try:
         doc = json.loads(marker.read_text(encoding="utf-8"))
     except Exception:
@@ -190,8 +193,8 @@ def _marker_says_cuts_written(marker: Path) -> bool:
 
 
 def _note_cuts_written(marker: Path) -> None:
-    """Write into the marker that this run's trial cuts are written. Never raises: when it cannot be written the next pass cuts with the trial again (the marker is still
-    there), which is the same trial and never the current segmenter."""
+    """Write into the marker that this run's cuts are written. Never raises: when it cannot be written the next pass cuts again (the marker is still there), with
+    the same segmenter."""
     try:
         try:
             doc = json.loads(marker.read_text(encoding="utf-8"))
@@ -203,18 +206,19 @@ def _note_cuts_written(marker: Path) -> None:
         from mousereach.pipeline.fsutil import write_json_atomic
         write_json_atomic(marker, doc, indent=2)
     except Exception as e:
-        print(f"[segmentation] could not note in {marker.name} that the trial's cuts are written ({e}); a later pass cuts with the trial again")
+        print(f"[segmentation] could not note in {marker.name} that the cuts are written ({e}); a later pass cuts the video again")
 
 
 def _kept_trial_cuts(existing: Optional[dict], marker: Path, trial_run: bool = False) -> bool:
-    """True when the segments file already holds this run's TRIAL cuts and they are kept as they are: it is labelled as the trial's (``segmenter_trial``), its version is
-    at least the segmenter's number (pipeline.versions.version_acceptable, the rule every other existing output meets), and
+    """True when the segments file already holds the tray-chain segmenter's cuts and they are kept as they are: the file is that segmenter's
+    (engine.is_tray_chain_cut), its version is at least the segmenter's number (pipeline.versions.version_acceptable, the rule every other existing output meets), and
 
       * the video carries the re-run marker and the marker says its cuts are written: any later pass of the run -- a retry, a restart, a restored hold -- keeps them
         (a marker that does not say so is a person's NEW order and the video is cut again), or
-      * the video carries no marker and the trial is not the segmenter of this run (``trial_run`` False): the current segmenter never cuts over trial cuts. Where a
-        setting or the environment variable selects the trial for the run, a video with no marker is cut as it always was."""
-    if not isinstance(existing, dict) or existing.get(engine.TRIAL_KEY) is not True:
+      * the video carries no marker and the tray-chain segmenter is not the segmenter of this run (``trial_run`` False: a setting names the previous one): the
+        previous segmenter never cuts over them. On an ordinary run (the tray-chain segmenter, the default) a video with no marker is cut whenever the step is
+        asked to run, as a step always was."""
+    if not engine.is_tray_chain_cut(existing):
         return False
     if marker.is_file():
         if not _marker_says_cuts_written(marker):
@@ -226,7 +230,7 @@ def _kept_trial_cuts(existing: Optional[dict], marker: Path, trial_run: bool = F
 
 
 def _run_from_file(existing: dict):
-    """What the trial's run was, as the segments file it wrote records it (so a kept cut gives the verdict the first pass gave): the cuts, the interval statistics and
+    """What the tray-chain segmenter's run was, as the segments file it wrote records it (so a kept cut gives the verdict the first pass gave): the cuts, the interval statistics and
     the reasons it left something to a person (``needs_human``)."""
     from types import SimpleNamespace
     diag = SimpleNamespace(interval_cv=float((existing.get('intervals') or {}).get('cv') or 0.0), anomalies=list(existing.get('anomalies') or []))
@@ -241,14 +245,15 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
     Process a single DLC file.
 
     THE SEGMENTER is the one segmentation.core.engine.run_segmenter runs: the
-    current one (multi, 2.2.4) unless the video carries the marker of a
-    person-ordered re-run from segmentation (``algorithm_for``), or a setting or
-    the environment variable selects the trial (tray-chain, 3.0.0).
-    ``video_path`` is the video the trial reads (default: the mp4 beside the pose).
-    Trial cuts already in the segments file that this run wrote are kept on a later pass (``_kept_trial_cuts``); the re-run marker stays until the run has ended
+    tray-chain segmenter (3.0.0), the tool's segmenter, for every video; the
+    previous one (multi, 2.2.4) only where a setting or the environment variable
+    names it and the video carries no marker of a person-ordered re-run
+    (``algorithm_for``).
+    ``video_path`` is the video the segmenter reads (default: the mp4 beside the pose).
+    Cuts of an ordered re-run already in the segments file are kept on a later pass of that run (``_kept_trial_cuts``); the re-run marker stays until the run has ended
     (``RERUN_MARKER_SUFFIX``).
-    The trial has three outcomes, told apart by what happened, not by error text
-    (the current segmenter has the first and, as it always had, a failure):
+    The segmenter has three outcomes, told apart by what happened, not by error text
+    (the previous segmenter has the first and, as it always had, a failure):
 
       * it decided every cut of a full tray: the segments file is written and
         the result says success;
@@ -280,9 +285,9 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
     video_id = dlc_path.stem.split("DLC")[0]
     output_path = output_dir / f"{video_id}_segments.json"
     marker = _rerun_marker(output_dir, video_id)
-    # Asked once, before anything can take the marker away: is the TRIAL the segmenter of this run?
+    # Asked once, before anything can take the marker away: is the tray-chain segmenter the segmenter of this run? (It is, unless a setting names the previous one.)
     algorithm = algorithm_for(output_dir, video_id)
-    trial_run = engine.uses_trial(algorithm)
+    trial_run = engine.uses_tray_chain(algorithm)
 
     def _consume_marker():
         try:
@@ -311,13 +316,12 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
     # the very boundaries the human just fixed. Boundaries are frame indices, so
     # they stay valid across pose-model changes too -- preserve unconditionally.
     #
-    # A segments file that exists but cannot be read. On a NORMAL run (the current
-    # segmenter, as it always did) the video is cut again over it. On a run of the
-    # TRIAL (a video a person ordered re-run, or a setting that selects it) it is
-    # NOT a reason to cut again: what the file holds cannot be told, and it may be
-    # a person's cuts. That is a broken step (the share, a lock, a damaged file),
-    # not a fact about the video: the result says infrastructure, the step fails
-    # and is retried, and the file is left as it is.
+    # A segments file that exists but cannot be read is NOT a reason to cut again:
+    # what the file holds cannot be told, and it may be a person's cuts. That is a
+    # broken step (the share, a lock, a damaged file), not a fact about the video:
+    # the result says infrastructure, the step fails and is retried, and the file
+    # is left as it is. (Only where a setting names the previous segmenter is the
+    # video cut again over it, as that segmenter always did.)
     existing = None
     if output_path.exists():
         try:
@@ -360,7 +364,7 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
 
     try:
         if _kept_trial_cuts(existing, marker, trial_run):
-            # This run's trial cuts are written already: kept as they are, whatever
+            # This run's cuts are written already: kept as they are, whatever
             # sent the step here again (see RERUN_MARKER_SUFFIX). The result is the
             # one the first pass gave (cuts left to a person go to a person again).
             run = _run_from_file(existing)
@@ -450,10 +454,10 @@ def process_single(dlc_path: Path, output_dir: Optional[Path] = None,
             return dict(applied, dlc_path=dlc_path)
         # An exception here is a step that broke, not a decision about the
         # video: engine.SegmenterUnavailable says so for the segmenter, and, on a
-        # run of the trial, an error reading or writing a file is the same kind
+        # run of the tray-chain segmenter, an error reading or writing a file is the same kind
         # of fact. Either way the video stays where the pipeline picks it up
         # again (the caller marks the step failed; the watcher retries it). On a
-        # normal run an error of the current segmenter or of writing its cuts
+        # run where a setting names the previous segmenter, an error of it or of writing its cuts
         # says nothing of the kind, as on master, and the caller decides on the
         # facts it always did (segmentation_could_not_run).
         out = {

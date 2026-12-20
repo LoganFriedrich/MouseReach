@@ -1,9 +1,9 @@
 """The re-run marker never leaves Processing with its video, and no exit path leaves one behind except while the run is still to be retried.
 
-A marker was left behind in four ways: the trial placing fewer than two cuts returned before the marker was dealt with, so it travelled into the re-segmentation queue's
+A marker was left behind in four ways: the segmenter placing fewer than two cuts returned before the marker was dealt with, so it travelled into the re-segmentation queue's
 bundle and, after a person's work, into Analyzed; an ordinary review return carried a marker found in a bundle back into Processing, where it sent the next ordinary run
-of the video to the trial; a marker left in Processing from an earlier attempt blocked a second take-back (an unlisted file name counts as a person's file, and a return
-never replaces a person's file); and the paths that end a run without a trial cut (a tray that is not cut, a person's cuts, ground truth) are only right if they say so.
+of the video through a re-run's rules; a marker left in Processing from an earlier attempt blocked a second take-back (an unlisted file name counts as a person's file, and a return
+never replaces a person's file); and the paths that end a run without a cut of the segmenter (a tray that is not cut, a person's cuts, ground truth) are only right if they say so.
 
 Built under tmp_path with invented ids; both segmenters are stood in (a real video is never read), and nothing here touches a live folder or database.
 """
@@ -17,7 +17,7 @@ from mousereach.segmentation.core import batch, engine
 from mousereach.pipeline import fsutil
 from mousereach.watcher import rerun_from_segmentation as rr
 
-from test_trial_segmenter_scope import both, _no_settings_no_index, _marker  # noqa: F401  (fixtures and helpers)
+from test_tray_chain_segmenter_is_the_default import both, _no_settings_no_index, _marker  # noqa: F401  (fixtures and helpers)
 from test_rerun_keeps_its_trial_cuts import trial_rig, _declaration_is_not_read, RIG_VID, rig  # noqa: F401  (the watcher's pipeline with the real segmentation step)
 from test_run_all_steps_runs_the_watcher import env, V  # noqa: F401
 from test_run_chosen_takes_back_one_finished_review import queues, triage_bundle, _row, _files  # noqa: F401
@@ -31,9 +31,9 @@ def _no_index_writes(monkeypatch):
     monkeypatch.setattr(index.PipelineIndex, "record_file_created", lambda self, *a, **k: None, raising=False)
 
 
-# ---------------------------------------------------------------- the trial places fewer than two cuts
+# ---------------------------------------------------------------- the segmenter places fewer than two cuts
 
-def test_a_trial_that_places_fewer_than_two_cuts_leaves_the_video_to_a_person_and_the_marker_for_its_route(both, monkeypatch):
+def test_a_segmenter_that_places_fewer_than_two_cuts_leaves_the_video_to_a_person_and_the_marker_for_its_route(both, monkeypatch):
     marker = _marker(both.dir)
     monkeypatch.setattr(engine, "compute", lambda *a, **k: make_result(n_presented=0, fewer=True))
     out = batch.process_single(both.pose)

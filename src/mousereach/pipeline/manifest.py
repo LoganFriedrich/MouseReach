@@ -273,15 +273,17 @@ def create_processing_manifest(
         'timestamps': step_timestamps or {},
     }
 
-    # A video the TRIAL segmenter cut says so, in its own words beside the
-    # versions (its segments file carries segmenter_trial); a video the current
-    # segmenter cut gets no such key.
+    # Which segmenter cut the video, in its own words beside the versions
+    # (the segments file's segmenter_algorithm). A file from the time the
+    # tray-chain segmenter ran on ordered re-runs only carries segmenter_trial;
+    # the key is copied as it stands, and means the same segmenter.
     try:
         with open(seg_path) as f:
             _seg = json.load(f)
+        if isinstance(_seg, dict) and _seg.get('segmenter_algorithm'):
+            manifest['segmenter_algorithm'] = _seg.get('segmenter_algorithm', '')
         if isinstance(_seg, dict) and _seg.get('segmenter_trial') is True:
             manifest['segmenter_trial'] = True
-            manifest['segmenter_algorithm'] = _seg.get('segmenter_algorithm', '')
     except Exception:
         pass
 
