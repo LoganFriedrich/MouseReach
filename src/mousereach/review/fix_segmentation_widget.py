@@ -73,6 +73,7 @@ from .queue_count import (CHECKED_TOOLTIP, RESEG_QUEUE, make_queue_line_label,
 # make the panel wider than a small screen allows).
 CHIP_COLUMNS = 3
 
+from . import filming_problem
 from .keyboard import keep_typing_in_panel, review_keys_on_layer
 
 # How close a proposed boundary has to be to an existing one to count as "the
@@ -708,6 +709,17 @@ after a save that releases).
 
         # --- block 3: Save and Skip (pinned under the scroll area) ----------
         act_block = _block("save_block")
+        from .filming_problem_dialog import BUTTON_STYLE, BUTTON_TEXT, BUTTON_TIP
+        self.problem_btn = QPushButton(BUTTON_TEXT)
+        self.problem_btn.setToolTip(BUTTON_TIP)
+        self.problem_btn.setMinimumHeight(32)
+        self.problem_btn.setStyleSheet(BUTTON_STYLE)
+        self.problem_btn.clicked.connect(self._ask_problem)
+        act_block.layout().addWidget(self.problem_btn)
+        self.problem_line = QLabel("")
+        self.problem_line.setWordWrap(True)
+        self.problem_line.setVisible(False)
+        act_block.layout().addWidget(self.problem_line)
         act = QHBoxLayout()
         for text, slot, style, tip in (
                 ("Save these cuts", self._save, "font-weight: bold;",
@@ -883,7 +895,10 @@ after a save that releases).
         self._pose_frames = None
         self.seg = {} if self._uncut else read_segmentation(self.seg_path)
         self.candidates = list(self.seg.get("candidates") or [])
-        self.boundaries = sorted(int(b) for b in (self.seg.get("boundaries") or []))
+        # Without the places kept for pellets that were not filmed.
+        self.boundaries = sorted(filming_problem.persons_cuts(self.seg))
+        self._set_problem(self.seg.get(filming_problem.KEY)
+                          or filming_problem.suggestion(bundle, stem))
         self.original_boundaries = list(self.boundaries)
         self.n_frames = int(self.seg.get("total_frames") or 0)
 
@@ -1278,6 +1293,48 @@ after a save that releases).
         if last:
             parts.append("THE LAST SAVE: " + last.strip())
         return "\n\n".join(parts)
+
+    def _set_problem(self, doc: Optional[dict]) -> None:
+        """The filming problem this video has (filming_problem.py), applied by
+        Save; one suggested from another video of the recording is only shown."""
+        self._problem = doc
+        text = ""
+        if doc:
+            text = ("Suggested from %s: %s Press the button above to check it."
+                    % (doc["from_video"], filming_problem.words(doc)) if doc.get("from_video")
+                    else "%s Applied when you save." % filming_problem.words(doc))
+        self.problem_line.setText(text)
+        self.problem_line.setVisible(bool(text))
+
+    def _ask_problem(self):
+        if not self.video_stem or not self.seg_path:
+            return
+        from .filming_problem_dialog import ask, told
+        by = os.environ.get("USERNAME", os.environ.get("USER", "unknown"))
+        doc, cleared, others = ask(self, self.video_stem, self.boundaries, by, self._problem)
+        if cleared:
+            self._set_problem(None)
+        if doc is None:
+            return
+        stem, db = self.video_stem, None
+        if doc["kind"] == filming_problem.UNUSABLE:
+            from mousereach.watcher.db_location import open_watcher_db_if_present
+            db, _ = open_watcher_db_if_present()
+            if self._video_layer is not None and hasattr(self._video_layer.data, "close"):
+                self._video_layer.data.close()      # an open file cannot be moved
+            try:
+                filming_problem.set_aside(Path(self.seg_path).parent, stem, doc["note"], by, db=db)
+            except filming_problem.ProblemError as e:
+                QMessageBox.warning(self, "Not set aside", str(e))
+                return
+        else:
+            self._set_problem(doc)
+        if others:
+            QMessageBox.information(self, "The other videos of this recording", told(
+                filming_problem.apply_to_recording(stem, doc, others, db=db)))
+        if doc["kind"] == filming_problem.UNUSABLE:
+            _say(self, "Set aside: %s." % stem)
+            self._next_video()
 
     def _load_video(self, bundle: Path, stem: str):
         """Decode-on-demand layer, added once (swapping layers crashes the
@@ -1739,6 +1796,27 @@ after a save that releases).
                 _say_edit(self, "Not saved: check cuts %d and %d." % doubled[0])
                 return
 
+        problem, placed = self._problem, None
+        if problem and problem.get("from_video"):
+            answer = QMessageBox.question(
+                self, "Suggested problem not checked",
+                "%s\n\nThat was said of another video of this recording. Save this one "
+                "WITHOUT it?" % self.problem_line.text(),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+            problem = None
+        if problem and problem.get("pellets"):
+            # Again on the cuts as they are now: they may have been moved since.
+            try:
+                placed = filming_problem.plan(self.boundaries, problem["kind"],
+                                              problem["pellets"])
+            except filming_problem.ProblemError as e:
+                QMessageBox.warning(self, "The problem does not fit these cuts", str(e))
+                return
+            problem = dict(problem, placeholders=placed.placeholders,
+                           unusable_pellets=placed.unusable)
+
         uncut = not Path(self.seg_path).is_file()
         # A first segments file takes the video's length from its pose file,
         # as the segmenter does (len of the pose table); the video's own
@@ -1761,7 +1839,8 @@ after a save that releases).
         # the segmenter from replacing the cuts on the re-run (hand_cuts says
         # why each is there).
         seg = mark_as_hand_cuts(
-            self.seg, self.boundaries, self.original_boundaries,
+            self.seg, placed.boundaries if placed else self.boundaries,
+            self.original_boundaries,
             os.environ.get("USERNAME", os.environ.get("USER", "unknown")))
         if uncut:
             # The first segments file of a video the segmenter could not cut.
@@ -1787,6 +1866,14 @@ after a save that releases).
                                     if f in self.boundaries]
                                    + list(self._removed_calls))
         seg.pop("guided_walk", None)
+        seg.pop(filming_problem.KEY, None)
+        if problem:
+            seg[filming_problem.KEY] = problem
+        if placed:
+            seg[BOUNDARY_CALLS_KEY] += [
+                {"frame": b, "action": "added", "by": problem["by"], "at": problem["at"],
+                 "note": "keeps the place of a pellet that was not filmed"}
+                for b in placed.placeholders]
 
         # Archive the original, then archive and remove every output computed
         # from the old cuts (a boundary change makes them stale; a person's
@@ -1800,6 +1887,18 @@ after a save that releases).
                                         else "Could not invalidate stale outputs"),
                                  str(e))
             return
+
+        if placed and placed.unusable:
+            # Before the release below: the re-run must find these answers.
+            try:
+                filming_problem.save_answers(
+                    Path(self.seg_path).parent, self.video_stem, seg, problem["kind"],
+                    placed.unusable, problem.get("note", ""))
+            except Exception as e:
+                QMessageBox.critical(self, "Not released",
+                                     "The cuts are saved, but the pellets that cannot be used "
+                                     "could not be marked (%s). Press Save again." % e)
+                return
 
         n_added = len([b for b in self.boundaries if b not in self.original_boundaries])
         n_removed = len([b for b in self.original_boundaries if b not in self.boundaries])
