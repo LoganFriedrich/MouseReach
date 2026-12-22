@@ -865,9 +865,27 @@ after a save that releases).
             self.header.setText("Nothing%s in the queue needs its cuts checked."
                                 % ((" among %s videos" % group) if group else ""))
 
+    def _still_waiting(self, bundle: Path) -> bool:
+        """The list is made when the window opens; since then the video may
+        have been cut by someone else and left the queue."""
+        sp = Path(bundle) / ("%s_segments.json" % Path(bundle).name)
+        try:
+            if sp.is_file():
+                return self._needs_reseg(bundle, read_segmentation(sp))
+            return (Path(bundle).is_dir() and self._uncut_bundle(bundle)
+                    and self._needs_reseg(bundle, {}))
+        except Exception as err:
+            logger.warning("Passed over %s: it could not be read (%s)", bundle, err)
+            return False
+
+    def _drop_videos_that_left(self):
+        while self._queue and not self._still_waiting(self._queue[0]):
+            self._queue.pop(0)
+
     def _next_video(self):
         if self.video_stem:
             self._queue = [b for b in self._queue if b.name != self.video_stem]
+        self._drop_videos_that_left()
         _refresh_queue_line(self)
         if self._queue:
             self._load_bundle(self._queue[0])
@@ -888,6 +906,7 @@ after a save that releases).
             review_claims.release(prev)
         if not review_claims.claim(bundle):
             self._queue = [b for b in self._queue if Path(b) != Path(bundle)]
+            self._drop_videos_that_left()
             _refresh_queue_line(self)
             _say(self, "Skipped: another review window has it open.",
                  "Skipped %s: another review window has it open (%s)."
