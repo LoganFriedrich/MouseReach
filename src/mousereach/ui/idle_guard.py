@@ -11,8 +11,8 @@ THE RULE
   count as activity, so a person who is waiting on the tool is never closed
   out: the 30 minutes start when the tool has completely finished what it was
   doing (``busy``, ``busy_during``, ``BusyThread`` below mark such work).
-* Activity is a key press, a mouse click, the wheel or the mouse moving in any
-  of the tool's windows, and any busy state. Every window of the process is
+* Activity is a key press, a mouse click, the wheel, the mouse moving, or a
+  finger or pen touch in any of the tool's windows, and any busy state. Every window of the process is
   watched, so a tool that opens a second window (the review queues open their
   review windows) is one tool.
 * Two minutes before closing, a dialog says the tool will close for
@@ -443,11 +443,22 @@ def warning_text(tool_name: str, seconds_left: float, timeout_s: float) -> str:
 
 def _activity_types():
     from qtpy.QtCore import QEvent
-    return frozenset([
+    types = [
         QEvent.KeyPress, QEvent.KeyRelease, QEvent.Shortcut,
         QEvent.MouseButtonPress, QEvent.MouseButtonRelease,
         QEvent.MouseButtonDblClick, QEvent.MouseMove, QEvent.Wheel,
-    ])
+    ]
+    # A finger or a pen (a reviewer working from a phone or tablet over Remote
+    # Desktop). The video canvas takes touches for its own pinch zoom, and Qt
+    # makes no mouse event out of a touch that a widget took, so these are
+    # named here: otherwise zooming and dragging the picture by finger would
+    # not count as use.
+    for name in ("TouchBegin", "TouchUpdate", "TouchEnd",
+                 "TabletPress", "TabletMove", "TabletRelease", "NativeGesture"):
+        kind = getattr(QEvent, name, None)
+        if kind is not None:
+            types.append(kind)
+    return frozenset(types)
 
 
 def make_activity_filter(guard: IdleGuard):

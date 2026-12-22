@@ -255,7 +255,6 @@ Each tool opens in its own window and has its own ? guide.
             self._count_again = True
             return
         self._counting = True
-        import threading
 
         def job():
             try:
@@ -265,7 +264,11 @@ Each tool opens in its own window and has its own ? guide.
                 data = {"error": str(e)}
             self._relay.done.emit(data)
 
-        threading.Thread(target=job, daemon=True, name="review-queue-counts").start()
+        # A count in progress is the tool at work, not an idle tool
+        # (ui/idle_guard.py): a person waiting for the numbers is not closed out.
+        from mousereach.ui.idle_guard import BusyThread
+        BusyThread(target=job, daemon=True, name="review-queue-counts",
+                   reason="counting the review queues").start()
 
     def _read_counts(self) -> dict:
         """Everything the tab shows about the queues, read from the folders.
