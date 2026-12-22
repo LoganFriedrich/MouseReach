@@ -8,6 +8,10 @@ only MouseReach machine, name and drop in your videos, press Run, review, export
 a spreadsheet at reach, pellet, session, day or animal level. No automatic
 watcher, hand-score sheet or database is needed.
 
+**Looking after an installation, or changing the code?** Start with
+[docs/MAINTAINING.md](docs/MAINTAINING.md); every document is listed in
+[docs/README.md](docs/README.md).
+
 ---
 
 ## Quick Start
