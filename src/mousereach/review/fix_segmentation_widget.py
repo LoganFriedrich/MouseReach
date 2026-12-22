@@ -1618,7 +1618,12 @@ after a save that releases).
         return any(abs(frame - b) <= SAME_BOUNDARY_FRAMES for b in self.boundaries)
 
     def _refresh_candidates(self):
-        rows = [c for c in self.candidates
+        # Every cut is listed, also one the segmenter never proposed (set by
+        # hand, or the file kept no candidates).
+        proposed = {int(c["frame"]) for c in self.candidates}
+        by_hand = [{"frame": int(b), "by_hand": True} for b in self.boundaries
+                   if int(b) not in proposed]
+        rows = [c for c in list(self.candidates) + by_hand
                 if not (self.only_unused.isChecked() and self._is_cut(int(c["frame"])))]
         rows.sort(key=lambda c: int(c["frame"]))
         self.cand_table.setRowCount(len(rows))
@@ -1626,12 +1631,14 @@ after a save that releases).
         fps = self._fps()
         for i, c in enumerate(rows):
             f = int(c["frame"])
-            cut = self._is_cut(f)
-            vals = ["yes" if cut else "",
+            cut = f in self.boundaries
+            vals = ["yes" if cut else "near a cut" if self._is_cut(f) else "",
                     str(f),
                     "%.1f s" % (f / fps),
+                    "not suggested" if c.get("by_hand") else
                     "%d of 4  (%s)" % (int(c.get("n_proposers") or 0),
                                        ", ".join(c.get("proposers") or [])),
+                    "" if c.get("by_hand") else
                     "%.2f" % float(c.get("consensus_score") or 0.0)]
             for j, v in enumerate(vals):
                 item = QTableWidgetItem(v)

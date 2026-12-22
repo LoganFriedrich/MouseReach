@@ -1213,6 +1213,9 @@ the video out of resegmentation until they have explicitly accepted that a
 boundary is already correctly placed or have corrected it." So:
 - A cut can be added at any frame that is not already a cut, however close to
   another one; the line beside the buttons says what was added or why not.
+- The cut list under **More** shows every cut of the video (green), also those the
+  segmenter never suggested, among its unused suggestions. Click a row to go there;
+  *Drop this cut* removes it.
 - *Save these cuts* refuses unless there are 21 boundaries: one at the start of
   each of the 20 segments and one at the end of segment 20, where the tray moves
   out to the right. The message names the last boundary and the longest stretch
