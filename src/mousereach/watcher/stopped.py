@@ -31,6 +31,16 @@ This module is the one reader of those rows for every screen:
   * ``merge_row_states`` -- the dashboard's folder view plus the row states,
     so its "Failed" filter shows every failed video, not only the ones the
     folders hold.
+  * ``decide`` / ``undecide`` -- a person's word that an unresolvable row
+    is settled for good (a name typo for a video filed under its right name,
+    an empty camera position, a duplicate). WHY: such a row was listed with
+    the ones that wait ("Stopped: needs a person"), and only the wording of
+    its reason told the two apart. The decision is a FIXED START of the
+    row's reason (``DECIDED_REASON``), the way every other meaning of an
+    unresolvable row is recorded (db.INTAKE_MISS_REASON, single_claim's
+    reasons); every screen reads it through ``is_decided`` and shows the row
+    as decided, never as waiting. No other reader matches that start, so a
+    decided row is never brought back by a scan.
 
 Nothing here moves or deletes a file, and nothing writes to the share.
 ASCII-only text (Windows consoles cannot print Unicode).
@@ -49,7 +59,24 @@ logger = logging.getLogger(__name__)
 FAILED = "failed"
 UNRESOLVABLE = "unresolvable"
 PARKED_STOPPED = "parked_repose_stopped"     # a pseudo-state, never written to a row
+# An unresolvable row a person decided is settled: a pseudo-state for the
+# screens, never written to a row (the row stays 'unresolvable').
+UNRESOLVABLE_DECIDED = "unresolvable_decided"
 STOPPED_STATES = (FAILED, UNRESOLVABLE)
+
+# The start of the error_message of an 'unresolvable' row a person decided is
+# settled for good; ": <why> (decided by <who>, <date>; before: <old reason>)"
+# follows it. Written only by ``decide`` (mousereach-watch-unresolvable
+# --decide), taken off only by ``undecide``.
+DECIDED_REASON = "decided, nothing to do"
+_BEFORE = "; before: "
+
+
+def is_decided(reason) -> bool:
+    """Whether an unresolvable row's reason says a person decided it is
+    settled (it starts with ``DECIDED_REASON``)."""
+    return str(reason or "").startswith(DECIDED_REASON)
+
 
 # What a person does, by state. Shown beside each video.
 WHAT_TO_DO = {
@@ -62,6 +89,9 @@ WHAT_TO_DO = {
     PARKED_STOPPED: ("Its bundle was taken out of its review queue for a new pose, "
                      "but the re-pose run stopped part way and no request went out. "
                      "Run mousereach-repose-videos again for this video to finish it."),
+    UNRESOLVABLE_DECIDED: ("Nothing: a person decided this row is settled (the reason "
+                           "says why). mousereach-watch-unresolvable --undecide "
+                           "<video_id> takes the decision back."),
 }
 
 
@@ -162,6 +192,11 @@ def read_stopped(db_path=None, db=None) -> List[dict]:
     out = []
     for r in rows:
         state = r.get("state")
+        if state == UNRESOLVABLE and is_decided(r.get("error_message")):
+            # Decided by a person: listed last under its own name, so no
+            # screen shows it as a video that waits.
+            r = dict(r, state=UNRESOLVABLE_DECIDED, row_state=UNRESOLVABLE)
+            state = UNRESOLVABLE_DECIDED
         out.append({
             "video_id": r.get("video_id"),
             "state": state,
@@ -173,25 +208,105 @@ def read_stopped(db_path=None, db=None) -> List[dict]:
         })
     # Stable sorts, last key first: by state group, newest first within it
     # (ISO times sort as text), then by id.
-    order = {FAILED: 0, PARKED_STOPPED: 1, UNRESOLVABLE: 2}
+    order = {FAILED: 0, PARKED_STOPPED: 1, UNRESOLVABLE: 2, UNRESOLVABLE_DECIDED: 3}
     out.sort(key=lambda r: r["video_id"] or "")
     out.sort(key=lambda r: r["since"] or "", reverse=True)
     out.sort(key=lambda r: order.get(r["state"], 9))
     return out
 
 
+def waiting(rows: Iterable[dict]) -> List[dict]:
+    """The rows of ``read_stopped`` that wait for a person: every one but
+    those a person decided are settled."""
+    return [r for r in rows or () if r.get("state") != UNRESOLVABLE_DECIDED]
+
+
 def counts(db) -> Dict[str, int]:
-    """``{"failed": n, "unresolvable": m}`` from this machine's database
-    (one short COUNT; raises when it cannot be read)."""
+    """``{"failed": n, "unresolvable": m, "decided": k}`` from this machine's
+    database (two short COUNTs; raises when it cannot be read). 'unresolvable'
+    counts only the rows that still wait; the ones a person decided are
+    settled (``DECIDED_REASON``) are counted apart under 'decided', so a
+    node's report never calls a settled row stopped."""
     with db._lock:
         conn = db._get_connection()
         try:
             got = dict(conn.execute(
                 "SELECT state, COUNT(*) FROM videos WHERE state IN (?, ?) GROUP BY state",
                 STOPPED_STATES).fetchall())
+            decided = conn.execute(
+                "SELECT COUNT(*) FROM videos WHERE state = ? "
+                "AND substr(error_message, 1, ?) = ?",
+                (UNRESOLVABLE, len(DECIDED_REASON), DECIDED_REASON)).fetchone()[0]
         finally:
             conn.close()
-    return {s: int(got.get(s, 0)) for s in STOPPED_STATES}
+    out = {s: int(got.get(s, 0)) for s in STOPPED_STATES}
+    out["decided"] = int(decided or 0)
+    out[UNRESOLVABLE] = max(0, out[UNRESOLVABLE] - out["decided"])
+    return out
+
+
+# ------------------------------------------------- a person's decision
+
+def decided_reason(why: str, by: str, when: str, before: str = "") -> str:
+    """The reason text ``decide`` writes (one line)."""
+    text = "%s: %s (decided by %s, %s" % (DECIDED_REASON, " ".join(str(why).split()),
+                                         by, when)
+    before = " ".join(str(before or "").split())
+    return text + (_BEFORE + before if before else "") + ")"
+
+
+def reason_before(reason) -> str:
+    """The reason a decided row carried before the decision ('' when it had
+    none, or the row is not decided)."""
+    text = str(reason or "")
+    if not is_decided(text) or _BEFORE not in text:
+        return ""
+    before = text.split(_BEFORE, 1)[1]
+    return before[:-1] if before.endswith(")") else before
+
+
+def decide(db, video_id: str, why: str, by: str, *, dry_run: bool = False,
+           when: Optional[str] = None) -> Tuple[bool, str]:
+    """Record that a person decided this unresolvable row is settled.
+    ``(changed, message)``. Only a row that is 'unresolvable' NOW is
+    decided (the live row is read first); its earlier reason is kept inside
+    the new one, so ``undecide`` can put it back. Nothing is moved or
+    deleted and the state stays 'unresolvable'."""
+    why = " ".join(str(why or "").split())
+    if not why:
+        return False, f"{video_id}: no reason given; a decision needs one."
+    row = db.get_video(video_id)
+    if row is None:
+        return False, f"{video_id}: this machine's database has no row for it."
+    if row.get("state") != UNRESOLVABLE:
+        return False, (f"{video_id}: its row is '{row.get('state')}', not unresolvable; "
+                       f"only an unresolvable row is decided this way.")
+    old = row.get("error_message") or ""
+    if is_decided(old):
+        return False, f"{video_id}: already decided ({old})"
+    if when is None:
+        from datetime import datetime
+        when = datetime.now().strftime("%Y-%m-%d")
+    new = decided_reason(why, by, when, old)
+    if not dry_run:
+        db.mark_unresolvable(video_id, new)
+    return True, f"{video_id}: {'would be ' if dry_run else ''}recorded as: {new}"
+
+
+def undecide(db, video_id: str, *, dry_run: bool = False) -> Tuple[bool, str]:
+    """Take a decision back: the row gets the reason it had before, and is
+    listed as waiting again. ``(changed, message)``."""
+    row = db.get_video(video_id)
+    if row is None:
+        return False, f"{video_id}: this machine's database has no row for it."
+    old = row.get("error_message") or ""
+    if row.get("state") != UNRESOLVABLE or not is_decided(old):
+        return False, f"{video_id}: not a decided row; nothing to take back."
+    before = reason_before(old) or "decision taken back; no earlier reason recorded"
+    if not dry_run:
+        db.mark_unresolvable(video_id, before)
+    return True, (f"{video_id}: decision {'would be ' if dry_run else ''}taken back; "
+                  f"its reason is again: {before}")
 
 
 # --------------------------------------------------------------- the Re-run
@@ -286,6 +401,8 @@ def rerun(db, video_id: str, from_step: Optional[str] = None,
             now = (db.get_video(video_id) or row).get("state")
             return False, f"{video_id} was not changed: it is now '{now}', not failed."
         return True, f"{video_id} -> {new} (retries given back); the watcher picks it up."
+    if state == UNRESOLVABLE and is_decided(row.get("error_message")):
+        return False, f"{video_id}: {WHAT_TO_DO[UNRESOLVABLE_DECIDED]}"
     if state == UNRESOLVABLE:
         if server is None:
             try:
@@ -314,11 +431,14 @@ def merge_row_states(files: Dict[str, dict], stopped: Iterable[dict]) -> Dict[st
     failed wherever its file sits (the row is the word that counts: it waits
     for a person); a stopped video the folders do not hold at all is added,
     so it can be selected and re-run. An unresolvable video the folders DO
-    hold keeps its folder stage (another machine usually has it in hand)."""
+    hold keeps its folder stage (another machine usually has it in hand). A
+    row a person decided is settled is added under its own stage
+    (``UNRESOLVABLE_DECIDED``), which the "Decided" filter shows."""
     out = dict(files)
     for r in stopped or ():
         vid, state = r.get("video_id"), r.get("state")
-        if not vid or state not in STOPPED_STATES + (PARKED_STOPPED,):
+        if not vid or state not in STOPPED_STATES + (PARKED_STOPPED,
+                                                     UNRESOLVABLE_DECIDED):
             continue
         info = out.get(vid)
         if info is None:
@@ -327,7 +447,8 @@ def merge_row_states(files: Dict[str, dict], stopped: Iterable[dict]) -> Dict[st
                 "locations": [{"stage": stage,
                                "path": "(no file in a scanned folder; watcher database only)"}],
                 "versions": {}, "timestamps": {}, "ground_truths": [],
-                "status": "failed" if state != UNRESOLVABLE else "needs_review",
+                "status": ("validated" if state == UNRESOLVABLE_DECIDED
+                           else "failed" if state != UNRESOLVABLE else "needs_review"),
                 "current_stage": state, "row_state": state,
                 "metadata": {"state": state, "reason": r.get("reason")},
                 "dlc_status": "pending", "seg_status": "pending",

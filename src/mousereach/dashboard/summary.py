@@ -122,6 +122,7 @@ STAGE_TO_PLACE = {
     "outdated": FILED,
     "unresolvable": STOPPED,
     "parked_repose_stopped": STOPPED,
+    "unresolvable_decided": DECIDED,
 }
 
 MAIN_PLACES = [TO_CUT, TO_POSE, POSED, IN_PROGRESS, RESEG, TRIAGE, FILED]

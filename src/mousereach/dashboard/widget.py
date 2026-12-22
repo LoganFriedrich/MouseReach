@@ -225,6 +225,7 @@ STAGE_INFO = {
     "deep_review":  ("Waiting for re-segmentation", "Held out -- segmentation failed or was escalated; needs its cuts fixed in the re-segmentation tools (Review Queues tab).", "act"),
     "failed":       ("Failed, needs a look",       "Processing errored out -- needs investigation. The 'Stopped: needs a person' tab shows why; Re-run there once the cause is fixed.", "bad"),
     "unresolvable": ("Stopped: no file here",      "This machine has no file for it -- usually another machine holds it, or a person set it aside on purpose. The 'Stopped: needs a person' tab shows the reason.", "act"),
+    "unresolvable_decided": ("Decided: nothing to do", "A row for a video that does not exist or is filed under another name (a name typo, an empty camera position, a duplicate). A person decided it is settled; the reason says why. mousereach-watch-unresolvable --undecide takes the decision back.", "done"),
     "parked_repose_stopped": ("Stopped: re-pose unfinished", "Its bundle was taken out of its review queue for a new pose, but the re-pose run stopped part way. Run mousereach-repose-videos again for it.", "bad"),
     # Folder-scan stages (video's stage = which pipeline folder it sits in)
     "raw_collage":  ("Raw collage, needs cropping", "An 8-camera collage in the intake folder -- not yet cropped into single-mouse videos.", "wait"),
@@ -268,6 +269,7 @@ STAGE_FILTERS = [
     ("Stopped: no file on this machine", {"unresolvable", "parked_repose_stopped"}),
     ("Quarantined", {"quarantined"}),
     ("Decided: not usable", {"set_aside_unusable"}),
+    ("Decided: nothing to do (no such video)", {"unresolvable_decided"}),
 ]
 _STAGE_FILTER_MAP = dict(STAGE_FILTERS)
 
@@ -1977,6 +1979,8 @@ class PipelineDashboard(QWidget):
             "in the reason, then press Re-run. 'unresolvable': this computer has no "
             "file for it, usually because another computer holds it or a person set "
             "it aside on purpose; Re-run takes it back only when its file is here. "
+            "Rows a person decided are settled (mousereach-watch-unresolvable "
+            "--decide) are not listed here: nothing is left to do on them. "
             "Other computers' failed videos are counted in the \"Needs your attention\" "
             "section of this dashboard.",
             "Stopped: needs a person"))
@@ -2027,6 +2031,11 @@ class PipelineDashboard(QWidget):
                 table.setRowCount(0)
             return
         self._stopped_rows = rows
+        # The table is "needs a person": rows a person decided are settled
+        # are counted in the note below, not listed (stopped.decide).
+        from mousereach.watcher.stopped import waiting
+        n_decided = len(rows) - len(waiting(rows))
+        rows = waiting(rows)
         if table is not None:
             table.setColumnCount(4)
             table.setRowCount(len(rows))
@@ -2041,8 +2050,12 @@ class PipelineDashboard(QWidget):
                     table.setItem(i, j, item)
         if note is not None:
             n_failed = sum(1 for r in rows if r["state"] == "failed")
-            note.setText(f"{len(rows)} stopped video(s), {n_failed} failed."
-                         if rows else "No stopped videos on this computer.")
+            text = (f"{len(rows)} stopped video(s), {n_failed} failed."
+                    if rows else "No stopped videos on this computer.")
+            if n_decided:
+                text += (f" {n_decided} more row(s) were decided by a person and need "
+                         f"nothing (mousereach-watch-unresolvable --list shows them).")
+            note.setText(text)
         update = getattr(self, "_update_overview_table", None)
         if update is not None and hasattr(self, "overview_table"):
             try:

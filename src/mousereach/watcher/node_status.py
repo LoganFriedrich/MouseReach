@@ -331,7 +331,8 @@ STOPPED_KEY = "stopped"
 
 def stopped_text(record: dict) -> str:
     """One line on a node's stopped videos, from its report's "stopped"
-    counts ({"failed": n, "unresolvable": m}, watcher/stopped.py), or "" when
+    counts ({"failed": n, "unresolvable": m, "decided": k}, watcher/stopped.py;
+    rows a person decided are settled are not in "unresolvable"), or "" when
     it has none stopped. A report without the key says "not reported" --
     never 0: a node on older code, or one whose database could not be read,
     has not said it has none."""

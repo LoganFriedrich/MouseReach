@@ -2031,6 +2031,16 @@ name is a stale second copy, not a video that waits. The counting is the census'
 `locate_sessions.tally`. A recording whose single-animal
 videos all exist further on counts where they are, not as waiting to be cut.
 
+**A row a person decided is settled is not listed as stopped.** The "Stopped: needs a
+person" tab lists the watcher's failed and `unresolvable` rows of this computer. An
+unresolvable row a person recorded as settled (`mousereach-watch-unresolvable --decide`:
+a name typo for a video filed under its right name, an empty camera position, a
+duplicate) is left out of that table; the line under the table says how many there are.
+In the "Every video" table such a row shows as "Decided: nothing to do" and is found with
+the filter "Decided: nothing to do (no such video)", not with "Stopped: no file on this
+machine". **Why:** only the wording of the reason told a settled row from one that waits,
+so settled rows read as work that still had to happen.
+
 **Project and Cohort** drop-downs (both "All" at first) narrow the counts. The
 projects are those found in the video names plus those the lab's settings name
 (its filing rules); the cohorts are those found for the chosen project, never a

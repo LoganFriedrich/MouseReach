@@ -597,6 +597,20 @@ What changed:
   file, which unblocks the collages already poisoned by the old behaviour.
 - `mousereach-watch-unresolvable` lists, sweeps and retries. `--sweep` moves
   existing pathless rows out of the work loop; nothing is deleted.
+- `mousereach-watch-unresolvable --decide <id> --reason <text>` records a
+  person's word that a row is settled for good (a name typo for a video filed
+  under its right name, an empty camera position, a duplicate). The row stays
+  `unresolvable`; its reason gets the fixed start `decided, nothing to do`
+  (`stopped.DECIDED_REASON`), followed by the sentence, who, when and the
+  earlier reason. Every screen reads that start through `stopped.is_decided`
+  and shows the row as decided instead of stopped: the status command, the
+  dashboard (stage "Decided: nothing to do", not in the "Stopped: needs a
+  person" tab), the health lines and the node's stopped counts. No scan
+  matches that start, so a decided row is never brought back; `--undecide`
+  restores the earlier reason. **Why a start of the reason and not a new
+  state:** every other meaning of an unresolvable row is recorded that way
+  (posed files on their way, waiting in the shared singles folder), so no
+  transition, handler or database column had to change.
 
 Separately, the DLC-staleness rule was too blunt. A manifest naming an older
 scorer set scope 'full', which meant "put it back on a GPU". Most such videos

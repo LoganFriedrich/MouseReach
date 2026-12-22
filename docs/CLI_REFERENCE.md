@@ -2256,6 +2256,12 @@ have something in them):
   purpose (the reason says which). `mousereach-watch-unresolvable --list` and
   `--retry` (below) act on them. Earlier versions listed failed videos but not
   these.
+- **Decided by a person, nothing to do** -- one line with a count: the
+  `unresolvable` rows a person recorded as settled with
+  `mousereach-watch-unresolvable --decide` (below). They are rows for videos
+  that do not exist or are filed under another name (a name typo, an empty
+  camera position, a duplicate). They are not listed under "Stopped", because
+  nothing is left to do on them.
 - **Listed by the watchers for a person** -- every item of every list in
   `<NAS root>/attention/` (hand-score holds, collages that could not be cut,
   failed re-runs ...), tagged `[NEEDS A PERSON]` or `[waiting]`, with the list
@@ -2405,6 +2411,9 @@ the log cannot be written, the file is kept.
 
 ```
 usage: mousereach-watch-unresolvable [--list | --sweep | --retry] [--dry-run]
+       mousereach-watch-unresolvable --decide ID [ID ...] --reason TEXT [--by WHO]
+       mousereach-watch-unresolvable --decide --ids FILE --reason TEXT [--by WHO]
+       mousereach-watch-unresolvable --undecide ID [ID ...]
 
 Handle DB rows whose video file this node cannot find anywhere.
 
@@ -2419,8 +2428,42 @@ Handle DB rows whose video file this node cannot find anywhere.
               singles folder is left for the intake to claim. Any other
               copy is listed and left alone. On a processing server it
               changes nothing (its watcher takes videos back by itself).
-  --dry-run   With --sweep/--retry: show what would change, change nothing.
+  --decide    Record that a person decided the named unresolvable rows are
+              settled for good (a name typo for a video filed under its
+              right name, an empty camera position, a duplicate). They are
+              then shown as decided, not as videos that wait. Needs
+              --reason. Nothing is moved or deleted.
+  --undecide  Take such a decision back; the row gets its earlier reason.
+  --ids FILE  With --decide/--undecide: a text file, one video id per line.
+  --reason T  With --decide: why, in one sentence (kept on the row).
+  --by WHO    With --decide: who decided (default: this login).
+  --dry-run   With --sweep/--retry/--decide/--undecide: show what would
+              change, change nothing.
 ```
+
+**Deciding a row.** An `unresolvable` row normally means "this machine has no
+file for the video, another machine has it". Some rows are for a video that
+will never come: the name was a typo and the video is filed under its right
+name, the camera position was empty, or the file was a duplicate. Left alone,
+such a row is listed for ever under "Stopped, no file on this machine" and in
+the dashboard's "Stopped: needs a person" tab, where it reads as work that
+waits. Once a person has checked it:
+
+```
+mousereach-watch-unresolvable --decide 20250911_ABC0216_P1 --reason "name typo for ABC0214, which is filed" --dry-run
+mousereach-watch-unresolvable --decide 20250911_ABC0216_P1 --reason "name typo for ABC0214, which is filed"
+```
+
+The row stays `unresolvable`; its reason now starts with `decided, nothing to
+do:` followed by the sentence given, who decided, the date and the reason it
+had before. From then on `--list` shows it under "Decided by a person, nothing
+to do", `mousereach-watch-status` counts it on its own line, the dashboard
+shows it as "Decided: nothing to do" (filter "Decided: nothing to do (no such
+video)") and leaves it out of the "Stopped: needs a person" tab, a node's
+status report no longer counts it as stopped, and `--retry` and the Re-run
+button leave it alone. Only a row that is `unresolvable` at that moment can be
+decided; any other is refused and nothing changes. `--undecide <id>` puts the
+earlier reason back.
 
 What `--sweep` counts as "the file is here" depends on the machine's role
 (read from its watcher settings; if they cannot be read the command stops
