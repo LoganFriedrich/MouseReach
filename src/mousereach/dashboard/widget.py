@@ -230,6 +230,7 @@ STAGE_INFO = {
     "raw_collage":  ("Raw collage, needs cropping", "An 8-camera collage in the intake folder -- not yet cropped into single-mouse videos.", "wait"),
     "cropped":      ("Cropped, waiting for DLC",   "Cropped to a single-mouse video, waiting for DLC (DeepLabCut).", "wait"),
     "parked_for_repose": ("Parked, waiting for a new pose", "Taken out of its review queue to be posed again (mousereach-repose-videos); it sits in Processing/Repose_Queue/_parked/ until a GPU machine has posed it, then it is analyzed again.", "wait"),
+    "set_aside_unusable": ("Decided: not usable", "A person decided this video cannot be used and set it aside for good, with the reason written down (mousereach-recording-issue --list shows it). Nothing is left to do.", "done"),
     "analyzed":     ("Final output (done)",         "Fully processed -- DLC + all 4 MouseReach algorithms + saved to mousedb. This is the final data output.", "done"),
 }
 
@@ -266,6 +267,7 @@ STAGE_FILTERS = [
     ("Failed", {"failed"}),
     ("Stopped: no file on this machine", {"unresolvable", "parked_repose_stopped"}),
     ("Quarantined", {"quarantined"}),
+    ("Decided: not usable", {"set_aside_unusable"}),
 ]
 _STAGE_FILTER_MAP = dict(STAGE_FILTERS)
 

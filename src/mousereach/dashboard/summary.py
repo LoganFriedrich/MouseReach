@@ -89,6 +89,10 @@ FILED = "filed"
 NEW_POSE = "new_pose"
 STOPPED = "stopped"
 SET_ASIDE = "set_aside"
+# A person decided the video is not usable and set it aside for good. Shown on
+# its own line so it never reads as work that still has to happen, and never
+# counted in what is left to do.
+DECIDED = "decided"
 OTHER = "other"
 NO_VIDEO = "no_video"        # a sheet session with no video yet (sheet mode only)
 
@@ -104,6 +108,7 @@ STAGE_TO_PLACE = {
     "parked_for_repose": NEW_POSE,
     "failed": STOPPED,
     "quarantined": SET_ASIDE,
+    "set_aside_unusable": DECIDED,
     # The watcher database's own words, for the fallback sources that read it
     # instead of the folders.
     "discovered": TO_CUT,
@@ -120,7 +125,9 @@ STAGE_TO_PLACE = {
 }
 
 MAIN_PLACES = [TO_CUT, TO_POSE, POSED, IN_PROGRESS, RESEG, TRIAGE, FILED]
-EXTRA_PLACES = [NEW_POSE, STOPPED, SET_ASIDE, OTHER]
+EXTRA_PLACES = [NEW_POSE, STOPPED, SET_ASIDE, DECIDED, OTHER]
+# Places where nothing is left to do: finished, or decided for good.
+SETTLED_PLACES = (FILED, DECIDED)
 
 # Plain words, no stage names.
 LABELS: Dict[str, str] = {
@@ -134,6 +141,7 @@ LABELS: Dict[str, str] = {
     NEW_POSE: "Sent back to be posed again",
     STOPPED: "Stopped: in the Failed folder, needs a look",
     SET_ASIDE: "Set aside: the file could not be read",
+    DECIDED: "Decided: not usable (set aside for good, nothing to do)",
     OTHER: "Somewhere not named here",
     NO_VIDEO: "On the sheets, no video yet",
 }
@@ -161,6 +169,11 @@ TOOLTIPS: Dict[str, str] = {
              "video, Stopped: needs a person, ...' below and use the 'Stopped: needs a "
              "person' tab for every stopped video.",
     SET_ASIDE: "Set aside because the file or its name could not be read.",
+    DECIDED: "A person decided these videos cannot be used (for example the wrong tray "
+             "was filmed, or the recording stopped right after it started) and set "
+             "them aside with the reason written down. Nothing is left to do on them. "
+             "'mousereach-recording-issue --list' shows each one with its reason, and "
+             "'--undo-video' puts one back.",
 }
 
 UNREADABLE_SHEETS_NOTE = "The tracking sheets could not be read."
@@ -776,7 +789,9 @@ def summarise_focus(files: Mapping[str, Mapping], focus: Focus,
     left = done = unchecked = 0
     for stem, place in places.items():
         n = _pellets_of(stem, sheet)
-        if place == FILED:
+        if place == DECIDED:
+            here = 0            # decided not usable: its pellets are neither left nor done
+        elif place == FILED:
             here, done = n, done + n
         elif place == TRIAGE and stem in open_pellets:
             here = min(int(open_pellets[stem]), n) if n else 0
@@ -801,7 +816,7 @@ def summarise_focus(files: Mapping[str, Mapping], focus: Focus,
         elif key == TRIAGE:
             tip += " Pellets: the ones still waiting for an answer."
         rows.append(Row(key, FOCUS_LABELS[key], nv, tip, pellets=pellets.get(key, 0)))
-    videos_left = sum(n for k, n in videos.items() if k != FILED)
+    videos_left = sum(n for k, n in videos.items() if k not in SETTLED_PLACES)
     note = "Left to do: %s pellets in %s videos (%s pellets done)." % (
         format(left, ","), format(videos_left, ","), format(done, ","))
     tip = ("Pellets: filed pellets are done; in triage the pellets still waiting for "

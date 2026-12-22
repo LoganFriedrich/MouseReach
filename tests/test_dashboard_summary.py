@@ -142,9 +142,9 @@ def test_the_copy_that_wins_when_a_video_is_in_two_places_is_the_documented_orde
     copy beats a filed one."""
     from mousereach.dashboard import folder_scan
     order = sorted(folder_scan._PRIORITY, key=lambda k: -folder_scan._PRIORITY[k])
-    assert order == ["deep_review", "triage", "quarantined", "failed", "analyzed",
-                     "processing", "dlc_complete", "parked_for_repose", "cropped",
-                     "raw_collage"]
+    assert order == ["set_aside_unusable", "deep_review", "triage", "failed", "analyzed",
+                     "quarantined", "processing", "dlc_complete", "parked_for_repose",
+                     "cropped", "raw_collage"]
 
 
 # --- project and cohort ---------------------------------------------------------

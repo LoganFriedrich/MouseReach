@@ -2012,11 +2012,22 @@ and triage on their own rows); filed. Stopped, set-aside and sent-back-for-a-new
 rows appear only when something is there. Where a video is comes from the
 dashboard's own folder scan (`folder_scan.scan_pipeline_folders`). A video in two
 folders counts once, and the copy with the highest `folder_scan._PRIORITY` wins:
-deep review (121), triage (120), quarantine (115), Failed (110), the filed copy
-in Analyzed (100), the working folder (50), the posed folder (40), a bundle parked
-for a new pose (35), the cut video (30), the recording (20). It is not "the
-furthest along": a video that is both filed and in a review queue counts as waiting
-for a person (the actionable state), not as filed. The counting is the census's
+set aside for good as not usable (130), deep review (121), triage (120), Failed (110),
+the filed copy in Analyzed (100), quarantine (95), the working folder (50), the posed
+folder (40), a bundle parked for a new pose (35), the cut video (30), the recording (20).
+It is not "the furthest along": a video that is both filed and in a review queue counts
+as waiting for a person (the actionable state), not as filed.
+
+**A video a person set aside for good is its own row, and is never work that waits.** A
+video in `Review/_Problematic/<video>/` with its `<video>_unusable_video.json`
+(`review/filming_problem.py`) is counted on the row "Decided: not usable (set aside for
+good, nothing to do)", shown only when there is one, and is left out of the focus box's
+"Left to do". **Why:** its posed copy stays in the posed folder, so a decided video was
+counted as "Posed, waiting for analysis" for ever, and a recording whose videos were all
+set aside stayed "waiting to be cut". The decision outranks every other copy for that
+reason; the recording's roll-up counts a set-aside video as cut. A quarantined file
+ranks below the filed copy: a file in quarantine whose video is filed under the same
+name is a stale second copy, not a video that waits. The counting is the census's
 `locate_sessions.tally`. A recording whose single-animal
 videos all exist further on counts where they are, not as waiting to be cut.
 

@@ -38,6 +38,8 @@ from typing import Callable, Dict, Optional
 logger = logging.getLogger(__name__)
 
 _REACHES = "_reaches.json"
+# The folder scan's stage for a video a person set aside for good as not usable.
+SET_ASIDE_UNUSABLE = "set_aside_unusable"
 _QUAR = ".quarantine.json"
 
 # Dedup priority: if a stem shows up in several folders, the highest wins.
@@ -46,11 +48,23 @@ _QUAR = ".quarantine.json"
 # from Analyzed, so the same stem lives in both; the operator needs to see the
 # review-queue membership, not "done".
 _PRIORITY = {
+    # A person set the video aside for good as not usable
+    # (review/filming_problem.py: Review/_Problematic/<video>/ with its
+    # <video>_unusable_video.json). That decision is the last word on the
+    # video, so it wins over every other copy: its posed copy stays in the
+    # posed folder, and without this the dashboard counted a decided video as
+    # "Posed, waiting for analysis" for ever.
+    SET_ASIDE_UNUSABLE: 130,
     # deep_review above triage: deep review supersedes triage, so a video
     # with a bundle in both queues shows as deep review (review_routing.py).
     "triage": 120, "deep_review": 121,
-    "quarantined": 115, "failed": 110,
+    "failed": 110,
     "analyzed": 100,
+    # Below 'analyzed': a quarantined file whose video is filed under the same
+    # name is a stale second copy (the video was read and finished from another
+    # copy), not a video that still waits. Above everything earlier, so a
+    # quarantined file that is the video's only copy still shows as set aside.
+    "quarantined": 95,
     "processing": 50, "dlc_complete": 40,
     # A held video's bundle parked for a new pose (mousereach-repose-videos):
     # its only copy during the round trip. Below the posed folder, so the new
@@ -67,6 +81,7 @@ _BUNDLE_LOOKERS = 16
 _VALIDATED = {"analyzed"}
 _NEEDS_REVIEW = {"triage", "deep_review"}
 _BAD = {"failed", "quarantined"}
+_DECIDED = {SET_ASIDE_UNUSABLE}
 
 # Which pipeline steps are complete at each stage, so the per-step columns (DLC,
 # Seg, Reach, Outcome) are meaningful under the folder scan.
@@ -81,6 +96,7 @@ _STEPS_DONE = {
     "deep_review":  ("dlc",),                             # seg failed / escalated -> seg not trusted
     "quarantined":  (),
     "failed":       (),
+    SET_ASIDE_UNUSABLE: (),
 }
 
 
@@ -91,6 +107,8 @@ def _bucket(state: str) -> str:
         return "needs_review"
     if state in _BAD:
         return "failed"
+    if state in _DECIDED:
+        return "set_aside"      # decided, nothing left to do: not failed, not in progress
     return "in_progress"
 
 
@@ -148,6 +166,32 @@ def _look_at_bundles(root) -> list:
         except OSError:
             mt = 0.0
         return (e.name, e.path, mt)
+
+    if not folders:
+        return []
+    with ThreadPoolExecutor(max_workers=_BUNDLE_LOOKERS) as pool:
+        return [b for b in pool.map(look, folders) if b is not None]
+
+
+def _look_at_set_aside(root) -> list:
+    """``[(video, reason file path, modified time)]`` for every video a person
+    set aside as not usable: a folder ``<video>/`` in ``root`` (the
+    _Problematic folder) that holds ``<video>_unusable_video.json``. Any other
+    folder there (leftovers kept for a person, a recording set aside as a
+    recording issue) is not one. One round trip per folder, asked
+    ``_BUNDLE_LOOKERS`` at a time."""
+    from concurrent.futures import ThreadPoolExecutor
+    from mousereach.review.filming_problem import UNUSABLE_SUFFIX
+
+    folders = [e for e in _listing(root)
+               if not e.name.startswith((".", "_")) and e.is_dir()]
+
+    def look(e):
+        reason = os.path.join(e.path, e.name + UNUSABLE_SUFFIX)
+        try:
+            return (e.name, reason, os.stat(reason).st_mtime)
+        except OSError:
+            return None
 
     if not folders:
         return []
@@ -237,6 +281,15 @@ def scan_pipeline_folders(progress: Optional[Callable[[str], None]] = None) -> D
     for root, state in ((Paths.TRIAGE_REVIEW, "triage"), (Paths.DEEP_REVIEW, "deep_review")):
         for name, path, mt in _look_at_bundles(root):
             add(name, state, path, mt)
+
+    # Videos a person set aside for good as not usable (module comment at
+    # _PRIORITY). Counted in their own place, never as work that waits.
+    try:
+        from mousereach.watcher.recording_issue import problematic_dir
+        for name, path, mt in _look_at_set_aside(problematic_dir()):
+            add(name, SET_ASIDE_UNUSABLE, path, mt)
+    except Exception as e:
+        logger.warning("could not read the videos set aside as not usable: %s", e)
 
     try:
         qdir = WatcherConfig.load().get_quarantine_dir()
