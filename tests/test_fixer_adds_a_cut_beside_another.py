@@ -80,3 +80,15 @@ def test_saving_two_cuts_almost_on_one_frame_asks_first(tmp_path, monkeypatch, y
     assert len(asked) == 1 and "5601 and 5602" in asked[0]
     saved = json.loads(path.read_text(encoding="utf-8"))["boundaries"]
     assert (5602 in saved) is yes
+
+
+def test_every_cut_is_in_the_list_and_can_be_dropped_when_there_are_no_candidates(tmp_path, monkeypatch):
+    viewer, p = _panel(tmp_path, monkeypatch)
+    p.candidates = []
+    p._refresh_candidates()
+    t = p.cand_table
+    assert [(t.item(i, 0).text(), t.item(i, 1).text()) for i in range(t.rowCount())] == [
+        ("yes", str(b)) for b in p.boundaries]
+    t.selectRow(1)
+    p._drop_selected()
+    assert p.boundaries == [201, 3801, 5601] and t.rowCount() == 3
