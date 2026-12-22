@@ -10515,7 +10515,16 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # they cannot run the video goes on exactly as without them. The
         # manifest, the quality check, the hand-score check and the gate below
         # read the files as they read any other.
+        #
+        # Just before them: the answers of the blind AI checkers
+        # (mousereach/checker_answers), for a video a person's take-back
+        # ordered them for (its run marker carries the rows). They are written
+        # as decided by checkers -- their own source, no algorithm version
+        # raised -- and FIRST, so the added steps see only the pellets still
+        # open afterwards. On every other pass this only puts the reaches the
+        # checkers named back on an assignments file written anew.
         if not skip_outcomes:
+            self._checker_answers(video_id)
             self._added_steps(video_id, video_data.get('current_path'))
 
         # --- Provenance manifest (travels with the bundle if the video is held) ---
@@ -10574,6 +10583,31 @@ class ProcessingOrchestrator(BaseOrchestrator):
         self._extract_features_and_finish(video_id, dlc_path, skip_outcomes,
                                           pipeline_duration,
                                           keep_filed_decisions=_reuses_analysis)
+
+    def _checker_answers(self, video_id: str) -> None:
+        """The turn of the blind AI checkers' answers
+        (checker_answers.run_step_status says what is written and when). Never
+        raises and never fails or parks the video: answers that cannot be
+        written leave the files as the steps before wrote them and say why in
+        the log, and the checks and the gate decide as they always do."""
+        step_start = time.time()
+        try:
+            from mousereach import checker_answers
+            folder = self.processing_dir
+            if checker_answers.ordered_for(folder, video_id):
+                self.db.log_step(video_id, 'checker_answers', 'started')
+            status = checker_answers.run_step_status(folder, video_id)
+            said, could_not = status["said"], status["could_not_run"]
+        except Exception as e:
+            could_not = str(e)
+            said = f"checker answers COULD NOT BE WRITTEN ({e}); the video goes on"
+        if said:
+            (logger.warning if could_not else logger.info)(f"{video_id}: {said}")
+            try:
+                self.db.log_step(video_id, 'checker_answers', 'failed' if could_not else 'completed',
+                                 message=said, duration=time.time() - step_start)
+            except Exception:
+                pass
 
     def _added_steps(self, video_id: str, raw=None) -> None:
         """The turn of the added outcome and reach steps (added_steps.run_step

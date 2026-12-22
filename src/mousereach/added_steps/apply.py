@@ -93,8 +93,10 @@ def _keep_copies(files: List[Path], seg_path: Path, archive_dir=None) -> Path:
     return dest
 
 
-def _set_reaches(assign_doc: dict, seg_num: int, outcome: str, reach) -> bool:
-    """Label the reaches of ``seg_num`` for a decision. False (nothing changed) when a touched outcome's reach is not one of the segment's reaches."""
+def _set_reaches(assign_doc: dict, seg_num: int, outcome: str, reach, key: str = STEPS_KEY, drop=()) -> bool:
+    """Label the reaches of ``seg_num`` for a decision. False (nothing changed) when a touched outcome's reach is not one of the segment's reaches.
+    ``key`` marks each reach of the segment with who decided (these steps by default; mousereach/checker_answers passes its own and names this
+    one in ``drop``, so a reach never carries two deciders)."""
     mine = [r for r in (assign_doc.get("reaches") or []) if isinstance(r, dict) and r.get("segment_num") == seg_num and not r.get("before_first_cut")]
     causal = None
     if outcome != "untouched":
@@ -111,7 +113,9 @@ def _set_reaches(assign_doc: dict, seg_num: int, outcome: str, reach) -> bool:
         if causal is None or ifr is None or not (int(causal["start_frame"]) <= int(ifr) <= int(causal["end_frame"])):
             r["segment_ifr"] = None
         r.pop("triage_reason", None)
-        r[STEPS_KEY] = True
+        for other in drop:
+            r.pop(other, None)
+        r[key] = True
     return True
 
 
