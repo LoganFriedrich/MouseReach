@@ -3525,6 +3525,11 @@ The notes box travels with the video.
         self._save_next_video_btn.setEnabled(enabled)
         self._flag_session_btn.setEnabled(enabled)
         self._problem_btn.setEnabled(enabled)
+        from . import filming_problem as fp
+        from .filming_problem_dialog import BUTTON_TEXT
+        said = (fp.suggestion(self._bundle_dir, self._video_stem)
+                if enabled and getattr(self, "_bundle_dir", None) else None)
+        self._problem_btn.setText(BUTTON_TEXT + (": check the suggestion" if said else ""))
         self._escalate_btn.setEnabled(enabled and not self._deep_review)
         self._clear_deep_btn.setEnabled(enabled and self._deep_review)
 

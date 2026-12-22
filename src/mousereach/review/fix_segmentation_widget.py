@@ -1300,8 +1300,10 @@ after a save that releases).
         self._problem = doc
         text = ""
         if doc:
-            text = ("Suggested from %s: %s Press the button above to check it."
-                    % (doc["from_video"], filming_problem.words(doc)) if doc.get("from_video")
+            source = ("Said in triage" if doc.get("from_video") == self.video_stem
+                      else "Suggested from %s" % doc.get("from_video"))
+            text = ("%s: %s Press the button above to check it."
+                    % (source, filming_problem.words(doc)) if doc.get("from_video")
                     else "%s Applied when you save." % filming_problem.words(doc))
         self.problem_line.setText(text)
         self.problem_line.setVisible(bool(text))
@@ -1800,8 +1802,7 @@ after a save that releases).
         if problem and problem.get("from_video"):
             answer = QMessageBox.question(
                 self, "Suggested problem not checked",
-                "%s\n\nThat was said of another video of this recording. Save this one "
-                "WITHOUT it?" % self.problem_line.text(),
+                "%s\n\nSave this video WITHOUT it?" % self.problem_line.text(),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return

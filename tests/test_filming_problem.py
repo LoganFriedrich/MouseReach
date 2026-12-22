@@ -68,7 +68,6 @@ def queue(tmp_path, monkeypatch):
     monkeypatch.setattr(Paths, "DEEP_REVIEW", review / "deep_review")
     monkeypatch.setattr(Paths, "TRIAGE_REVIEW", review / "triage")
     monkeypatch.setattr(Paths, "REVIEW_ROOT", review, raising=False)
-    monkeypatch.setenv("MOUSEREACH_REVIEW_DIR", str(tmp_path / "answers"))
     return review
 
 
@@ -131,3 +130,60 @@ def test_the_recordings_eight_videos_are_found(queue, monkeypatch):
         {name.lower(): [{"path": "Unanalyzed/Multi-Animal/" + name}]}, 1.0, "", "ok"))
     got = fp.same_recording("20250101_ABC0103_P1")
     assert len(got) == 7 and "20250101_ABC0103_P1" not in got and "20250101_ABC0108_P1" in got
+
+
+# ------------------------------------------------------------------ in the tools
+
+def _fixer(tmp_path, monkeypatch):
+    pytest.importorskip("napari")
+    import fixseg_support as fx
+    from mousereach.review import fix_segmentation_widget as W
+    monkeypatch.setattr(W, "ADD_DELAY_MS", 0)
+    from mousereach.review import causal_review_io as io
+    monkeypatch.setattr(io, "_default_index_dir", lambda: tmp_path / "records")
+    _, _, p = fx.build_panel(tmp_path, monkeypatch, n_cuts=4, human=False,
+                             reason="segmentation: cuts wrong")
+    for _ in range(4):
+        fx.button(p, "Yes").click()
+    return fx, W, p
+
+
+def test_the_fixer_saves_the_problem_with_the_cuts_and_shows_it_again(tmp_path, monkeypatch):
+    fx, W, p = _fixer(tmp_path, monkeypatch)
+    from mousereach.review import filming_problem_dialog as D
+    from mousereach.review.causal_review_io import load_causal_review
+    from mousereach.review.hand_cuts import uncalled_boundaries
+    cuts, path, stem = list(p.boundaries), p.seg_path, p.video_stem
+    monkeypatch.setattr(D, "ask", lambda *a, **k: (
+        fp.record(fp.STARTED_LATE, "3", "door opened", "me", fp.plan(cuts, fp.STARTED_LATE, "3")),
+        False, []))
+    fx.button(p, "Problem with this video").click()
+    assert "first full segment is pellet 3" in p.problem_line.text()
+    p._save()
+    seg = json.loads(path.read_text())
+    assert seg["boundaries"] == [0, 1] + cuts and seg[fp.KEY]["note"] == "door opened"
+    assert not uncalled_boundaries(seg)
+    _, by = load_causal_review(stem, path.parent)
+    assert by[1]["human"]["outcome"] == by[2]["human"]["outcome"] == "no_pellet"
+    p._load_bundle(path.parent)
+    assert p.boundaries == cuts and "pellet 3" in p.problem_line.text()
+
+
+def test_the_window_says_what_will_happen_before_it_is_saved():
+    pytest.importorskip("qtpy")
+    from qtpy.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from mousereach.review.filming_problem_dialog import ProblemDialog
+    d = ProblemDialog(None, "20250101_ABC0101_P1", CUTS, ["20250101_ABC0102_P1"], "me")
+    assert not d.ok.isEnabled()
+    radio, _, field = d._rows[fp.STARTED_LATE]
+    radio.setChecked(True)
+    assert not d.ok.isEnabled()
+    field.setText("2")
+    assert d.ok.isEnabled() and d.answer["unusable_pellets"] == [1]
+    assert d.says.text() == ("The segment starting at frame 345 is pellet 2. Usable pellets: "
+                             "2, 3, 4. Not usable: 1.")
+    d._rows[fp.UNUSABLE][0].setChecked(True)
+    assert not d.ok.isEnabled()              # needs a note
+    d.note.setPlainText("camera fell")
+    assert d.ok.isEnabled() and d.for_all

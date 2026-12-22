@@ -33,7 +33,8 @@ ALWAYS_VISIBLE = sorted([
     "Here because: not every boundary was confirmed by a person",
     "Rev", "Play", "Stop", "Speed:", "0.25x", "0.5x", "1x", "2x", "4x", "8x",
     "<seg", "<<", "<", "-1", "+1", ">", ">>", "seg>",
-    "< Back a boundary", "More", "Save these cuts", "Skip this video"])
+    "< Back a boundary", "More", "Problem with this video", "Save these cuts",
+    "Skip this video"])
 
 # Said on the panel before the change; none of it may be seen any more.
 GONE_FROM_THE_PANEL = [
@@ -136,7 +137,8 @@ def test_the_panel_is_three_separate_blocks(panel):
         f = panel.findChild(QFrame, name)
         return {b.text() for b in f.findChildren(QAbstractButton)}
     assert texts_in("nav_block") >= {"Rev", "Play", "Stop", "<seg", "seg>", "+1", "< Back a boundary"}
-    assert texts_in("save_block") == {"Save these cuts", "Skip this video"}
+    assert texts_in("save_block") == {"Problem with this video", "Save these cuts",
+                                      "Skip this video"}
     assert texts_in("answer_block") == {"Yes", "Here", "None", "Add"}
     # Video name, queue count and the reason are outside all three.
     blocks = [panel.findChild(QFrame, n) for n in ("answer_block", "nav_block", "save_block")]
