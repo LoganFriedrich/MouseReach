@@ -73,12 +73,20 @@ from .queue_count import (CHECKED_TOOLTIP, RESEG_QUEUE, make_queue_line_label,
 # make the panel wider than a small screen allows).
 CHIP_COLUMNS = 3
 
+from . import filming_problem
 from .keyboard import keep_typing_in_panel, review_keys_on_layer
 
 # How close a proposed boundary has to be to an existing one to count as "the
 # same boundary". The segmenter merges candidates within 30 frames, so anything
 # inside that is the same tray advance seen twice.
+# It only marks proposals: a person may set two cuts this close (the tray can be
+# moved twice in a row), so it never refuses a person's cut.
 SAME_BOUNDARY_FRAMES = 30
+
+# Two cuts this close or closer are nearly always one tray move marked twice,
+# and the extra one hides a missing cut elsewhere in the count of 21. Saving
+# asks about them; it does not refuse.
+DOUBLED_CUT_FRAMES = 5
 
 
 def read_segmentation(path: Path) -> dict:
@@ -143,7 +151,22 @@ def _block(name: str) -> "QFrame":
 # has none yet, or every boundary it has is answered. One button, "Add", then
 # puts a boundary at the frame the video is on.
 NO_BOUNDARY_QUESTION = "No boundary yet. Is the wall on the slit middle here?"
-BOUNDARIES_SET_QUESTION = "{n} {boundaries} set. Add the next one?"
+BOUNDARIES_SET_QUESTION = "{n} of {full} boundaries set. Add the next one?"
+ALL_SET_LINE = "All {full} boundaries set. Press Save these cuts."
+TOO_MANY_LINE = "{n} boundaries set, but there should be {full}. Remove the extra."
+
+# A full video: 20 segments, a boundary at the start of each and one more at
+# the end of the last, where the tray moves out to the right.
+FULL_BOUNDARIES = filming_problem.FULL_BOUNDARIES
+
+
+def boundaries_line(n: int) -> str:
+    """What the question says once every boundary there is has its answer."""
+    if n == 0:
+        return NO_BOUNDARY_QUESTION
+    line = (BOUNDARIES_SET_QUESTION if n < FULL_BOUNDARIES else
+            ALL_SET_LINE if n == FULL_BOUNDARIES else TOO_MANY_LINE)
+    return line.format(n=n, full=FULL_BOUNDARIES)
 
 # What the panel says when some of a video's cuts already have a person's
 # answer ("18 of 21 already set by a person"): one short phrase.
@@ -181,6 +204,17 @@ def _say(window, short: str, full: str = "") -> None:
     set_tip = getattr(window.status, "setToolTip", None)
     if set_tip is not None:
         set_tip(full)
+
+
+def _say_edit(window, text: str) -> None:
+    """Say what a cut edit did, beside the answer buttons and on the status
+    line. The line belongs to the video being edited: _load_bundle clears it, so
+    it is never read as being about the next video."""
+    _say(window, text)
+    window._edit_line = text
+    line = getattr(window, "gw_status", None)
+    if line is not None:
+        line.setText(text)
 
 
 def _refresh_queue_line(window) -> None:
@@ -281,7 +315,7 @@ revisits the previous one.
 When there is no boundary to ask about -- the video has none yet (the
 segmenter could not cut it), or every one is answered -- the three buttons
 give way to one, "Add", and the question reads "No boundary yet. Is the wall on
-the slit middle here?" or "N boundaries set. Add the next one?". Put the video
+the slit middle here?" or "N of 21 boundaries set. Add the next one?". Put the video
 on the frame where the centre of the wall is on the slit middle and press
 "Add": a boundary is added there (the same as "Add a cut at the current frame"
 under "More") and counts as answered. Add as many as the video needs, then
@@ -690,6 +724,17 @@ after a save that releases).
 
         # --- block 3: Save and Skip (pinned under the scroll area) ----------
         act_block = _block("save_block")
+        from .filming_problem_dialog import BUTTON_STYLE, BUTTON_TEXT, BUTTON_TIP
+        self.problem_btn = QPushButton(BUTTON_TEXT)
+        self.problem_btn.setToolTip(BUTTON_TIP)
+        self.problem_btn.setMinimumHeight(32)
+        self.problem_btn.setStyleSheet(BUTTON_STYLE)
+        self.problem_btn.clicked.connect(self._ask_problem)
+        act_block.layout().addWidget(self.problem_btn)
+        self.problem_line = QLabel("")
+        self.problem_line.setWordWrap(True)
+        self.problem_line.setVisible(False)
+        act_block.layout().addWidget(self.problem_line)
         act = QHBoxLayout()
         for text, slot, style, tip in (
                 ("Save these cuts", self._save, "font-weight: bold;",
@@ -853,6 +898,10 @@ after a save that releases).
                 self.header.setText("Queue finished (the rest is open in other "
                                     "review windows).")
             return
+        # What an edit said about the last video is not about this one.
+        if getattr(self, "_edit_line", "") and self.status.text() == self._edit_line:
+            _say(self, "")
+        self._edit_line = ""
         self.video_stem = stem
         self.seg_path = bundle / ("%s_segments.json" % stem)
         # No segments file (the segmenter could not run): start from no cuts;
@@ -861,7 +910,10 @@ after a save that releases).
         self._pose_frames = None
         self.seg = {} if self._uncut else read_segmentation(self.seg_path)
         self.candidates = list(self.seg.get("candidates") or [])
-        self.boundaries = sorted(int(b) for b in (self.seg.get("boundaries") or []))
+        # Without the places kept for pellets that were not filmed.
+        self.boundaries = sorted(filming_problem.persons_cuts(self.seg))
+        self._set_problem(self.seg.get(filming_problem.KEY)
+                          or filming_problem.suggestion(bundle, stem))
         self.original_boundaries = list(self.boundaries)
         self.n_frames = int(self.seg.get("total_frames") or 0)
 
@@ -1076,17 +1128,16 @@ after a save that releases).
         (_gw_load shows it again as soon as a boundary is asked about)."""
         self._set_adding(True)
         # A new state starts with no leftover line: what the last state said
-        # ("All 21 boundaries answered.") is not about this one.
+        # ("21 of 21 boundaries answered.") is not about this one.
         self.gw_status.setText("")
         self._gw_frame = None
         n = len(self.boundaries)
         self.gw_plain.setText(
-            NO_BOUNDARY_QUESTION if n == 0 else BOUNDARIES_SET_QUESTION.format(
-                n=n, boundaries="boundary" if n == 1 else "boundaries"))
+            boundaries_line(n))
         self.gw_plain.setToolTip(
             "Step the video to the frame where the centre of the wall is on "
-            "the slit middle and press Add. When every boundary is set, press "
-            "Save these cuts.")
+            "the slit middle and press Add. Segment 20 needs a boundary at its "
+            "end too, where the tray moves out to the right.")
         self.gw_mark.setVisible(False)
         self._gw_fill_candidate_row(self.gw_cands, int(self._playhead_frame() or 0))
 
@@ -1187,7 +1238,7 @@ after a save that releases).
             # still missing (the cut table and the segment table under More
             # show every cut).
             self._gw_show_adding()
-            self.gw_status.setText("All %d boundaries answered." % total)
+            self.gw_status.setText("%d of %d boundaries answered." % (total, FULL_BOUNDARIES))
 
     def _gw_quick_yes(self):
         """Pinned 'Yes': the boundary is right as it stands."""
@@ -1256,6 +1307,50 @@ after a save that releases).
         if last:
             parts.append("THE LAST SAVE: " + last.strip())
         return "\n\n".join(parts)
+
+    def _set_problem(self, doc: Optional[dict]) -> None:
+        """The filming problem this video has (filming_problem.py), applied by
+        Save; one suggested from another video of the recording is only shown."""
+        self._problem = doc
+        text = ""
+        if doc:
+            source = ("Said in triage" if doc.get("from_video") == self.video_stem
+                      else "Suggested from %s" % doc.get("from_video"))
+            text = ("%s: %s Press the button above to check it."
+                    % (source, filming_problem.words(doc)) if doc.get("from_video")
+                    else "%s Applied when you save." % filming_problem.words(doc))
+        self.problem_line.setText(text)
+        self.problem_line.setVisible(bool(text))
+
+    def _ask_problem(self):
+        if not self.video_stem or not self.seg_path:
+            return
+        from .filming_problem_dialog import ask, told
+        by = os.environ.get("USERNAME", os.environ.get("USER", "unknown"))
+        doc, cleared, others = ask(self, self.video_stem, self.boundaries, by, self._problem)
+        if cleared:
+            self._set_problem(None)
+        if doc is None:
+            return
+        stem, db = self.video_stem, None
+        if doc["kind"] == filming_problem.UNUSABLE:
+            from mousereach.watcher.db_location import open_watcher_db_if_present
+            db, _ = open_watcher_db_if_present()
+            if self._video_layer is not None and hasattr(self._video_layer.data, "close"):
+                self._video_layer.data.close()      # an open file cannot be moved
+            try:
+                filming_problem.set_aside(Path(self.seg_path).parent, stem, doc["note"], by, db=db)
+            except filming_problem.ProblemError as e:
+                QMessageBox.warning(self, "Not set aside", str(e))
+                return
+        else:
+            self._set_problem(doc)
+        if others:
+            QMessageBox.information(self, "The other videos of this recording", told(
+                filming_problem.apply_to_recording(stem, doc, others, db=db)))
+        if doc["kind"] == filming_problem.UNUSABLE:
+            _say(self, "Set aside: %s." % stem)
+            self._next_video()
 
     def _load_video(self, bundle: Path, stem: str):
         """Decode-on-demand layer, added once (swapping layers crashes the
@@ -1609,15 +1704,7 @@ after a save that releases).
         c = self._selected_candidate()
         if not c:
             return
-        f = int(c["frame"])
-        if self._is_cut(f):
-            _say(self, "Frame %d is already a cut." % f)
-            return
-        self.boundaries = sorted(self.boundaries + [f])
-        self._call(f, "added")
-        _say(self, "Added a cut at frame %d." % f)
-        self._refresh_candidates(); self._refresh_segments()
-        self._gw_repoint()
+        self._add_cut(int(c["frame"]))
 
     def _drop_selected(self):
         c = self._selected_candidate()
@@ -1626,14 +1713,15 @@ after a save that releases).
         f = int(c["frame"])
         near = [b for b in self.boundaries if abs(b - f) <= SAME_BOUNDARY_FRAMES]
         if not near:
-            _say(self, "Frame %d is not a cut." % f)
+            _say_edit(self, "Frame %d is not a cut." % f)
             return
-        for b in near:
-            self.boundaries.remove(b)
-            self._uncall(b)
-        _say(self, "Removed the cut near frame %d." % f)
+        # Only the nearest: another cut close by is a cut of its own.
+        b = min(near, key=lambda x: abs(x - f))
+        self.boundaries.remove(b)
+        self._uncall(b)
         self._refresh_candidates(); self._refresh_segments()
         self._gw_repoint()
+        _say_edit(self, "Removed the cut at frame %d." % b)
 
     def _add_here(self):
         if not self._has_video():
@@ -1646,15 +1734,24 @@ after a save that releases).
             self.gw_status.setText("Could not read the current frame -- "
                                    "nothing was changed.")
             return
-        if self._is_cut(f):
-            _say(self, "There is already a cut at frame %d." % f)
+        self._add_cut(f)
+
+    def _add_cut(self, f: int) -> None:
+        """Add a person's cut at frame ``f``. Only the very same frame is
+        refused: how close two cuts may be is the person's call."""
+        if f in self.boundaries:
+            _say_edit(self, "There is already a cut at frame %d." % f)
             return
+        near = [b for b in self.boundaries if abs(b - f) <= SAME_BOUNDARY_FRAMES]
         self.boundaries = sorted(self.boundaries + [f])
         self._call(f, "added")
-        _say(self, "Added a cut at frame %d (not one the algorithm "
-                            "proposed)." % f)
         self._refresh_candidates(); self._refresh_segments()
         self._gw_repoint()                  # the question follows its cut / counts the cuts set
+        text = "Added a cut at frame %d." % f
+        if near:
+            b = min(near, key=lambda x: abs(x - f))
+            text = "Added a cut at frame %d (%d from the cut at %d)." % (f, abs(b - f), b)
+        _say_edit(self, text)
 
     def _reset(self):
         self.boundaries = list(self.original_boundaries)
@@ -1699,6 +1796,61 @@ after a save that releases).
             self._gw_load()
             return
 
+        cuts = sorted(self.boundaries)
+        doubled = [(a, b) for a, b in zip(cuts, cuts[1:]) if b - a <= DOUBLED_CUT_FRAMES]
+        if doubled:
+            gap, a, b = max((b - a, a, b) for a, b in zip(cuts, cuts[1:]))
+            answer = QMessageBox.question(
+                self, "Two cuts almost on the same frame",
+                "These cuts are almost on the same frame: %s.\n\n"
+                "That is usually one tray move marked twice, with a cut missing "
+                "somewhere else. The longest stretch without a cut is %d to %d "
+                "(%d frames).\n\nSave anyway?"
+                % ("; ".join("%d and %d" % d for d in doubled), a, b, gap),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                _say_edit(self, "Not saved: check cuts %d and %d." % doubled[0])
+                return
+
+        problem, placed = getattr(self, "_problem", None), None
+        if problem and problem.get("from_video"):
+            answer = QMessageBox.question(
+                self, "Suggested problem not checked",
+                "%s\n\nSave this video WITHOUT it?" % self.problem_line.text(),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+            problem = None
+        # A filming problem that says which pellets were filmed explains
+        # another count; nothing else does.
+        if not filming_problem.full_count(len(cuts)) and not (problem or {}).get("pellets"):
+            from .filming_problem_dialog import BUTTON_TEXT
+            short = FULL_BOUNDARIES - len(cuts)
+            gap, a, b = max((b - a, a, b) for a, b in zip(cuts, cuts[1:]))
+            QMessageBox.warning(
+                self, "%d boundaries, not %d" % (len(cuts), FULL_BOUNDARIES),
+                ("A full video has %d boundaries: one at the start of each of the 20 "
+                 "segments and one at the end of segment 20, where the tray moves out "
+                 "to the right. This one has %d.\n\n" % (FULL_BOUNDARIES, len(cuts)))
+                + (("Add the missing %s. The last boundary is at frame %d; the longest "
+                    "stretch without one is %d to %d (%d frames).\n\nIf part of the video "
+                    "was not filmed, press \"%s\" and say so, then save."
+                    % ("one" if short == 1 else str(short), cuts[-1], a, b, gap, BUTTON_TEXT))
+                   if short > 0 else "Remove the extra %s." % ("one" if short == -1 else str(-short)))
+                + "\n\nNothing was saved.")
+            _say_edit(self, "Not saved: %d of %d boundaries." % (len(cuts), FULL_BOUNDARIES))
+            return
+        if problem and problem.get("pellets"):
+            # Again on the cuts as they are now: they may have been moved since.
+            try:
+                placed = filming_problem.plan(self.boundaries, problem["kind"],
+                                              problem["pellets"])
+            except filming_problem.ProblemError as e:
+                QMessageBox.warning(self, "The problem does not fit these cuts", str(e))
+                return
+            problem = dict(problem, placeholders=placed.placeholders,
+                           unusable_pellets=placed.unusable)
+
         uncut = not Path(self.seg_path).is_file()
         # A first segments file takes the video's length from its pose file,
         # as the segmenter does (len of the pose table); the video's own
@@ -1721,7 +1873,8 @@ after a save that releases).
         # the segmenter from replacing the cuts on the re-run (hand_cuts says
         # why each is there).
         seg = mark_as_hand_cuts(
-            self.seg, self.boundaries, self.original_boundaries,
+            self.seg, placed.boundaries if placed else self.boundaries,
+            self.original_boundaries,
             os.environ.get("USERNAME", os.environ.get("USER", "unknown")))
         if uncut:
             # The first segments file of a video the segmenter could not cut.
@@ -1747,6 +1900,14 @@ after a save that releases).
                                     if f in self.boundaries]
                                    + list(self._removed_calls))
         seg.pop("guided_walk", None)
+        seg.pop(filming_problem.KEY, None)
+        if problem:
+            seg[filming_problem.KEY] = problem
+        if placed:
+            seg[BOUNDARY_CALLS_KEY] += [
+                {"frame": b, "action": "added", "by": problem["by"], "at": problem["at"],
+                 "note": "keeps the place of a pellet that was not filmed"}
+                for b in placed.placeholders]
 
         # Archive the original, then archive and remove every output computed
         # from the old cuts (a boundary change makes them stale; a person's
@@ -1760,6 +1921,18 @@ after a save that releases).
                                         else "Could not invalidate stale outputs"),
                                  str(e))
             return
+
+        if placed and placed.unusable:
+            # Before the release below: the re-run must find these answers.
+            try:
+                filming_problem.save_answers(
+                    Path(self.seg_path).parent, self.video_stem, seg, problem["kind"],
+                    placed.unusable, problem.get("note", ""))
+            except Exception as e:
+                QMessageBox.critical(self, "Not released",
+                                     "The cuts are saved, but the pellets that cannot be used "
+                                     "could not be marked (%s). Press Save again." % e)
+                return
 
         n_added = len([b for b in self.boundaries if b not in self.original_boundaries])
         n_removed = len([b for b in self.original_boundaries if b not in self.boundaries])

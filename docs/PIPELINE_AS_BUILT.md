@@ -8460,3 +8460,18 @@ Going back. Set `segmentation.algorithm` to `multi` in the lab settings (no depl
 The frozen chain reads three small files by a fixed path in a folder that is not permanent (a session's scratch folder on the processing machine): `paths.json` (its list of videos it holds in its own cache, read by `extract_v1_prod.py`), `answered_spans.json` (read by the same stage for every video) and `pack/index.parquet` (read by `ep_run_prod.py`). For a video its lists do not name it reads nothing else there: the per-video files under `v1` are only looked for, and are built in the run folder when absent. When that folder is cleaned, every video ended as "could not run" at the hash check.
 
 `added_steps/runner.py: restore_missing_inputs` runs before each chain run and before a lot's preflight. The lab settings name the files (section `added_steps`, key `restore_missing_inputs`: a mapping of the path the chain reads to its permanent copy). A file that is missing is put back only when the permanent copy's sha256 is the one a hash list of the settings (`hash_file`, `extra_hash_files`) records for the path the chain reads; it is copied beside the target, hashed again and moved into place in one step, and one WARNING names what was restored. A copy that does not match, a copy that cannot be read, or a path no hash list names restores nothing: the steps could not run, with that as the recorded cause, and the video is tried again at its next pass. A file that is present but changed is not replaced; the hash check refuses it as before. The chain's own files are not edited. Tests: `tests/test_added_steps.py` (restored and run; mismatch, unreadable copy and unrecorded path are could-not-run).
+
+## checker answers: open pellets decided by the blind AI checkers
+
+`mousereach-rerun-from-segmentation --checker-answers <answers_all.csv> --list <videos>` sends waiting triage videos back with the answers the blind AI
+checkers gave for their open pellets (`mousereach/checker_answers`). The writer runs after reach assignment and before the added steps, the checks and the
+gate (`watcher/orchestrator.py: _checker_answers`), only for a video that carries the command's run marker. A row counts only when its batch passed every
+hidden test pellet and the checkers agreed. It is written only when its frames and reach match the video's files exactly, the pellet is still open, no person
+answered or marked it, and it is not a hand-score question; `checker_answers/apply.py` lists the rules and every row not written keeps its reason in
+`checker_answers_run.not_written`.
+
+**What is written.** Outcomes file: `outcome`, `stage` `checkers:three_agreed` (or `checkers:two_stronger_agreed`), `flagged_for_review` false and a `checkers`
+block with the batch, the answers file and its hash, and what the segment said `before`. Assignments file: the named reach is causal, the segment's other
+reaches are misses, each marked `checkers`. No algorithm version is raised and no review record is written. Readers see the source `checkers`
+(`outcome_source`, `causal_reach_source`), never `human_review`; a person's answer or ground truth outranks it. The replaced files are kept in
+`_archived/outcomes_before_checker_answers_<time>`.

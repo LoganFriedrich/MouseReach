@@ -277,6 +277,15 @@ def held_or_filed_on_share(video_id: str) -> Optional[Tuple[str, str]]:
                                 f"queue ({INCOMING_DIR_NAME})")
         except OSError:
             continue
+    # A person set the whole video aside as unusable (review/filming_problem.py):
+    # no computer takes it in again.
+    try:
+        from mousereach.review.filming_problem import set_aside_reason
+        why = set_aside_reason(video_id)
+        if why:
+            return 'deep_review', "a person set it aside as unusable (%s)" % why
+    except Exception as err:
+        logger.warning('%s: could not check the videos set aside: %s', video_id, err)
     try:
         from mousereach.archive.core import get_archive_destination
         archived_here = get_archive_destination(video_id)

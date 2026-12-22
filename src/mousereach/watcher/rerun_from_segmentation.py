@@ -76,6 +76,23 @@ still asks 'are you sure?'" do not apply (nothing is replaced and the question s
 an unreadable copy of its review, a watcher at work on it, a crystallized video) is the same with and without the flag, and the plain command without the
 flag refuses as it always did; a filed video is never taken (it is not in a queue).
 
+WITH THE ANSWERS OF THE BLIND AI CHECKERS (--checker-answers FILE_OR_FOLDER, off by default)
+------------------------------------------------------------------------------------------
+    mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt [--preview]
+    mousereach-rerun-from-segmentation --lot-report --checker-answers answers_all.csv --list videos.txt      (after the watcher has passed)
+Open triage segments that the blind AI checkers answered (mousereach/checker_answers says when an answer counts) are written into the video's own
+outcome and assignment files as DECIDED BY CHECKERS -- never as a person's answer, never as a review record, and told apart from the added steps' calls.
+Each named video that is taken back carries a run marker with its rows of the answers table (pipeline/fsutil.CHECKER_ANSWERS_MARKER_SUFFIX); its run
+writes them after reach assignment, before the added steps, the checks and the gate. The entry is chosen as for --added-steps (entry_for):
+  * cuts of the version 3 segmenter, or boundaries a person set or confirmed: entry NEW STEPS ONLY. Nothing is cut again or replaced, the run resumes at
+    the checks, and a person's answers, marks and open questions stay as they are (the writer never touches a segment a person answered, marked or asks
+    about: checker_answers/apply.py lists every rule);
+  * neither: the run of this command as it always was, FROM SEGMENTATION -- and then the video gets NO checker answer, because the answers were given on
+    the segments as they were cut before. --preview says so.
+--preview also says, per video, how many of its answers would be written and why each other one would not (the writer's own rules, read on the bundle
+where it lies). A video none of whose rows could be written is not taken back at all ("nothing to write"). The refusals are those of --added-steps: a
+video open in a review window, an unreadable copy of its review, a watcher at work on it, a crystallized video.
+
 ASCII-only text (it is printed on Windows consoles).
 """
 from __future__ import annotations
@@ -535,6 +552,22 @@ def _write_steps_marker(bundle: Path, video_id: str, entry: str, calls_from=None
     return path
 
 
+def _write_checker_marker(bundle: Path, video_id: str, entry: str, rows, files) -> Path:
+    """The checker answers' run marker (mousereach/checker_answers): it carries this video's rows of the answers table, so the run writes what the
+    person ordered whatever happens to the table afterwards. ``entry`` ENTRY_SEGMENTATION tells the writer the video is cut again first, so none of
+    the rows is written (they were given on the earlier segments)."""
+    from mousereach.pipeline.fsutil import write_json_atomic, CHECKER_ANSWERS_MARKER_SUFFIX
+    from mousereach.checker_answers import answers as _answers
+    path = Path(bundle) / ("%s%s" % (video_id, CHECKER_ANSWERS_MARKER_SUFFIX))
+    write_json_atomic(path, {"what": "write the answers of the blind AI checkers for this video's open segments as decided by checkers, ordered by a person",
+                             "starts_at": entry,
+                             "answers_files": [{"path": f.get("path"), "sha256": f.get("sha256")} for f in (files or [])],
+                             "answers": _answers.marker_rows(rows or []),
+                             "requested_by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
+                             "requested_at": datetime.now().isoformat(timespec="microseconds")}, indent=2)
+    return path
+
+
 def _write_marker(bundle: Path, video_id: str, earlier: Optional[dict] = None) -> Path:
     from mousereach.pipeline.fsutil import write_json_atomic
     path = Path(bundle) / ("%s%s" % (video_id, MARKER_SUFFIX))
@@ -604,19 +637,24 @@ def _queue_bundle(video_id: str) -> Path:
     return Path(Paths.DEEP_REVIEW) / video_id
 
 
-def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = False, added_steps: bool = False, calls_from=None) -> Optional[str]:
+def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = False, added_steps: bool = False, calls_from=None,
+              checker_answers: Optional[dict] = None) -> Optional[str]:
     """Take one video back from its queue to Processing, to run from segmentation (the triage queue; with ``from_resegmentation`` also an eligible video of the
     re-segmentation queue). None on success, else why not (nothing moved). ``added_steps``: the video also carries the added steps' marker, and one whose cuts
-    are the version 3 segmenter's already starts at the checks instead (entry_for)."""
+    are the version 3 segmenter's already starts at the checks instead (entry_for). ``checker_answers`` (``{"rows", "files"}``: this video's rows of the
+    checkers' answers table): the video carries the checker answers' marker and takes the same entry."""
     from mousereach.watcher import review_return
-    why = refusal(video_id, db, from_resegmentation=from_resegmentation, added_steps=added_steps)
+    why = refusal(video_id, db, from_resegmentation=from_resegmentation, added_steps=added_steps or checker_answers is not None)
     if why:
         return why
     bundle = _queue_bundle(video_id)
     from mousereach.config import Paths
     from_deep = bool(getattr(Paths, "DEEP_REVIEW", None)) and Path(bundle).parent == Path(Paths.DEEP_REVIEW)
     if not from_deep:
-        return _move_back(bundle, video_id, db, processing_dir, None, added_steps=added_steps, calls_from=calls_from)
+        return _move_back(bundle, video_id, db, processing_dir, None, added_steps=added_steps, calls_from=calls_from, checker_answers=checker_answers)
+    if checker_answers is not None:
+        return ("%s is in the re-segmentation queue; checker answers are written only for a video waiting in the triage queue (they were given on its "
+                "segments there); nothing was moved" % video_id)
     # A re-segmentation video is a person's to cut. From here to the end of the move this command holds the video's review claim (review/review_claims), so a
     # review window picking its next video passes it by, and the eligibility is asked once more under that claim. WHY: between the check above and the move a
     # reviewer could open the video in the fixer and start setting cuts that the move would then take away from under the window.
@@ -636,14 +674,16 @@ def take_back(video_id: str, db, processing_dir, from_resegmentation: bool = Fal
         review_claims.release(bundle)
 
 
-def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optional[dict], added_steps: bool = False, calls_from=None) -> Optional[str]:
+def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optional[dict], added_steps: bool = False, calls_from=None,
+               checker_answers: Optional[dict] = None) -> Optional[str]:
     """The move of take_back, once every refusal has been asked: keep a copy of the outputs, write the kept reason (``routing`` given: a re-segmentation video) and
     the run marker into the bundle, and return it to Processing all or nothing. None on success, else why not (nothing moved, nothing written left behind)."""
     from mousereach.watcher import review_return
     from_deep = routing is not None
     # Ordered through the added steps and already cut by the version 3 segmenter: no re-cut, so no segmentation marker and no re-cut history; the run resumes at
     # the checks with the added steps' marker alone. Every other video goes the way it always did, plus that marker when the added steps were asked for.
-    steps_only = added_steps and not from_deep and entry_for(bundle, video_id) == ENTRY_STEPS
+    # A video ordered for checker answers takes the same entry with its own marker.
+    steps_only = bool(added_steps or checker_answers is not None) and not from_deep and entry_for(bundle, video_id) == ENTRY_STEPS
     why = _keep_copy_of_outputs(bundle, video_id, processing_dir)
     if why:
         return why
@@ -656,6 +696,9 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
             # stored calls belong to the cuts the stored run read: they are offered only to a video that is not cut again
             written.append(_write_steps_marker(bundle, video_id, ENTRY_STEPS if steps_only else ENTRY_SEGMENTATION,
                                                calls_from=calls_from if steps_only else None))
+        if checker_answers is not None:
+            written.append(_write_checker_marker(bundle, video_id, ENTRY_STEPS if steps_only else ENTRY_SEGMENTATION,
+                                                 checker_answers.get("rows"), checker_answers.get("files")))
         if not steps_only:
             written.append(_write_marker(bundle, video_id, earlier=routing))
             marked = _record_rerun_history(bundle, video_id)
@@ -670,7 +713,8 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
     ok = False
     try:
         ok = review_return._return_to_processing(bundle, video_id, Path(processing_dir), db,
-                                                 "rerun_through_added_steps" if steps_only else "rerun_from_segmentation",
+                                                 ("rerun_through_added_steps" if added_steps else "rerun_through_checker_answers") if steps_only
+                                                 else "rerun_from_segmentation",
                                                  resume_from=RESUME_AT_STEPS if steps_only else RESUME_AT)
     except Exception as e:
         logger.exception("re-run from segmentation: take-back of %s failed", video_id)
@@ -738,14 +782,45 @@ def _preview_words(vid: str, from_deep: bool, added_steps: bool = False) -> str:
                                      " With clean cuts the added outcome and reach steps run after reach assignment." if added_steps else ""))
 
 
+def _checker_plan(bundle, vid: str, rows, entry: str) -> Dict:
+    """What the checker answers' writer would do with this video's rows on the bundle where it lies (checker_answers/apply.plan: reads only)."""
+    from mousereach.checker_answers import apply as _apply, STARTS_AT_SEGMENTATION, STARTS_AT_STEPS
+    return _apply.plan(Path(bundle), vid, rows, starts_at=STARTS_AT_STEPS if entry == ENTRY_STEPS else STARTS_AT_SEGMENTATION)
+
+
+def _checker_words(vid: str, entry: str, why_entry: str, plan: Dict) -> str:
+    """The preview sentence of one video ordered for checker answers."""
+    not_written = "; ".join("frames %s-%s NOT WRITTEN: %s" % (x.get("seg_start"), x.get("seg_end"), x.get("reason")) for x in plan["not_written"])
+    if entry != ENTRY_STEPS:
+        return ("%s is in the triage queue and %s: entry FROM SEGMENTATION, it can be taken back to run FROM SEGMENTATION with the version 3 segmenter "
+                "(then reach, outcome, assignment, the checks and the gate), and it gets NO CHECKER ANSWER: its segments change, and its %d row(s) of the "
+                "answers file were given on the segments as they are cut now.%s" % (vid, why_entry, plan["n_rows"], (" " + not_written) if not_written else ""))
+    if plan["could_not_run"]:
+        return ("%s is in the triage queue and %s: entry NEW STEPS ONLY, but its checker answers could not be written now: %s."
+                % (vid, why_entry, plan["could_not_run"]))
+    written = "; ".join("segment %d (frames %s-%s): %s%s, batch %s, %s"
+                        % (w["segment_num"], w["row"].get("seg_start"), w["row"].get("seg_end"), w["outcome"],
+                           (" by reach %d-%d" % tuple(w["reach"])) if w["reach"] else "", w["row"].get("batch"), w["row"].get("stage"))
+                        for w in plan["write"])
+    return ("%s is in the triage queue and %s: entry NEW STEPS ONLY, it is not cut again and can be taken back to have its CHECKER ANSWERS written (its "
+            "cuts, reaches, outcomes and assignments, and any person's answers, marks and open questions, are kept; then the checks and the gate). Of its "
+            "%d row(s) of the answers file %d would be WRITTEN as decided by checkers%s%s"
+            % (vid, why_entry, plan["n_rows"], len(plan["write"]), (": " + written) if written else "", (". " + not_written) if not_written else ""))
+
+
 def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], None]] = None, preview: bool = False,
-                            from_resegmentation: bool = False, added_steps: bool = False, calls_from=None) -> List[Dict]:
+                            from_resegmentation: bool = False, added_steps: bool = False, calls_from=None,
+                            checker_answers: Optional[Dict] = None) -> List[Dict]:
     """Take each named triage video back and run it from segmentation. Returns one dict per video: ``video``, ``did`` ('refused', 'would take back', 'taken back and
     queued for the watcher', 'taken back and run by hand'), ``said`` (one sentence for a person) and, for a run by hand, ``run`` (run_one's summary). Never raises.
     ``from_resegmentation`` (off unless a person asks): a named video waiting in the RE-SEGMENTATION queue is taken too, when no person set or confirmed its
     boundaries there and nobody is at work on it (resegmentation_refusal; answers and notes do not refuse it); the reason it was there is kept beside it (_keep_reason).
     ``added_steps`` (off unless a person asks): every video taken back runs through the added outcome and reach steps; one the version 3 segmenter already cut
-    starts at the checks and is not cut again (entry_for; ``entry`` in its dict says which)."""
+    starts at the checks and is not cut again (entry_for; ``entry`` in its dict says which).
+    ``checker_answers`` (off unless a person asks; the checkers' answers table as checker_answers.answers.load gives it): every video taken back carries
+    its rows of the table and has them written as decided by checkers on its way (mousereach/checker_answers); the entry is chosen as for
+    ``added_steps``, a video that is cut again gets no answer, and one none of whose rows could be written is not taken back (``did`` 'nothing to
+    write'). ``plan`` in a video's dict is what the writer would do (checker_answers/apply.plan)."""
     from mousereach.watcher import run_one
     out: List[Dict] = []
 
@@ -789,7 +864,13 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
             if stop:
                 rec.update(did="not sent", said="%s was not sent: %s" % (vid, stop))
                 continue
-            why = refusal(vid, db, from_resegmentation=from_resegmentation, added_steps=added_steps)
+            rows = None
+            if checker_answers is not None:
+                rows = list((checker_answers.get("by_video") or {}).get(vid) or [])
+                if not rows:
+                    rec.update(did="nothing to write", said="%s: the answers file holds no row for it; nothing was done" % vid)
+                    continue
+            why = refusal(vid, db, from_resegmentation=from_resegmentation, added_steps=added_steps or checker_answers is not None)
             if why:
                 rec["said"] = why
                 _say(vid, why)
@@ -797,10 +878,41 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
             from_deep = Path(_queue_bundle(vid)).parent == Path(Paths.DEEP_REVIEW) if getattr(Paths, "DEEP_REVIEW", None) else False
             queue = "the re-segmentation queue" if from_deep else "the triage queue"
             start = "segmentation"
-            if added_steps:
+            if added_steps or checker_answers is not None:
                 rec["entry"] = ENTRY_SEGMENTATION if from_deep else entry_for(_queue_bundle(vid), vid)
+            if added_steps:
                 start = ("the added outcome and reach steps (its cuts, reaches, outcomes and assignments kept)" if rec["entry"] == ENTRY_STEPS
                          else "segmentation, then through the added outcome and reach steps")
+            checker = None
+            if checker_answers is not None:
+                if from_deep:
+                    rec["said"] = ("%s is in the re-segmentation queue; checker answers are written only for a video waiting in the triage queue (they "
+                                   "were given on its segments there); nothing was done" % vid)
+                    continue
+                _entry, why_entry = entry_and_why(_queue_bundle(vid), vid)
+                rec["plan"] = _checker_plan(_queue_bundle(vid), vid, rows, rec["entry"])
+                words = _checker_words(vid, rec["entry"], why_entry, rec["plan"])
+                if rec["entry"] == ENTRY_STEPS and rec["plan"]["could_not_run"]:
+                    rec.update(did="refused", said="%s was not taken back: its checker answers could not be written now (%s)"
+                                                   % (vid, rec["plan"]["could_not_run"]))
+                    continue
+                if rec["entry"] == ENTRY_STEPS and not rec["plan"]["write"] and not added_steps:
+                    rec.update(did="nothing to write", said="%s was not taken back, none of its %d row(s) of the answers file can be written: %s"
+                               % (vid, rec["plan"]["n_rows"],
+                                  "; ".join("frames %s-%s NOT WRITTEN: %s" % (x.get("seg_start"), x.get("seg_end"), x.get("reason"))
+                                            for x in rec["plan"]["not_written"])))
+                    continue
+                checker = {"rows": rows, "files": checker_answers.get("files") or []}
+                if not added_steps:
+                    start = ("the checker answers (its cuts, reaches, outcomes and assignments kept)" if rec["entry"] == ENTRY_STEPS
+                             else "segmentation; it is cut again and gets no checker answer")
+                else:
+                    start += "; its checker answers are written before them" if rec["entry"] == ENTRY_STEPS else "; it is cut again and gets no checker answer"
+                if preview:
+                    rec.update(did="would take back", said=words)
+                    if added_steps:
+                        rec["said"] += " It would also pass the added outcome and reach steps."
+                    continue
             if preview:
                 rec.update(did="would take back", said=_preview_words(vid, from_deep, added_steps))
                 if added_steps and calls_from and rec.get("entry") == ENTRY_STEPS:
@@ -809,7 +921,8 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
                     rec["said"] += (" Its stored calls in %s would be written (no chain run)." % calls_from if _stored is not None
                                     else " The chain would be run on it; its stored calls would not be used: %s." % _why)
                 continue
-            why = take_back(vid, db, processing_dir, from_resegmentation=from_resegmentation, added_steps=added_steps, calls_from=calls_from)
+            why = take_back(vid, db, processing_dir, from_resegmentation=from_resegmentation, added_steps=added_steps, calls_from=calls_from,
+                            checker_answers=checker)
             if why:
                 rec["said"] = why
                 _say(vid, why)
@@ -843,8 +956,27 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
 
 
 def summary_line(rec: Dict) -> str:
-    return "[%s] %s" % ({"refused": "NOT DONE", "not sent": "NOT SENT", "would take back": "PREVIEW"}.get(rec.get("did"), "OK"),
+    return "[%s] %s" % ({"refused": "NOT DONE", "not sent": "NOT SENT", "would take back": "PREVIEW",
+                         "nothing to write": "NOTHING TO WRITE"}.get(rec.get("did"), "OK"),
                         rec.get("said") or rec.get("did"))
+
+
+def checker_lot_result(video_ids, list_file=None, checker_answers: Optional[Dict] = None) -> Dict:
+    """What the checker answers did for these videos (checker_answers/lot.py: read from the videos' own files, wherever they are now), as text lines;
+    with ``list_file`` the lines are also written beside it (``<list>.checker_answers_report.txt``) and the videos for which the answers could not
+    be written into ``<list>.checker_answers_could_not_run.txt``, a list ready to be sent again."""
+    from mousereach.checker_answers import lot
+    from mousereach.watcher import run_one
+    res = lot.lot_report([run_one.video_id_of(v) for v in video_ids],
+                         by_video=(checker_answers.get("by_video") or {}) if checker_answers is not None else None)
+    if list_file:
+        try:
+            Path(str(list_file) + ".checker_answers_report.txt").write_text("\n".join(res["lines"]) + "\n", encoding="utf-8")
+            again = [v for vids in res["could_not_run"].values() for v in vids]
+            Path(str(list_file) + ".checker_answers_could_not_run.txt").write_text("".join(v + "\n" for v in again), encoding="utf-8")
+        except OSError as e:
+            res["lines"].append("(the report could not be written beside %s: %s)" % (list_file, e))
+    return res
 
 
 def lot_result(video_ids, list_file=None) -> Dict:
@@ -891,10 +1023,24 @@ def main(argv=None) -> int:
                           "belong to the video's present files: its pellets are the stored pellets, every open pellet has a stored call, each stored reach "
                           "is one of the pellet's reaches, and no input file changed after the stored run scored the video. Otherwise the chain is run. "
                           "--preview says which"))
+    ap.add_argument("--checker-answers", dest="checker_answers", metavar="FILE_OR_FOLDER",
+                    help=("write the answers of the BLIND AI CHECKERS for the named triage videos (use with --list or video names, and --preview first): the "
+                          "checkers' answers table (answers_all.csv) or a folder holding it (also one answers_all.csv per folder directly inside). A segment "
+                          "is written, as DECIDED BY CHECKERS (its own source: never a person's answer, never a review record, no algorithm version raised), "
+                          "only when its row is a case of a batch that passed every test pellet on which the checkers agreed; its frames are exactly a "
+                          "segment of the video's files; its reach is exactly one detected reach of that segment (none for untouched); the segment is still "
+                          "open; no person answered, marked or asks about it; and it is not a bench / hand-score question. Nothing is written for a video "
+                          "one of whose answers does not fit its files. Every row not written is recorded with its reason (NOT WRITTEN: reason). A video "
+                          "the version 3 segmenter or a person cut keeps its cuts, reaches, outcomes and assignments (entry NEW STEPS ONLY); any other video "
+                          "is re-run from segmentation as without this flag and gets NO checker answer, because its segments change. --preview says, per "
+                          "video, the entry and what would be written. A video none of whose rows can be written is not taken back. With --lot-report: the "
+                          "checker answers' report for the named videos"))
     ap.add_argument("--lot-report", action="store_true",
                     help=("send nothing: say what the added outcome and reach steps did for the named videos, read from their own files wherever they are "
                           "now (videos run, pellets decided, pellets NOT SURE by rule, videos that COULD NOT RUN by cause, videos not run yet); with --list "
-                          "the report is also written beside the list file. Exit code 1 when a video could not run or has not been run yet"))
+                          "the report is also written beside the list file. Exit code 1 when a video could not run or has not been run yet. With "
+                          "--checker-answers it is the checker answers' report instead (videos run, segments written by stage, rows NOT WRITTEN by reason, "
+                          "videos for which the answers could not be written, videos not run yet), with the same exit code"))
     ap.add_argument("--from-resegmentation", action="store_true",
                     help=("also take NAMED videos that wait in the re-segmentation queue, when no person set or confirmed their boundaries there and nobody is at "
                           "work on them (no cuts, confirmation, clear, claim or change in the last 30 minutes) and they were sent there by \"Escalate: bad "
@@ -909,6 +1055,23 @@ def main(argv=None) -> int:
     if not ids:
         print("[NOT DONE] no video was named: give video names, --list FILE or --project NAME (nothing in the triage queue matched)")
         return 1
+    checker = None
+    if args.checker_answers:
+        if args.from_resegmentation or args.group:
+            print("[NOT DONE] --checker-answers takes named triage videos only (--list FILE or video names): the answers were given on the segments of "
+                  "videos waiting in the triage queue, so it is not combined with --from-resegmentation or --project")
+            return 1
+        try:
+            from mousereach.checker_answers import answers as _answers
+            checker = _answers.load(args.checker_answers)
+        except Exception as e:
+            print(_ascii("[NOT DONE] %s. Nothing was done." % e))
+            return 1
+        print(_ascii("checker answers: %s" % "; ".join("%s (%d rows, sha256 %s)" % (f["path"], f["rows"], f["sha256"][:12]) for f in checker["files"])))
+    if args.lot_report and checker is not None:
+        res = checker_lot_result(ids, args.list_file, checker)
+        print(_ascii("\n".join(res["lines"])))
+        return 1 if (res["could_not_run"] or res["not_yet"]) else 0
     if args.lot_report:
         res = lot_result(ids, args.list_file)
         print(_ascii("\n".join(res["lines"])))
@@ -916,12 +1079,20 @@ def main(argv=None) -> int:
     bad = 0
     sent_now = []
     for rec in rerun_from_segmentation(ids, progress=None, preview=args.preview, from_resegmentation=args.from_resegmentation,
-                                       added_steps=args.added_steps, calls_from=args.calls_from if args.added_steps else None):
+                                       added_steps=args.added_steps, calls_from=args.calls_from if args.added_steps else None,
+                                       checker_answers=checker):
         print(_ascii(summary_line(rec)))
         if rec["did"] in ("refused", "not sent") or (rec.get("run") or {}).get("error"):
             bad += 1
-        elif rec["did"] != "would take back":
+        elif rec["did"] not in ("would take back", "nothing to write"):
             sent_now.append(rec["video"])
+    if checker is not None and not args.preview and sent_now:
+        # The lot's result so far. Videos queued for a running watcher show as "not run yet" until it has done them: ask again with
+        # --lot-report --checker-answers.
+        res = checker_lot_result(sent_now, args.list_file, checker)
+        print(_ascii("\n".join(res["lines"])))
+        if res["could_not_run"]:
+            bad += 1
     if args.added_steps and not args.preview and sent_now:
         # The lot's result so far. Videos queued for a running watcher show as "not run yet" until it has done them: ask again with --lot-report.
         res = lot_result(sent_now, args.list_file)

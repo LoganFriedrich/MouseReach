@@ -383,6 +383,45 @@ moves any such bundle already sitting in triage. If a person has cleared the
 video in re-segmentation and kept those cuts, there is no pellet in such a segment
 to ask about, and it stops holding the video.
 
+### Problem with this video: a recording that started late, ended early or cannot be used
+
+Both review tools have one amber button, **Problem with this video**. Press it
+and choose what is wrong:
+
+| Choose | Then type | What happens |
+|---|---|---|
+| The whole video is unusable | a short note (required) | the video leaves the queue for good; its files are kept |
+| The recording started late | the pellet of the first full segment, e.g. `2` | the segments get their true pellet numbers; the earlier pellets are "not usable" |
+| The recording ended early | the pellet of the last full segment | later pellets are "not usable" |
+| Some segments are missing | which pellets, e.g. `7` or `7, 9` | later segments keep their true pellet numbers |
+| Only some segments are usable | which pellets, e.g. `5` or `3-9` | the others are "not usable" |
+| Nothing is wrong (re-segmentation tool only) | a note | the note is saved with the video |
+
+The line above OK says what the answer will do before anything is saved.
+
+**In the re-segmentation tool** set the boundaries of the segments you can see
+(one at the start of each, one at the end of the last), press the button, then
+**Save these cuts**. To say "this one segment is usable, and it is pellet 5":
+two boundaries around it, *Only some segments are usable*, `5`.
+
+**In triage** an answer that only rules pellets out is saved at once. One that
+changes the pellet numbers sends the video to re-segmentation, where the answer
+is waiting.
+
+**The other videos of the recording.** One recording films 8 mice at once, so
+its problem belongs to all 8 videos. The tick box is on by default: an unusable
+recording sets all of them aside; any other answer is shown as a suggestion when
+each video is opened, because each has its own cuts. A video that is already
+filed is listed and left alone.
+
+What is stored: a pellet that was not filmed keeps its place in the cuts as a
+placeholder (`filming_problem.placeholders` in the segments file), and every
+pellet that cannot be used has a person's answer with the outcome `no_pellet`:
+not counted as presented, never asked, never compared with a hand score.
+A video set aside is in `Processing/Review/_Problematic/<video>/`;
+`mousereach-recording-issue --list` lists them and `--undo-video VIDEO` brings
+one back. Code: `review/filming_problem.py`.
+
 ### Escalating out of triage
 
 Part of triage is checking that the pellet on screen is the pellet the
@@ -1144,7 +1183,7 @@ Per boundary:
 - **Add** is the one button shown when there is no boundary to ask about: the
   video has none yet (the segmenter could not cut it, or bailed out and left
   none), or every boundary it has is answered. The question then reads "No
-  boundary yet. Is the wall on the slit middle here?" or "N boundaries set. Add
+  boundary yet. Is the wall on the slit middle here?" or "N of 21 boundaries set. Add
   the next one?". With the video on the frame where the centre of the wall is
   on the slit middle, **Add** puts a boundary there by the same code as *Add a
   cut at the current frame* under **More** (it counts as answered), so the
@@ -1172,6 +1211,17 @@ clears every answer.
 human to at least look at every single boundary ... can't save and can't send
 the video out of resegmentation until they have explicitly accepted that a
 boundary is already correctly placed or have corrected it." So:
+- A cut can be added at any frame that is not already a cut, however close to
+  another one; the line beside the buttons says what was added or why not.
+- *Save these cuts* refuses unless there are 21 boundaries: one at the start of
+  each of the 20 segments and one at the end of segment 20, where the tray moves
+  out to the right. The message names the last boundary and the longest stretch
+  without one, which is where the missing one usually is. The exception is a video
+  that was not filmed in full: press *Problem with this video*, say which pellets
+  were filmed, then save.
+- *Save these cuts* asks first when two cuts are 5 frames apart or less: that is
+  usually one tray move marked twice, with a cut missing somewhere else. The
+  question names the longest stretch without a cut, which is the place to look.
 - *Save these cuts* refuses while any cut has no answer (nothing is written).
 - The saved file carries `boundary_calls`: one entry per cut,
   `{frame, action: accepted|moved|added|removed, shown_frame, by, at}`
