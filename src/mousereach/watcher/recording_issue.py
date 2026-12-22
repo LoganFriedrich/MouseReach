@@ -627,7 +627,10 @@ def main(argv=None) -> int:
     p.add_argument("--by", help="who is setting it aside (default: your login name)")
     p.add_argument("--check", action="store_true",
                    help="only run the automatic check on FILE and say what it finds; move nothing")
-    p.add_argument("--list", action="store_true", help="list every recording set aside")
+    p.add_argument("--list", action="store_true", help="list every recording set aside, and "
+                   "every single video a person set aside as unusable")
+    p.add_argument("--undo-video", metavar="VIDEO", help="put a single video that was set aside "
+                   "as unusable back into its review queue")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
@@ -639,7 +642,21 @@ def main(argv=None) -> int:
             print("%s\n    %s\n    flagged by %s at %s" % (
                 _ascii(name), _ascii(d.get("reason")), _ascii(d.get("flagged_by")),
                 d.get("flagged_at")))
+        from mousereach.review.filming_problem import set_aside_reason
+        root = problematic_dir()
+        for d in sorted(root.iterdir()) if root and root.is_dir() else []:
+            why = set_aside_reason(d.name, root) if d.is_dir() else None
+            if why:
+                print("%s (one video, unusable)\n    %s" % (_ascii(d.name), _ascii(why)))
         return 0
+    if a.undo_video:
+        from mousereach.review.filming_problem import undo
+        try:
+            print("[OK] moved back: %s" % _ascii(undo(a.undo_video)))
+            return 0
+        except Exception as e:
+            print("[FAIL] %s" % _ascii(e))
+            return 1
     if not a.file:
         p.print_usage()
         return 2

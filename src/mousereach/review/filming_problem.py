@@ -36,7 +36,7 @@ Its folder moves from the review queue to ``Processing/Review/_Problematic/
 is deleted. ``set_aside_reason`` is what the watchers ask (locate.
 held_or_filed_on_share), so no computer takes the video in again. Undo:
 
-    python -m mousereach.review.filming_problem --undo VIDEO
+    mousereach-recording-issue --undo-video VIDEO
 
 ONE RECORDING, EIGHT VIDEOS
 ---------------------------
@@ -228,11 +228,10 @@ def save_answers(folder, stem: str, seg_doc: dict, kind: str, pellets, note: str
     records = {s["segment_num"]: answer_for(s, kind, note) for s in segs if s["segment_num"] in want}
     if not records:
         return []
-    earlier = load_causal_review(stem, Path(folder)) or {}
+    earlier, _ = load_causal_review(stem, Path(folder))
     ta.write_review(video_stem=stem, review_dir=Path(folder), algo_dir=Path(folder),
                     segment_list=segs, review_records=records, segments_data=seg_doc,
-                    unmatched_answers=(earlier.get("unmatched_answers")
-                                       if isinstance(earlier, dict) else None),
+                    unmatched_answers=(earlier or {}).get("unmatched_answers"),
                     in_queue_bundle=True)
     return sorted(records)
 
@@ -284,7 +283,7 @@ def set_aside(folder, stem: str, note: str, by: str, db=None, root=None,
         doc = {"video_id": stem, "kind": "unusable_video", "reason": note.strip(),
                "decided_by": by, "at": datetime.now().isoformat(timespec="seconds"),
                "moved_from": str(folder),
-               "undo": "python -m mousereach.review.filming_problem --undo %s" % stem}
+               "undo": "mousereach-recording-issue --undo-video %s" % stem}
         if because_of:
             doc["same_recording_as"] = because_of
         write_json_atomic(reason, doc, indent=1)
@@ -422,29 +421,3 @@ def apply_to_recording(stem: str, doc: dict, others: List[str], db=None) -> Dict
         except Exception as e:
             out["left"].append("%s: %s" % (other, e))
     return out
-
-
-def main(argv=None) -> int:
-    import argparse
-    ap = argparse.ArgumentParser(description="Videos a person set aside as unusable.")
-    g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--list", action="store_true", help="show them with their reasons")
-    g.add_argument("--undo", metavar="VIDEO", help="put one back into its review queue")
-    a = ap.parse_args(argv)
-    if a.undo:
-        try:
-            print("Moved back: %s" % undo(a.undo))
-            return 0
-        except (ProblemError, OSError) as e:
-            print("[!] %s" % str(e).encode("ascii", "replace").decode())
-            return 1
-    root = _problematic()
-    for d in sorted(root.iterdir()) if root and root.is_dir() else []:
-        why = set_aside_reason(d.name, root) if d.is_dir() else None
-        if why:
-            print("%s: %s" % (d.name, why.encode("ascii", "replace").decode()))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
