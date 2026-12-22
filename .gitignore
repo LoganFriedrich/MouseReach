@@ -92,6 +92,8 @@ util_Tools/
 # an ignored copy is missing from every clone and git-archive, which turned the
 # check into a silent no-op everywhere except the one working copy holding it.
 !docs/DOC_COVERAGE.json
+# But track the checkers' test fixture: the pilot gate's keys, answers and looks with every name removed (tests/checkers_support.py)
+!tests/checkers_fixture/*.json
 *.npz
 *.zip
 *.csv

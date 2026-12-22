@@ -53,10 +53,11 @@ def _wait(headers: Dict[str, str], attempt: int) -> float:
 
 
 def post_json(url: str, headers: Dict[str, str], payload: dict, secret: str = "", timeout: float = 600.0, transport: Optional[Transport] = None,
-              sleep: Callable[[float], None] = time.sleep, request_id_header: str = "request-id",
+              sleep: Optional[Callable[[float], None]] = None, request_id_header: str = "request-id",
               on_wait: Optional[Callable[[str], None]] = None) -> Tuple[dict, Dict[str, str]]:
     """The parsed JSON reply and its headers. Raises ProviderError."""
     transport = transport or Transport()
+    sleep = sleep or time.sleep                      # looked up at call time, so a test can stand in for the wait
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     last = None
     for attempt in range(MAX_TRIES):

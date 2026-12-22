@@ -1,0 +1,9175 @@
+{
+"note": "Recorded behaviour of the pilot's gate (gate_look, batches b00006-b00010) and its second stage (b09001): keys, the three checkers' answers and looks, and the pilot's own scoring. Video names are replaced.",
+"batches": {
+"b00006": {
+"key": [
+{
+"item": "C01",
+"pellet_id": "video_001|31636",
+"video": "video_001",
+"kind": "case",
+"sf": 31636,
+"ef": 33472,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+31697,
+31707
+],
+[
+31722,
+31737
+],
+[
+31763,
+31775
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: answered_before_recut",
+"cx": 160.16432189941406,
+"cy": 447.94281005859375,
+"u": 36.1
+},
+{
+"item": "C02",
+"pellet_id": "video_002|29714",
+"video": "video_002",
+"kind": "control",
+"sf": 29714,
+"ef": 31553,
+"truth_outcome": "retrieved",
+"truth_reach": "R4",
+"reaches": [
+[
+29737,
+29757
+],
+[
+29762,
+29771
+],
+[
+29773,
+29783
+],
+[
+29786,
+29797
+],
+[
+29919,
+29941
+],
+[
+29948,
+29954
+],
+[
+30168,
+30181
+],
+[
+30266,
+30289
+],
+[
+31457,
+31471
+],
+[
+31498,
+31519
+],
+[
+31523,
+31553
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 170.13836669921875,
+"cy": 434.384765625,
+"u": 36.3
+},
+{
+"item": "C03",
+"pellet_id": "video_003|31437",
+"video": "video_003",
+"kind": "control",
+"sf": 31437,
+"ef": 33278,
+"truth_outcome": "untouched",
+"truth_reach": "none",
+"reaches": [
+[
+31413,
+31425
+],
+[
+31452,
+31465
+],
+[
+31515,
+31525
+],
+[
+31533,
+31560
+],
+[
+31574,
+31584
+],
+[
+31633,
+31645
+],
+[
+31653,
+31670
+],
+[
+31727,
+31741
+],
+[
+31893,
+31906
+],
+[
+31921,
+31942
+],
+[
+31982,
+32002
+],
+[
+32021,
+32038
+],
+[
+32045,
+32064
+],
+[
+32131,
+32140
+],
+[
+32795,
+32805
+],
+[
+32843,
+32859
+],
+[
+33024,
+33036
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 169.11569213867188,
+"cy": 429.28106689453125,
+"u": 35.8
+},
+{
+"item": "C04",
+"pellet_id": "video_004|5722",
+"video": "video_004",
+"kind": "case",
+"sf": 5722,
+"ef": 7564,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+5716,
+5736
+],
+[
+5772,
+5782
+],
+[
+6091,
+6102
+],
+[
+6116,
+6128
+],
+[
+6151,
+6172
+],
+[
+6418,
+6433
+],
+[
+6443,
+6455
+],
+[
+6461,
+6479
+],
+[
+6497,
+6507
+],
+[
+6515,
+6543
+],
+[
+6607,
+6613
+],
+[
+6620,
+6631
+],
+[
+6647,
+6664
+],
+[
+6688,
+6699
+],
+[
+6834,
+6847
+],
+[
+7174,
+7185
+],
+[
+7194,
+7209
+],
+[
+7219,
+7228
+],
+[
+7246,
+7267
+],
+[
+7274,
+7294
+],
+[
+7313,
+7324
+],
+[
+7336,
+7351
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 154.6670684814453,
+"cy": 467.2336730957031,
+"u": 31.4
+},
+{
+"item": "C05",
+"pellet_id": "video_005|31487",
+"video": "video_005",
+"kind": "control",
+"sf": 31487,
+"ef": 33329,
+"truth_outcome": "retrieved",
+"truth_reach": "R1",
+"reaches": [
+[
+31511,
+31525
+],
+[
+31549,
+31634
+],
+[
+31896,
+31908
+],
+[
+31927,
+31948
+],
+[
+31970,
+31988
+],
+[
+32071,
+32082
+],
+[
+32204,
+32214
+],
+[
+32240,
+32255
+],
+[
+32264,
+32282
+],
+[
+32301,
+32323
+],
+[
+32335,
+32356
+],
+[
+32373,
+32381
+],
+[
+32392,
+32410
+],
+[
+32441,
+32457
+],
+[
+32643,
+32656
+],
+[
+32785,
+32796
+],
+[
+32805,
+32821
+],
+[
+32845,
+32856
+],
+[
+32888,
+32907
+],
+[
+32924,
+32932
+],
+[
+32945,
+32959
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 152.29412078857422,
+"cy": 443.85157775878906,
+"u": 33.5
+},
+{
+"item": "C06",
+"pellet_id": "video_006|33265",
+"video": "video_006",
+"kind": "control",
+"sf": 33265,
+"ef": 35105,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+33371,
+33386
+],
+[
+33387,
+33398
+],
+[
+33430,
+33456
+],
+[
+34053,
+34069
+],
+[
+34202,
+34219
+],
+[
+34258,
+34268
+],
+[
+34613,
+34622
+],
+[
+34673,
+34694
+],
+[
+34866,
+34884
+],
+[
+35088,
+35100
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 160.93223571777344,
+"cy": 444.2216491699219,
+"u": 35.0
+},
+{
+"item": "C07",
+"pellet_id": "video_007|33224",
+"video": "video_007",
+"kind": "case",
+"sf": 33224,
+"ef": 35054,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+33244,
+33255
+],
+[
+33327,
+33341
+],
+[
+33356,
+33371
+],
+[
+33435,
+33450
+],
+[
+33540,
+33554
+],
+[
+33616,
+33628
+],
+[
+33659,
+33672
+],
+[
+33695,
+33698
+],
+[
+33705,
+33718
+],
+[
+33785,
+33802
+],
+[
+33822,
+33838
+],
+[
+33861,
+33877
+],
+[
+33881,
+33884
+],
+[
+33889,
+33903
+],
+[
+34124,
+34140
+],
+[
+34165,
+34170
+],
+[
+34187,
+34200
+],
+[
+34333,
+34339
+],
+[
+34373,
+34385
+],
+[
+34392,
+34406
+],
+[
+34430,
+34444
+],
+[
+35036,
+35050
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 165.42584991455078,
+"cy": 440.23851013183594,
+"u": 37.8
+},
+{
+"item": "C08",
+"pellet_id": "video_008|29590",
+"video": "video_008",
+"kind": "case",
+"sf": 29590,
+"ef": 31429,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+29683,
+29694
+],
+[
+29708,
+29724
+],
+[
+29765,
+29780
+],
+[
+29814,
+29824
+],
+[
+29995,
+30000
+],
+[
+30089,
+30110
+],
+[
+30145,
+30158
+],
+[
+30405,
+30412
+],
+[
+30429,
+30436
+],
+[
+30455,
+30467
+],
+[
+30490,
+30502
+],
+[
+30546,
+30556
+],
+[
+30594,
+30606
+],
+[
+30627,
+30646
+],
+[
+30792,
+30803
+],
+[
+30812,
+30825
+],
+[
+30880,
+30892
+],
+[
+30941,
+30957
+],
+[
+30992,
+31009
+],
+[
+31270,
+31283
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 159.41537475585938,
+"cy": 433.2504577636719,
+"u": 80.1
+},
+{
+"item": "C09",
+"pellet_id": "video_009|18853",
+"video": "video_009",
+"kind": "control",
+"sf": 18853,
+"ef": 20694,
+"truth_outcome": "displaced",
+"truth_reach": "R4",
+"reaches": [
+[
+18860,
+18868
+],
+[
+18872,
+18875
+],
+[
+18888,
+18902
+],
+[
+18904,
+18918
+],
+[
+18960,
+18995
+],
+[
+19032,
+19056
+],
+[
+19239,
+19260
+],
+[
+19996,
+20021
+],
+[
+20137,
+20162
+],
+[
+20163,
+20176
+],
+[
+20179,
+20183
+],
+[
+20187,
+20213
+],
+[
+20216,
+20219
+],
+[
+20224,
+20253
+],
+[
+20292,
+20301
+],
+[
+20304,
+20322
+],
+[
+20477,
+20505
+],
+[
+20535,
+20556
+],
+[
+20558,
+20579
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 166.85294342041016,
+"cy": 445.5633850097656,
+"u": 34.8
+},
+{
+"item": "C10",
+"pellet_id": "video_010|5756",
+"video": "video_010",
+"kind": "case",
+"sf": 5756,
+"ef": 7592,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+5790,
+5818
+],
+[
+5822,
+5837
+],
+[
+5897,
+5911
+],
+[
+6354,
+6392
+],
+[
+6423,
+6434
+],
+[
+6713,
+6720
+],
+[
+6762,
+6784
+],
+[
+6865,
+6893
+],
+[
+6894,
+6912
+],
+[
+7367,
+7402
+],
+[
+7409,
+7452
+],
+[
+7474,
+7493
+],
+[
+7516,
+7528
+],
+[
+7555,
+7582
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: causal_reach_too_near_segment_end",
+"cx": 175.30342864990234,
+"cy": 437.0108642578125,
+"u": 37.6
+},
+{
+"item": "C11",
+"pellet_id": "video_011|11508",
+"video": "video_011",
+"kind": "case",
+"sf": 11508,
+"ef": 13344,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+11623,
+11629
+],
+[
+11658,
+11665
+],
+[
+11692,
+11705
+],
+[
+11710,
+11720
+],
+[
+11745,
+11757
+],
+[
+11936,
+11955
+],
+[
+12133,
+12176
+],
+[
+12627,
+12641
+],
+[
+12647,
+12668
+],
+[
+13063,
+13076
+],
+[
+13135,
+13152
+],
+[
+13340,
+13353
+]
+],
+"bench_held": false,
+"reason": "outcome decided, causal reach not named",
+"cx": 177.13777923583984,
+"cy": 430.6439971923828,
+"u": 36.5
+},
+{
+"item": "C12",
+"pellet_id": "video_012|32418",
+"video": "video_012",
+"kind": "control",
+"sf": 32418,
+"ef": 34315,
+"truth_outcome": "displaced",
+"truth_reach": "R3",
+"reaches": [
+[
+32621,
+32634
+],
+[
+32640,
+32651
+],
+[
+32661,
+32673
+],
+[
+32684,
+32698
+],
+[
+32711,
+32726
+],
+[
+32736,
+32745
+],
+[
+32970,
+32977
+],
+[
+32985,
+32996
+],
+[
+33008,
+33018
+],
+[
+33231,
+33236
+],
+[
+33244,
+33255
+],
+[
+33264,
+33292
+],
+[
+33363,
+33374
+],
+[
+33381,
+33395
+],
+[
+33427,
+33445
+],
+[
+33861,
+33877
+],
+[
+33879,
+33891
+],
+[
+33902,
+33928
+],
+[
+33950,
+33954
+],
+[
+33964,
+33977
+],
+[
+33980,
+33993
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 167.79872131347656,
+"cy": 444.31565856933594,
+"u": 33.9
+},
+{
+"item": "C13",
+"pellet_id": "video_001|7707",
+"video": "video_001",
+"kind": "case",
+"sf": 7707,
+"ef": 9549,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+7790,
+7798
+],
+[
+7826,
+7841
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: answered_before_recut",
+"cx": 165.1916046142578,
+"cy": 448.90289306640625,
+"u": 34.4
+},
+{
+"item": "C14",
+"pellet_id": "video_013|1889",
+"video": "video_013",
+"kind": "control",
+"sf": 1889,
+"ef": 3724,
+"truth_outcome": "retrieved",
+"truth_reach": "R4",
+"reaches": [
+[
+2296,
+2308
+],
+[
+2315,
+2326
+],
+[
+2331,
+2360
+],
+[
+2442,
+2454
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 165.37206268310547,
+"cy": 428.78504943847656,
+"u": 36.9
+},
+{
+"item": "C15",
+"pellet_id": "video_014|16836",
+"video": "video_014",
+"kind": "control",
+"sf": 16836,
+"ef": 18676,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+17023,
+17036
+],
+[
+17089,
+17098
+],
+[
+17107,
+17120
+],
+[
+17636,
+17651
+],
+[
+17661,
+17678
+],
+[
+17753,
+17764
+],
+[
+17790,
+17808
+],
+[
+17814,
+17826
+],
+[
+18027,
+18042
+],
+[
+18059,
+18069
+],
+[
+18072,
+18087
+],
+[
+18381,
+18389
+],
+[
+18471,
+18484
+],
+[
+18491,
+18507
+],
+[
+18516,
+18530
+],
+[
+18547,
+18569
+],
+[
+18586,
+18603
+],
+[
+18617,
+18632
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 158.64073181152344,
+"cy": 460.0177307128906,
+"u": 32.9
+},
+{
+"item": "C16",
+"pellet_id": "video_015|3836",
+"video": "video_015",
+"kind": "case",
+"sf": 3836,
+"ef": 5677,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+3909,
+3916
+],
+[
+3934,
+3947
+],
+[
+3981,
+4006
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: answered_before_recut",
+"cx": 160.10299682617188,
+"cy": 448.6560974121094,
+"u": 35.1
+}
+],
+"answers": {
+"W1": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet leaves the pillar in frames 31728-31733 and rests in the upper right of the area through 33452"
+},
+"C02": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "paw covers the pellet in frames 29789-29797 and it is not seen anywhere from 29799 to 31521"
+},
+"C03": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "tray sits half a step off and the neighbouring pellets stay on their pillars in every frame from 31443 to 33258"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "pellet on pillar at 5773 is covered by the paw from 5775 and is gone from 5781 to 7544"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw takes the pellet through the slit in frames 31516-31531 and it is not seen in the tray afterwards"
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is knocked beside the pillar by frame 33381 and stays in the area to 35085"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet flies off the pillar in frames 33370-33377 and rests in the area to 35034"
+},
+"C08": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet leaves the pillar in frames 29818-29822 and a new spot rests at the slit lip from 29824 to 31409"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet comes off in frames 18912-18918 and rests at the slit lip through 20674"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet leaves the pillar in frames 5824-5828 and the spot at the upper left grows from 5836 and stays to 7554"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R5",
+"reason": "paw carries the pellet into the slit in frames 11754-11759 and it is absent through 13324"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet is knocked to the upper right in frames 32669-32675 and rests there through 34273"
+},
+"C13": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw carries the pellet back in frames 7833-7841 and no pellet appears through 9529"
+},
+"C14": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "paw closes on the pellet in frames 2446-2452 and it is absent from 2456 to 3704"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet streaks across the area in frames 17033-17042 after the paw hits it"
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet is knocked off in frames 3939-3944 and rests in the upper right through 5657"
+}
+},
+"W2": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet knocked off pillar at frames 31727-31732 and rests near the slit to segment end 33452"
+},
+"C02": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "pellet leaves under the paw at frames 29791-29796 and no pellet is seen in the tray afterwards"
+},
+"C03": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "pellet in cell 17 stays on its pillar half a step off the slit through frames 31445-33258"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "pellet gone under the paw at frames 5774-5782 and not seen anywhere through 7544"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw takes pellet at frames 31515-31521 and it shows inside the box at 31524-31528"
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet off pillar at frames 33376-33381 and rests in the same cell through 35085"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet moves off pillar at frames 33369-33375 and rests in the cell through 35034"
+},
+"C08": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet leaves pillar at frames 29818-29826 and a pellet rests at the slit lip through 31409"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet knocked off at frames 18912-18917 and rests near the slit lip through 20674"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet leaves pillar at frames 5825-5836 and rests beside the old speck at upper left through 7554"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R5",
+"reason": "paw takes pellet at frames 11750-11755 and it is carried into the box at 11756-11761"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet off pillar at frames 32669-32673 and rests to the upper right through 34273"
+},
+"C13": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw carries pellet into the box at frames 7833-7840 and the tray stays empty afterwards"
+},
+"C14": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "paw grasps pellet at frames 2449-2452 and carries it into the box by 2456"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet flies and bounces around the cell at frames 17033-17043 after leaving the pillar"
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet knocked off at frames 3938-3941 and rests to the upper right through 5657"
+}
+},
+"W3": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet leaves the pillar in frames 31727-31733 and rests at the upper right through frame 33452"
+},
+"C02": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "Pellet goes under the paw in frames 29790-29794 and is not seen anywhere from 29796 to the segment end"
+},
+"C03": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "Pellet of cell 17 just left of the slit stays on its pillar from frames 31441 through 33258"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Pellet vanishes under the paw in frames 5774-5782 and no pellet appears up to frame 7544"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "Paw covers the pellet in frames 31514-31522 and returns into the box at 31524 with no pellet left on the tray"
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet is knocked off in frames 33376-33381 and rests in the scoring area to frame 35085"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet flies up and lands to the upper left in frames 33369-33377 and stays to frame 35034"
+},
+"C08": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "Pillar empties at frames 29820-29824 and a small pellet piece rests at the slit lip from 29826 to the end"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "Pellet is knocked off in frames 18914-18920 and rests near the slit to frame 20674"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet leaves the pillar in frames 5833-5836 and rests at the upper left spot where a tray object later moves with the tray at 7586"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R5",
+"reason": "Paw carries the pellet into the box in frames 11754-11759 and it is not seen again"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet is knocked off in frames 32669-32675 and rests at the upper right to frame 34273"
+},
+"C13": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Pellet is pulled into the box under the paw in frames 7834-7840 and is not seen up to frame 9529"
+},
+"C14": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "Paw takes the pellet into the box in frames 2450-2458 and it is not seen up to frame 3704"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet flies loose across the scoring area in frames 17033-17042"
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet is knocked off in frames 3938-3944 and rests beside the pillar to frame 5657"
+}
+}
+},
+"looks": {
+"W1": [
+{
+"item": "C02",
+"frames": "29787-29810",
+"step": 2,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "31383-31488",
+"step": 15,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "31550-33200",
+"step": 231,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "5772-5795",
+"step": 2,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "29812-29834",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "5773-5788",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5820-5843",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5828-5842",
+"step": 2,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5776-5788",
+"step": 4,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5860-5880",
+"step": 7,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "7500-7560",
+"step": 20,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C13",
+"frames": "7833-7848",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C14",
+"frames": "2450-2465",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+}
+],
+"W2": [
+{
+"item": "C02",
+"frames": "29791-29808",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "on"
+},
+{
+"item": "C03",
+"frames": "31415-31520",
+"step": 15,
+"view": "tray",
+"zoom": 1,
+"points": "on"
+},
+{
+"item": "C04",
+"frames": "5773-5788",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "31513-31528",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5823-5838",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5780-5960",
+"step": 26,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "11750-11765",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C13",
+"frames": "7833-7848",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C14",
+"frames": "2449-2464",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C15",
+"frames": "17029-17050",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+}
+],
+"W3": [
+{
+"item": "C02",
+"frames": "29788-29803",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "5772-5787",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "31405-31500",
+"step": 12,
+"view": "tray",
+"zoom": 1,
+"points": "on"
+},
+{
+"item": "C05",
+"frames": "31512-31526",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "29818-29832",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "29700-29900",
+"step": 40,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5830-5840",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5833-5840",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5780-5880",
+"step": 20,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "7560-7690",
+"step": 26,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "5740-5760",
+"step": 4,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C13",
+"frames": "7834-7848",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C14",
+"frames": "2450-2464",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C15",
+"frames": "17033-17054",
+"step": 3,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+}
+]
+},
+"scored": [
+{
+"item": "C01",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "31722",
+"reach_end": "31737",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C02",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R4",
+"reach_start": "29786",
+"reach_end": "29797",
+"W1": "retrieved/R4",
+"W2": "retrieved/R4",
+"W3": "retrieved/R4",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C03",
+"kind": "control",
+"unanimous": "True",
+"outcome": "untouched",
+"reach": "none",
+"reach_start": "",
+"reach_end": "",
+"W1": "untouched/none",
+"W2": "untouched/none",
+"W3": "untouched/none",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C04",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "5772",
+"reach_end": "5782",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C05",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R1",
+"reach_start": "31511",
+"reach_end": "31525",
+"W1": "retrieved/R1",
+"W2": "retrieved/R1",
+"W3": "retrieved/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C06",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "33371",
+"reach_end": "33386",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C07",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "33356",
+"reach_end": "33371",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C08",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R4",
+"reach_start": "29814",
+"reach_end": "29824",
+"W1": "displaced/R4",
+"W2": "displaced/R4",
+"W3": "displaced/R4",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C09",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R4",
+"reach_start": "18904",
+"reach_end": "18918",
+"W1": "displaced/R4",
+"W2": "displaced/R4",
+"W3": "displaced/R4",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C10",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "5822",
+"reach_end": "5837",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C11",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R5",
+"reach_start": "11745",
+"reach_end": "11757",
+"W1": "retrieved/R5",
+"W2": "retrieved/R5",
+"W3": "retrieved/R5",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C12",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "32661",
+"reach_end": "32673",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C13",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "7826",
+"reach_end": "7841",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C14",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R4",
+"reach_start": "2442",
+"reach_end": "2454",
+"W1": "retrieved/R4",
+"W2": "retrieved/R4",
+"W3": "retrieved/R4",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C15",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "17023",
+"reach_end": "17036",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C16",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "3934",
+"reach_end": "3947",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+}
+]
+},
+"b00007": {
+"key": [
+{
+"item": "C01",
+"pellet_id": "video_003|31437",
+"video": "video_003",
+"kind": "control",
+"sf": 31437,
+"ef": 33278,
+"truth_outcome": "untouched",
+"truth_reach": "none",
+"reaches": [
+[
+31413,
+31425
+],
+[
+31452,
+31465
+],
+[
+31515,
+31525
+],
+[
+31533,
+31560
+],
+[
+31574,
+31584
+],
+[
+31633,
+31645
+],
+[
+31653,
+31670
+],
+[
+31727,
+31741
+],
+[
+31893,
+31906
+],
+[
+31921,
+31942
+],
+[
+31982,
+32002
+],
+[
+32021,
+32038
+],
+[
+32045,
+32064
+],
+[
+32131,
+32140
+],
+[
+32795,
+32805
+],
+[
+32843,
+32859
+],
+[
+33024,
+33036
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 169.11569213867188,
+"cy": 429.28106689453125,
+"u": 35.8
+},
+{
+"item": "C02",
+"pellet_id": "video_016|14997",
+"video": "video_016",
+"kind": "control",
+"sf": 14997,
+"ef": 16831,
+"truth_outcome": "retrieved",
+"truth_reach": "R2",
+"reaches": [
+[
+15124,
+15129
+],
+[
+15136,
+15146
+],
+[
+15381,
+15392
+],
+[
+15467,
+15477
+],
+[
+16040,
+16052
+],
+[
+16058,
+16079
+],
+[
+16093,
+16114
+],
+[
+16129,
+16162
+],
+[
+16165,
+16184
+],
+[
+16272,
+16274
+],
+[
+16281,
+16283
+],
+[
+16324,
+16326
+],
+[
+16359,
+16361
+],
+[
+16386,
+16395
+],
+[
+16632,
+16654
+],
+[
+16688,
+16691
+],
+[
+16695,
+16698
+],
+[
+16776,
+16800
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 176.1724624633789,
+"cy": 435.5326232910156,
+"u": 37.1
+},
+{
+"item": "C03",
+"pellet_id": "video_017|20407",
+"video": "video_017",
+"kind": "control",
+"sf": 20407,
+"ef": 22244,
+"truth_outcome": "retrieved",
+"truth_reach": "R3",
+"reaches": [
+[
+20532,
+20545
+],
+[
+20556,
+20567
+],
+[
+20614,
+20623
+],
+[
+21067,
+21070
+],
+[
+21080,
+21085
+],
+[
+21091,
+21111
+],
+[
+21282,
+21294
+],
+[
+21307,
+21316
+],
+[
+21328,
+21344
+],
+[
+21697,
+21708
+],
+[
+21719,
+21732
+],
+[
+22107,
+22119
+],
+[
+22139,
+22154
+],
+[
+22165,
+22178
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 165.5599594116211,
+"cy": 429.0052032470703,
+"u": 37.2
+},
+{
+"item": "C04",
+"pellet_id": "video_018|18456",
+"video": "video_018",
+"kind": "case",
+"sf": 18456,
+"ef": 20290,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+18537,
+18553
+],
+[
+18584,
+18595
+],
+[
+18597,
+18599
+],
+[
+18612,
+18631
+],
+[
+18652,
+18666
+],
+[
+18692,
+18704
+],
+[
+18949,
+18966
+],
+[
+19182,
+19192
+],
+[
+19803,
+19814
+],
+[
+19825,
+19838
+],
+[
+20103,
+20116
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 153.27056884765625,
+"cy": 406.36724853515625,
+"u": 78.4
+},
+{
+"item": "C05",
+"pellet_id": "video_015|13039",
+"video": "video_015",
+"kind": "case",
+"sf": 13039,
+"ef": 14877,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+13124,
+13133
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: answered_before_recut",
+"cx": 160.0346450805664,
+"cy": 448.71685791015625,
+"u": 34.9
+},
+{
+"item": "C06",
+"pellet_id": "video_019|33314",
+"video": "video_019",
+"kind": "case",
+"sf": 33314,
+"ef": 35159,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+33316,
+33325
+],
+[
+33336,
+33352
+],
+[
+33384,
+33393
+],
+[
+33419,
+33434
+],
+[
+33440,
+33460
+],
+[
+33692,
+33702
+],
+[
+33717,
+33734
+],
+[
+33935,
+33947
+],
+[
+33959,
+33965
+],
+[
+33974,
+33998
+],
+[
+34149,
+34166
+],
+[
+34468,
+34479
+],
+[
+34745,
+34759
+],
+[
+34771,
+34792
+],
+[
+35056,
+35068
+],
+[
+35094,
+35097
+],
+[
+35102,
+35115
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: causal_reach_too_near_segment_start",
+"cx": 159.28656005859375,
+"cy": 457.3670654296875,
+"u": 35.0
+},
+{
+"item": "C07",
+"pellet_id": "video_007|3838",
+"video": "video_007",
+"kind": "case",
+"sf": 3838,
+"ef": 5675,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+3808,
+3822
+],
+[
+3863,
+3867
+],
+[
+3883,
+3896
+],
+[
+3929,
+3943
+],
+[
+3972,
+3986
+],
+[
+4688,
+4698
+],
+[
+4729,
+4742
+],
+[
+4853,
+4866
+],
+[
+5085,
+5099
+],
+[
+5461,
+5476
+],
+[
+5498,
+5511
+],
+[
+5553,
+5562
+],
+[
+5575,
+5590
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 165.55039978027344,
+"cy": 445.1463928222656,
+"u": 38.0
+},
+{
+"item": "C08",
+"pellet_id": "video_020|14779",
+"video": "video_020",
+"kind": "control",
+"sf": 14779,
+"ef": 16614,
+"truth_outcome": "retrieved",
+"truth_reach": "R1",
+"reaches": [
+[
+14830,
+14843
+],
+[
+15557,
+15564
+],
+[
+16265,
+16274
+],
+[
+16281,
+16283
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 169.46408081054688,
+"cy": 440.9375305175781,
+"u": 36.0
+},
+{
+"item": "C09",
+"pellet_id": "video_021|20423",
+"video": "video_021",
+"kind": "case",
+"sf": 20423,
+"ef": 22260,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+20448,
+20463
+],
+[
+20477,
+20500
+],
+[
+20513,
+20535
+],
+[
+20553,
+20585
+],
+[
+20688,
+20709
+],
+[
+20766,
+20790
+],
+[
+20841,
+20868
+],
+[
+20878,
+20904
+],
+[
+21013,
+21016
+],
+[
+21027,
+21046
+],
+[
+21082,
+21108
+],
+[
+21259,
+21274
+],
+[
+21301,
+21328
+],
+[
+21624,
+21644
+],
+[
+21653,
+21658
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 174.5281753540039,
+"cy": 446.92774963378906,
+"u": 38.1
+},
+{
+"item": "C10",
+"pellet_id": "video_007|2004",
+"video": "video_007",
+"kind": "case",
+"sf": 2004,
+"ef": 3838,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+2035,
+2041
+],
+[
+2100,
+2106
+],
+[
+2196,
+2205
+],
+[
+2299,
+2311
+],
+[
+2371,
+2385
+],
+[
+2441,
+2453
+],
+[
+2500,
+2514
+],
+[
+2571,
+2587
+],
+[
+3503,
+3515
+],
+[
+3541,
+3553
+],
+[
+3574,
+3586
+],
+[
+3633,
+3639
+],
+[
+3652,
+3664
+],
+[
+3702,
+3713
+],
+[
+3724,
+3739
+],
+[
+3786,
+3788
+],
+[
+3790,
+3795
+],
+[
+3808,
+3822
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 166.34860229492188,
+"cy": 440.82958984375,
+"u": 36.2
+},
+{
+"item": "C11",
+"pellet_id": "video_022|3932",
+"video": "video_022",
+"kind": "case",
+"sf": 3932,
+"ef": 5769,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+4467,
+4490
+],
+[
+4502,
+4508
+],
+[
+4517,
+4529
+],
+[
+5730,
+5739
+],
+[
+5747,
+5757
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 162.2347869873047,
+"cy": 434.6833953857422,
+"u": 37.0
+},
+{
+"item": "C12",
+"pellet_id": "video_023|20396",
+"video": "video_023",
+"kind": "control",
+"sf": 20396,
+"ef": 22235,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+20428,
+20443
+],
+[
+20444,
+20462
+],
+[
+20477,
+20480
+],
+[
+20482,
+20494
+],
+[
+21458,
+21474
+],
+[
+21516,
+21533
+],
+[
+21706,
+21723
+],
+[
+21767,
+21789
+],
+[
+21850,
+21859
+],
+[
+21862,
+21875
+],
+[
+21944,
+21950
+],
+[
+22135,
+22149
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 164.38168334960938,
+"cy": 443.6186065673828,
+"u": 33.7
+},
+{
+"item": "C13",
+"pellet_id": "video_024|31365",
+"video": "video_024",
+"kind": "case",
+"sf": 31365,
+"ef": 33193,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 175.2998809814453,
+"cy": 475.968017578125,
+"u": 35.6
+},
+{
+"item": "C14",
+"pellet_id": "video_025|20558",
+"video": "video_025",
+"kind": "control",
+"sf": 20558,
+"ef": 22413,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+20639,
+20675
+],
+[
+20676,
+20694
+],
+[
+20859,
+20879
+],
+[
+21318,
+21329
+],
+[
+21332,
+21353
+],
+[
+21392,
+21410
+],
+[
+21853,
+21901
+],
+[
+21902,
+21918
+],
+[
+22018,
+22085
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 159.29984283447266,
+"cy": 447.8603973388672,
+"u": 34.4
+},
+{
+"item": "C15",
+"pellet_id": "video_026|7531",
+"video": "video_026",
+"kind": "control",
+"sf": 7531,
+"ef": 9374,
+"truth_outcome": "displaced",
+"truth_reach": "R3",
+"reaches": [
+[
+7512,
+7531
+],
+[
+7566,
+7582
+],
+[
+7585,
+7614
+],
+[
+7615,
+7629
+],
+[
+8361,
+8364
+],
+[
+8366,
+8384
+],
+[
+8390,
+8394
+],
+[
+8396,
+8419
+],
+[
+8422,
+8448
+],
+[
+8514,
+8542
+],
+[
+8618,
+8637
+],
+[
+8644,
+8650
+],
+[
+8653,
+8672
+],
+[
+9303,
+9320
+],
+[
+9335,
+9343
+],
+[
+9349,
+9363
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 160.92672729492188,
+"cy": 447.53038024902344,
+"u": 34.5
+},
+{
+"item": "C16",
+"pellet_id": "video_027|7714",
+"video": "video_027",
+"kind": "control",
+"sf": 7714,
+"ef": 9556,
+"truth_outcome": "displaced",
+"truth_reach": "R10",
+"reaches": [
+[
+7872,
+7879
+],
+[
+7910,
+7915
+],
+[
+7938,
+7949
+],
+[
+7977,
+7985
+],
+[
+8021,
+8030
+],
+[
+8092,
+8101
+],
+[
+8305,
+8311
+],
+[
+8334,
+8341
+],
+[
+8365,
+8378
+],
+[
+8404,
+8415
+],
+[
+8476,
+8485
+],
+[
+9487,
+9496
+],
+[
+9525,
+9541
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 156.68923950195312,
+"cy": 451.66693115234375,
+"u": 34.3
+}
+],
+"answers": {
+"W1": {
+"C01": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "tray sits between pillars from f31438 to f33258 and the neighbouring pellets all stay on their pillars"
+},
+"C02": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw covers the pellet at f15143 and the pillar is bare from f15146 with no pellet anywhere to the end"
+},
+"C03": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "pellet leaves the pillar under the paw at f20617 to f20622 and no new pellet shows through f22224"
+},
+"C04": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet is knocked off during R2 by f18592 and rests near the slit lip to f20270"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw takes the pellet at f13126 to f13130 and it is seen nowhere through f14857"
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet flies off the pillar at f33343 and rests in the same cell through f35139"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet comes off at f3889 to f3892 and rests dim beside the pillar through f5655"
+},
+"C08": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw removes the pellet at f14836 to f14837 and no new pellet shows through f16594"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is seen leaving the paw at f20463 and rests off the pillar through f22240"
+},
+"C10": {
+"outcome": "retrieved",
+"causal_reach": "R8",
+"reason": "paw takes the pellet at f2580 to f2583 and no pellet shows through f3822"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "paw takes the pellet at f4521 to f4524 and no pellet shows through f5748"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is knocked off at f20438 to f20443 and rests by the slit lip through f22215"
+},
+"C13": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "no reach occurs and the pellet is still on its pillar from f31890 to f33173"
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet leaves the pillar at f20658 to f20666 and rests off it through f22393"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet comes off at f7592 to f7604 and rests near the slit through f9345"
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R10",
+"reason": "pellet flies off at f8410 to f8421 and rests at the cell side through f9542"
+}
+},
+"W2": {
+"C01": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "Pellets 17 and 18 near the slit stay on their pillars from frame 31437 to 33258."
+},
+"C02": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw covers the pellet at 15141-15144 and returns into the box by 15146 with the pillar bare and no pellet seen afterwards."
+},
+"C03": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "Paw takes the pellet off at 20617-20622 and no pellet shows anywhere through the segment end at 22224."
+},
+"C04": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet leaves the pillar during R2 at 18587-18595 and rests at the upper left of the area from 18597 to 20270."
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "Paw takes the pellet at 13126-13130 and no pellet appears anywhere through 14857."
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet flies off the pillar at 33343 and rests below it through 35139."
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "A dim pellet appears up and right of the bare pillar at 3892-3894 and stays there through 5655."
+},
+"C08": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "Paw takes the pellet at 14836-14839 into the box and no pellet is seen through 16594."
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet drops beside the paw at 20463 and rests dim up and right of the pillar through 22240."
+},
+"C10": {
+"outcome": "retrieved",
+"causal_reach": "R8",
+"reason": "Paw removes the pellet at 2580-2583 and no pellet is seen through 3822."
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "Paw removes the pellet at 4521-4526 and no pellet shows through 5748."
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet comes off at 20437-20443 and rests left of the pillar near the slit lip through 22215."
+},
+"C13": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "No reach is detected and the pellet sits on its pillar from 31568 to 33173."
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet leaves the pillar at 20656-20661 and rests at the upper right from 20666 to 22393."
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet comes off at 7592-7595 and rests above the pillar from 7600 to 9345."
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R10",
+"reason": "Pellet flies off at 8410-8415 and rests to the right of the pillar through 9542."
+}
+},
+"W3": {
+"C01": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "tray stopped between positions and every pellet stays on its pillar in frames 31439 to 33168"
+},
+"C02": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw covers the pellet in frames 15142-15145 and the pillar is bare from 15146 with no pellet anywhere to 16811"
+},
+"C03": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "paw takes the pellet in frames 20616-20623 and the pillar is bare from 20624 with no pellet anywhere to 22224"
+},
+"C04": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet on pillar through frame 18582 leaves in R2 by 18594 and rests near the slit lip from 18597 to 20270"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw takes the pellet in frames 13126-13131 and the pillar is bare from 13132 with no pellet anywhere to 14857"
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet flies off the pillar in frames 33343-33348 and rests in the scoring area below it to 35139"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet leaves in frames 3888-3891 and rests dim up and right of the pillar from 3892 to 5655"
+},
+"C08": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw takes the pellet in frames 14835-14841 and the pillar is bare from 14842 with no pellet anywhere to 16594"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet flies off in frames 20460-20463 and rests up and right of the pillar from 20465 to 22240"
+},
+"C10": {
+"outcome": "retrieved",
+"causal_reach": "R8",
+"reason": "paw takes the pellet in frames 2579-2584 and the pillar is bare from 2587 with no pellet anywhere to 3822"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "paw takes the pellet in frames 4520-4525 and the pillar is bare from 4526 with no pellet anywhere to 5748"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet knocked off in frames 20437-20443 and rests left of the pillar to 22215"
+},
+"C13": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "no paw appears and the pellet sits on its pillar through frames 31890 to 33173"
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet leaves the pillar in frames 20656-20666 and rests up and right of it to 22393"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet leaves the pillar in frames 7587-7595 and rests above it from 7600 to 9345"
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R10",
+"reason": "pellet flies off in frames 8409-8421 and rests right of the pillar to 9542"
+}
+}
+},
+"looks": {
+"W1": [
+{
+"item": "C01",
+"frames": "31425-31509",
+"step": 12,
+"view": "tray",
+"zoom": 1,
+"points": "on"
+},
+{
+"item": "C01",
+"frames": "31429-31450",
+"step": 3,
+"view": "sa",
+"zoom": 1,
+"points": "on"
+},
+{
+"item": "C02",
+"frames": "15143-15150",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "18536-18592",
+"step": 8,
+"view": "sa",
+"zoom": 1,
+"points": "on"
+}
+],
+"W2": [
+{
+"item": "C01",
+"frames": "31385-31490",
+"step": 15,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "15140-15147",
+"step": 1,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "18535-18598",
+"step": 4,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C07",
+"frames": "3888-3895",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+}
+],
+"W3": [
+{
+"item": "C02",
+"frames": "15140-15151",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C01",
+"frames": "31427-31470",
+"step": 6,
+"view": "tray",
+"zoom": 1,
+"points": "on"
+},
+{
+"item": "C04",
+"frames": "18534-18594",
+"step": 4,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "20615-20626",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "13126-13137",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C07",
+"frames": "3887-3898",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "14834-14845",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "2577-2588",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "4520-4531",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+}
+]
+},
+"scored": [
+{
+"item": "C01",
+"kind": "control",
+"unanimous": "True",
+"outcome": "untouched",
+"reach": "none",
+"reach_start": "",
+"reach_end": "",
+"W1": "untouched/none",
+"W2": "untouched/none",
+"W3": "untouched/none",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C02",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "15136",
+"reach_end": "15146",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C03",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R3",
+"reach_start": "20614",
+"reach_end": "20623",
+"W1": "retrieved/R3",
+"W2": "retrieved/R3",
+"W3": "retrieved/R3",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C04",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "18584",
+"reach_end": "18595",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C05",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R1",
+"reach_start": "13124",
+"reach_end": "13133",
+"W1": "retrieved/R1",
+"W2": "retrieved/R1",
+"W3": "retrieved/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C06",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "33336",
+"reach_end": "33352",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C07",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "3883",
+"reach_end": "3896",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C08",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R1",
+"reach_start": "14830",
+"reach_end": "14843",
+"W1": "retrieved/R1",
+"W2": "retrieved/R1",
+"W3": "retrieved/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C09",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "20448",
+"reach_end": "20463",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C10",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R8",
+"reach_start": "2571",
+"reach_end": "2587",
+"W1": "retrieved/R8",
+"W2": "retrieved/R8",
+"W3": "retrieved/R8",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C11",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R3",
+"reach_start": "4517",
+"reach_end": "4529",
+"W1": "retrieved/R3",
+"W2": "retrieved/R3",
+"W3": "retrieved/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C12",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "20428",
+"reach_end": "20443",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C13",
+"kind": "case",
+"unanimous": "True",
+"outcome": "untouched",
+"reach": "none",
+"reach_start": "",
+"reach_end": "",
+"W1": "untouched/none",
+"W2": "untouched/none",
+"W3": "untouched/none",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C14",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "20639",
+"reach_end": "20675",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C15",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "7585",
+"reach_end": "7614",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C16",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R10",
+"reach_start": "8404",
+"reach_end": "8415",
+"W1": "displaced/R10",
+"W2": "displaced/R10",
+"W3": "displaced/R10",
+"batch_passed": "True",
+"answered": "False"
+}
+]
+},
+"b00008": {
+"key": [
+{
+"item": "C01",
+"pellet_id": "video_028|1903",
+"video": "video_028",
+"kind": "control",
+"sf": 1903,
+"ef": 3738,
+"truth_outcome": "retrieved",
+"truth_reach": "R2",
+"reaches": [
+[
+1920,
+1934
+],
+[
+1940,
+1954
+],
+[
+2117,
+2124
+],
+[
+2127,
+2136
+],
+[
+2139,
+2156
+],
+[
+2542,
+2553
+],
+[
+2558,
+2572
+],
+[
+2586,
+2601
+],
+[
+2618,
+2644
+],
+[
+2645,
+2658
+],
+[
+2682,
+2693
+],
+[
+2694,
+2713
+],
+[
+2781,
+2790
+],
+[
+2795,
+2810
+],
+[
+2829,
+2852
+],
+[
+2866,
+2875
+],
+[
+3319,
+3333
+],
+[
+3375,
+3395
+],
+[
+3402,
+3425
+],
+[
+3433,
+3459
+],
+[
+3693,
+3704
+],
+[
+3720,
+3745
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 179.14027404785156,
+"cy": 432.8871612548828,
+"u": 37.9
+},
+{
+"item": "C02",
+"pellet_id": "video_029|18439",
+"video": "video_029",
+"kind": "case",
+"sf": 18439,
+"ef": 20275,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+18609,
+18622
+],
+[
+18662,
+18670
+],
+[
+18697,
+18709
+],
+[
+18724,
+18744
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 163.6584701538086,
+"cy": 437.03948974609375,
+"u": 36.6
+},
+{
+"item": "C03",
+"pellet_id": "video_030|15041",
+"video": "video_030",
+"kind": "case",
+"sf": 15041,
+"ef": 16874,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+15147,
+15157
+],
+[
+15171,
+15184
+],
+[
+15201,
+15224
+],
+[
+15241,
+15260
+],
+[
+15275,
+15304
+],
+[
+15831,
+15850
+],
+[
+15868,
+15878
+],
+[
+15916,
+15939
+],
+[
+16354,
+16365
+],
+[
+16378,
+16395
+],
+[
+16760,
+16772
+],
+[
+16788,
+16803
+],
+[
+16819,
+16844
+],
+[
+16846,
+16863
+]
+],
+"bench_held": false,
+"reason": "outcome decided, causal reach not named",
+"cx": 163.25174713134766,
+"cy": 429.35919189453125,
+"u": 37.1
+},
+{
+"item": "C04",
+"pellet_id": "video_031|5867",
+"video": "video_031",
+"kind": "case",
+"sf": 5867,
+"ef": 7707,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+5892,
+5901
+],
+[
+7555,
+7564
+],
+[
+7587,
+7604
+],
+[
+7605,
+7618
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 139.4193115234375,
+"cy": 443.7030944824219,
+"u": 32.1
+},
+{
+"item": "C05",
+"pellet_id": "video_032|16779",
+"video": "video_032",
+"kind": "control",
+"sf": 16779,
+"ef": 18621,
+"truth_outcome": "retrieved",
+"truth_reach": "R7",
+"reaches": [
+[
+16824,
+16833
+],
+[
+16847,
+16856
+],
+[
+16872,
+16876
+],
+[
+16887,
+16890
+],
+[
+16894,
+16899
+],
+[
+16910,
+16932
+],
+[
+16937,
+16959
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 164.74562072753906,
+"cy": 447.5393371582031,
+"u": 33.5
+},
+{
+"item": "C06",
+"pellet_id": "video_003|31437",
+"video": "video_003",
+"kind": "control",
+"sf": 31437,
+"ef": 33278,
+"truth_outcome": "untouched",
+"truth_reach": "none",
+"reaches": [
+[
+31413,
+31425
+],
+[
+31452,
+31465
+],
+[
+31515,
+31525
+],
+[
+31533,
+31560
+],
+[
+31574,
+31584
+],
+[
+31633,
+31645
+],
+[
+31653,
+31670
+],
+[
+31727,
+31741
+],
+[
+31893,
+31906
+],
+[
+31921,
+31942
+],
+[
+31982,
+32002
+],
+[
+32021,
+32038
+],
+[
+32045,
+32064
+],
+[
+32131,
+32140
+],
+[
+32795,
+32805
+],
+[
+32843,
+32859
+],
+[
+33024,
+33036
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 169.11569213867188,
+"cy": 429.28106689453125,
+"u": 35.8
+},
+{
+"item": "C07",
+"pellet_id": "video_033|210",
+"video": "video_033",
+"kind": "case",
+"sf": 210,
+"ef": 2038,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+699,
+716
+],
+[
+734,
+744
+],
+[
+757,
+797
+],
+[
+798,
+812
+],
+[
+849,
+859
+],
+[
+1169,
+1172
+],
+[
+1191,
+1204
+],
+[
+1207,
+1214
+],
+[
+1907,
+1910
+],
+[
+1966,
+1991
+],
+[
+1998,
+2000
+],
+[
+2002,
+2019
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 162.5105743408203,
+"cy": 465.4909362792969,
+"u": 37.7
+},
+{
+"item": "C08",
+"pellet_id": "video_034|7570",
+"video": "video_034",
+"kind": "case",
+"sf": 7570,
+"ef": 9424,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+7657,
+7670
+],
+[
+7684,
+7696
+],
+[
+7715,
+7739
+],
+[
+7750,
+7752
+],
+[
+7759,
+7768
+],
+[
+7771,
+7791
+],
+[
+7811,
+7827
+],
+[
+7835,
+7838
+],
+[
+7843,
+7845
+],
+[
+8509,
+8516
+],
+[
+8521,
+8537
+],
+[
+8541,
+8545
+],
+[
+8548,
+8568
+],
+[
+8577,
+8588
+],
+[
+8591,
+8613
+],
+[
+8650,
+8671
+],
+[
+8682,
+8687
+],
+[
+8703,
+8706
+],
+[
+8714,
+8732
+],
+[
+9234,
+9251
+],
+[
+9261,
+9274
+],
+[
+9309,
+9320
+],
+[
+9336,
+9354
+],
+[
+9356,
+9377
+],
+[
+9393,
+9396
+],
+[
+9398,
+9420
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: answered_before_recut",
+"cx": 128.26366424560547,
+"cy": 442.24024963378906,
+"u": 34.9
+},
+{
+"item": "C09",
+"pellet_id": "video_035|31293",
+"video": "video_035",
+"kind": "case",
+"sf": 31293,
+"ef": 33130,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+31487,
+31506
+],
+[
+31513,
+31523
+],
+[
+31525,
+31548
+],
+[
+31620,
+31656
+],
+[
+31664,
+31679
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 159.1588134765625,
+"cy": 420.91810607910156,
+"u": 36.4
+},
+{
+"item": "C10",
+"pellet_id": "video_036|20303",
+"video": "video_036",
+"kind": "control",
+"sf": 20303,
+"ef": 22143,
+"truth_outcome": "displaced",
+"truth_reach": "R4",
+"reaches": [
+[
+20304,
+20307
+],
+[
+20325,
+20337
+],
+[
+20350,
+20367
+],
+[
+20382,
+20400
+],
+[
+20412,
+20431
+],
+[
+20466,
+20470
+],
+[
+20587,
+20594
+],
+[
+20734,
+20749
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 161.23678588867188,
+"cy": 469.7691192626953,
+"u": 34.9
+},
+{
+"item": "C11",
+"pellet_id": "video_009|35409",
+"video": "video_009",
+"kind": "control",
+"sf": 35409,
+"ef": 37253,
+"truth_outcome": "displaced",
+"truth_reach": "R2",
+"reaches": [
+[
+35436,
+35447
+],
+[
+35449,
+35472
+],
+[
+35493,
+35507
+],
+[
+35510,
+35528
+],
+[
+35554,
+35569
+],
+[
+35572,
+35591
+],
+[
+35663,
+35684
+],
+[
+35781,
+35803
+],
+[
+35920,
+35944
+],
+[
+36202,
+36217
+],
+[
+36333,
+36349
+],
+[
+36358,
+36378
+],
+[
+36413,
+36423
+],
+[
+36425,
+36439
+],
+[
+36467,
+36489
+],
+[
+36494,
+36497
+],
+[
+36522,
+36538
+],
+[
+36640,
+36660
+],
+[
+36696,
+36717
+],
+[
+36877,
+36900
+],
+[
+36996,
+37009
+],
+[
+37012,
+37036
+],
+[
+37056,
+37063
+],
+[
+37066,
+37081
+],
+[
+37098,
+37114
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 165.0330352783203,
+"cy": 443.8284912109375,
+"u": 34.6
+},
+{
+"item": "C12",
+"pellet_id": "video_037|222",
+"video": "video_037",
+"kind": "case",
+"sf": 222,
+"ef": 2058,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+815,
+818
+],
+[
+865,
+876
+],
+[
+1143,
+1150
+],
+[
+1188,
+1196
+],
+[
+1225,
+1232
+],
+[
+1243,
+1260
+],
+[
+1477,
+1486
+],
+[
+1524,
+1534
+],
+[
+1947,
+1954
+],
+[
+1983,
+1995
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 170.75286102294922,
+"cy": 440.7953338623047,
+"u": 37.5
+},
+{
+"item": "C13",
+"pellet_id": "video_038|2087",
+"video": "video_038",
+"kind": "case",
+"sf": 2087,
+"ef": 3923,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+2152,
+2164
+],
+[
+2171,
+2184
+],
+[
+2212,
+2222
+],
+[
+2227,
+2242
+]
+],
+"bench_held": false,
+"reason": "outcome decided, causal reach not named",
+"cx": 170.10643005371094,
+"cy": 437.8732604980469,
+"u": 37.1
+},
+{
+"item": "C14",
+"pellet_id": "video_039|29675",
+"video": "video_039",
+"kind": "control",
+"sf": 29675,
+"ef": 31512,
+"truth_outcome": "displaced",
+"truth_reach": "R4",
+"reaches": [
+[
+29713,
+29718
+],
+[
+29725,
+29738
+],
+[
+29742,
+29750
+],
+[
+29754,
+29778
+],
+[
+29782,
+29799
+],
+[
+29804,
+29810
+],
+[
+29817,
+29822
+],
+[
+29826,
+29855
+],
+[
+29875,
+29919
+],
+[
+29922,
+29960
+],
+[
+30031,
+30065
+],
+[
+30101,
+30104
+],
+[
+30107,
+30228
+],
+[
+30244,
+30249
+],
+[
+30251,
+30267
+],
+[
+30281,
+30289
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 164.28570556640625,
+"cy": 441.153076171875,
+"u": 35.4
+},
+{
+"item": "C15",
+"pellet_id": "video_040|15019",
+"video": "video_040",
+"kind": "control",
+"sf": 15019,
+"ef": 16855,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+15482,
+15497
+],
+[
+15513,
+15528
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 159.16006469726562,
+"cy": 418.3199768066406,
+"u": 35.7
+},
+{
+"item": "C16",
+"pellet_id": "video_020|34978",
+"video": "video_020",
+"kind": "control",
+"sf": 34978,
+"ef": 36814,
+"truth_outcome": "retrieved",
+"truth_reach": "R2",
+"reaches": [
+[
+35017,
+35032
+],
+[
+35043,
+35064
+],
+[
+36612,
+36619
+],
+[
+36635,
+36668
+],
+[
+36671,
+36681
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 163.8898162841797,
+"cy": 440.38392639160156,
+"u": 37.6
+}
+],
+"answers": {
+"W1": {
+"C01": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Pellet leaves the pillar under the paw in frames 1946-1952 and appears nowhere through segment end 3718"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet is knocked off in frames 18704-18710 and rests in the scoring area to frame 20255"
+},
+"C03": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Streak flies toward the tray side at frame 15151 and shows in the lower row at frames 15159-15161"
+},
+"C04": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet flies off at frames 5899-5904 and rests at the slit lip to frame 7687"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R7",
+"reason": "Paw takes the pellet in frames 16951-16959 and it appears nowhere through frame 18601"
+},
+"C06": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "The pellet on the pillar nearest the slit stays in place across frames 31463-33258"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet comes off in frames 774-782 and rests near the slit to frame 1905"
+},
+"C08": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet comes off in frames 7721-7729 and rests at the slit lip to frame 9380"
+},
+"C09": {
+"outcome": "retrieved",
+"causal_reach": "R5",
+"reason": "Paw lifts the pellet in frames 31667-31677 and it appears nowhere through frame 33110"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "Pellet comes off in frames 20396-20399 and rests at the slit lip to frame 22123"
+},
+"C11": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet comes off in frames 35454-35461 and rests in the scoring area to frame 37233"
+},
+"C12": {
+"outcome": "cannot tell",
+"causal_reach": "none",
+"reason": "The pillar is already bare at segment start frame 242 and stays so to frame 2037"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet is knocked off in frames 2158-2161 and rests near the slit to frame 3903"
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "Pellet is knocked off in frames 29760-29766 and rests in the scoring area to frame 31492"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet is knocked off in frames 15487-15497 and rests below the pillar to frame 16835"
+},
+"C16": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw takes the pellet in frames 35054-35064 and it appears nowhere through frame 36794"
+}
+},
+"W2": {
+"C01": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw covers the pellet in f1947-1952 and carries it into the box with no pellet seen anywhere afterwards"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet flies off the pillar in f18705-18710 and rests in the scoring area through f20255"
+},
+"C03": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet streaks toward the tray side in f15152 and a new pellet then lies in the row below"
+},
+"C04": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is knocked right in f5899-5901 and rests at the slit lip through f7687"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R7",
+"reason": "paw closes over the pellet in f16953-16955 and it is not seen again through f18601"
+},
+"C06": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "the tray sits between cells and the neighbouring pellets stay on their pillars from f31442 to f33237"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet leaves the pillar in f774-782 and rests near the slit through f1905"
+},
+"C08": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet is dragged off in f7723-7729 and rests at the slit lip through f9380"
+},
+"C09": {
+"outcome": "retrieved",
+"causal_reach": "R5",
+"reason": "paw takes the pellet in f31673-31678 and it is not seen anywhere through f33110"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet leaves the pillar in f20397-20399 and rests at the slit lip through f22123"
+},
+"C11": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet is knocked off in f35459-35461 and rests up and left of the pillar through f37233"
+},
+"C12": {
+"outcome": "cannot tell",
+"causal_reach": "none",
+"reason": "the pillar is already bare with a pellet lying below it from f162 before the segment starts"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet leaves the pillar in f2159-2164 and rests near the slit through f3903"
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet flies off in f29761-29766 and rests below the pillar through f31492"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is knocked off in f15492-15503 and rests below the pillar through f16835"
+},
+"C16": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw covers the pellet in f35053-35060 and no pellet appears anywhere through f36794"
+}
+},
+"W3": {
+"C01": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw covers the pellet in f1946-1952 and the pillar is bare from f1954 with no pellet seen anywhere through f3718"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet flies off the pillar at f18705-18710 and rests in the scoring area to f20255"
+},
+"C03": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "a streak leaves toward the tray side at f15151-15152 and a new spot shows in the lower row from f15160"
+},
+"C04": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet bounces off at f5899-5904 and rests at the slit lip to f7687"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R7",
+"reason": "paw takes the pellet at f16952-16958 and it is not seen anywhere through f18601"
+},
+"C06": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "the pellet of cell 17 under the slit stays on its pillar from f31438 to f33273"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet comes off at f774-782 and rests near the slit to f1905"
+},
+"C08": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet comes off at f7721-7729 and rests at the slit lip to f9380"
+},
+"C09": {
+"outcome": "retrieved",
+"causal_reach": "R5",
+"reason": "pellet lifts beside the paw at f31669-31672 and goes in with it by f31677 with no sign of it afterwards"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet comes off at f20397-20399 and rests at the slit lip to f22123"
+},
+"C11": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet comes off at f35454-35461 and rests near the slit lip to f37233"
+},
+"C12": {
+"outcome": "cannot tell",
+"causal_reach": "none",
+"reason": "the pillar is already bare from f230 to f242 before any listed reach"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is knocked off at f2158-2161 and rests near the slit to f3903"
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet flies off at f29761-29766 and rests in the scoring area to f31492"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is knocked off at f15492-15503 and rests below the pillar to f16835"
+},
+"C16": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw takes the pellet at f35053-35063 and it is not seen anywhere through f36794"
+}
+}
+},
+"looks": {
+"W1": [
+{
+"item": "C01",
+"frames": "1944-1959",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "15147-15162",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C01",
+"frames": "1947-1962",
+"step": 2,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "16949-16964",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C06",
+"frames": "31383-31663",
+"step": 40,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C09",
+"frames": "31665-31680",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C16",
+"frames": "35054-35069",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+}
+],
+"W2": [
+{
+"item": "C01",
+"frames": "1944-1957",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "15146-15158",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "16949-16962",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C06",
+"frames": "31378-31498",
+"step": 16,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C06",
+"frames": "33180-33318",
+"step": 19,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C09",
+"frames": "31666-31681",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C09",
+"frames": "31670-31684",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C16",
+"frames": "35052-35066",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C16",
+"frames": "35053-35067",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C12",
+"frames": "162-232",
+"step": 10,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+}
+],
+"W3": [
+{
+"item": "C01",
+"frames": "1946-1961",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "15148-15160",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C01",
+"frames": "1949-1956",
+"step": 1,
+"view": "box",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "16952-16960",
+"step": 2,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C06",
+"frames": "31429-31450",
+"step": 3,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C06",
+"frames": "31460-33276",
+"step": 259,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C09",
+"frames": "31668-31678",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C16",
+"frames": "35057-35064",
+"step": 1,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+}
+]
+},
+"scored": [
+{
+"item": "C01",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "1940",
+"reach_end": "1954",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C02",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "18697",
+"reach_end": "18709",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C03",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "15147",
+"reach_end": "15157",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C04",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "5892",
+"reach_end": "5901",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C05",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R7",
+"reach_start": "16937",
+"reach_end": "16959",
+"W1": "retrieved/R7",
+"W2": "retrieved/R7",
+"W3": "retrieved/R7",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C06",
+"kind": "control",
+"unanimous": "True",
+"outcome": "untouched",
+"reach": "none",
+"reach_start": "",
+"reach_end": "",
+"W1": "untouched/none",
+"W2": "untouched/none",
+"W3": "untouched/none",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C07",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "757",
+"reach_end": "797",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C08",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "7715",
+"reach_end": "7739",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C09",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R5",
+"reach_start": "31664",
+"reach_end": "31679",
+"W1": "retrieved/R5",
+"W2": "retrieved/R5",
+"W3": "retrieved/R5",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C10",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R4",
+"reach_start": "20382",
+"reach_end": "20400",
+"W1": "displaced/R4",
+"W2": "displaced/R4",
+"W3": "displaced/R4",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C11",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "35449",
+"reach_end": "35472",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C12",
+"kind": "case",
+"unanimous": "False",
+"outcome": "",
+"reach": "",
+"reach_start": "",
+"reach_end": "",
+"W1": "cannot tell/none",
+"W2": "cannot tell/none",
+"W3": "cannot tell/none",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C13",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "2152",
+"reach_end": "2164",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C14",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R4",
+"reach_start": "29754",
+"reach_end": "29778",
+"W1": "displaced/R4",
+"W2": "displaced/R4",
+"W3": "displaced/R4",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C15",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "15482",
+"reach_end": "15497",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C16",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "35043",
+"reach_end": "35064",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "False"
+}
+]
+},
+"b00009": {
+"key": [
+{
+"item": "C01",
+"pellet_id": "video_039|18658",
+"video": "video_039",
+"kind": "control",
+"sf": 18658,
+"ef": 20494,
+"truth_outcome": "displaced",
+"truth_reach": "R6",
+"reaches": [
+[
+18836,
+18840
+],
+[
+18865,
+18870
+],
+[
+18882,
+18889
+],
+[
+18895,
+18908
+],
+[
+18915,
+18920
+],
+[
+18927,
+18936
+],
+[
+19097,
+19106
+],
+[
+19115,
+19118
+],
+[
+19197,
+19200
+],
+[
+19326,
+19365
+],
+[
+19411,
+19413
+],
+[
+19418,
+19437
+],
+[
+19910,
+19917
+],
+[
+19921,
+19945
+],
+[
+20070,
+20073
+],
+[
+20075,
+20139
+],
+[
+20140,
+20168
+],
+[
+20170,
+20204
+],
+[
+20214,
+20216
+],
+[
+20272,
+20301
+],
+[
+20304,
+20325
+],
+[
+20347,
+20359
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 167.49408721923828,
+"cy": 442.04148864746094,
+"u": 36.8
+},
+{
+"item": "C02",
+"pellet_id": "video_041|3805",
+"video": "video_041",
+"kind": "case",
+"sf": 3805,
+"ef": 5641,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+3834,
+3848
+],
+[
+3867,
+3877
+],
+[
+3906,
+3926
+],
+[
+3936,
+3950
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 160.30441284179688,
+"cy": 433.5430908203125,
+"u": 38.1
+},
+{
+"item": "C03",
+"pellet_id": "video_020|22121",
+"video": "video_020",
+"kind": "control",
+"sf": 22121,
+"ef": 23957,
+"truth_outcome": "retrieved",
+"truth_reach": "R2",
+"reaches": [
+[
+22194,
+22205
+],
+[
+22230,
+22245
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 165.5488510131836,
+"cy": 440.3908233642578,
+"u": 36.7
+},
+{
+"item": "C04",
+"pellet_id": "video_042|2050",
+"video": "video_042",
+"kind": "case",
+"sf": 2050,
+"ef": 3884,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+2188,
+2193
+],
+[
+2214,
+2223
+],
+[
+2250,
+2257
+],
+[
+2280,
+2291
+],
+[
+2294,
+2307
+],
+[
+2332,
+2343
+],
+[
+2349,
+2361
+],
+[
+3745,
+3761
+],
+[
+3845,
+3861
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 178.2236785888672,
+"cy": 429.7496643066406,
+"u": 36.6
+},
+{
+"item": "C05",
+"pellet_id": "video_006|3829",
+"video": "video_006",
+"kind": "control",
+"sf": 3829,
+"ef": 5668,
+"truth_outcome": "retrieved",
+"truth_reach": "R2",
+"reaches": [
+[
+3859,
+3870
+],
+[
+3871,
+3881
+],
+[
+4444,
+4461
+],
+[
+4559,
+4578
+],
+[
+4629,
+4648
+],
+[
+4682,
+4717
+],
+[
+4756,
+4758
+],
+[
+4765,
+4784
+],
+[
+4903,
+4924
+],
+[
+5287,
+5311
+],
+[
+5439,
+5461
+],
+[
+5462,
+5485
+],
+[
+5602,
+5622
+],
+[
+5626,
+5651
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 163.89700317382812,
+"cy": 443.89198303222656,
+"u": 34.5
+},
+{
+"item": "C06",
+"pellet_id": "video_043|5757",
+"video": "video_043",
+"kind": "case",
+"sf": 5757,
+"ef": 7591,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+5729,
+5741
+],
+[
+5780,
+5782
+],
+[
+5795,
+5803
+],
+[
+5804,
+5818
+],
+[
+5834,
+5844
+],
+[
+5847,
+5861
+],
+[
+6030,
+6040
+],
+[
+6045,
+6057
+],
+[
+6247,
+6267
+],
+[
+6510,
+6529
+],
+[
+6713,
+6729
+],
+[
+6736,
+6751
+],
+[
+6788,
+6797
+],
+[
+6804,
+6814
+],
+[
+6952,
+6967
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 163.60904693603516,
+"cy": 434.3012390136719,
+"u": 36.8
+},
+{
+"item": "C07",
+"pellet_id": "video_044|31455",
+"video": "video_044",
+"kind": "case",
+"sf": 31455,
+"ef": 31667,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+31497,
+31505
+],
+[
+31524,
+31537
+],
+[
+31554,
+31564
+],
+[
+31580,
+31592
+],
+[
+31637,
+31648
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 168.23399353027344,
+"cy": 420.4433898925781,
+"u": 36.1
+},
+{
+"item": "C08",
+"pellet_id": "video_003|31437",
+"video": "video_003",
+"kind": "control",
+"sf": 31437,
+"ef": 33278,
+"truth_outcome": "untouched",
+"truth_reach": "none",
+"reaches": [
+[
+31413,
+31425
+],
+[
+31452,
+31465
+],
+[
+31515,
+31525
+],
+[
+31533,
+31560
+],
+[
+31574,
+31584
+],
+[
+31633,
+31645
+],
+[
+31653,
+31670
+],
+[
+31727,
+31741
+],
+[
+31893,
+31906
+],
+[
+31921,
+31942
+],
+[
+31982,
+32002
+],
+[
+32021,
+32038
+],
+[
+32045,
+32064
+],
+[
+32131,
+32140
+],
+[
+32795,
+32805
+],
+[
+32843,
+32859
+],
+[
+33024,
+33036
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 169.11569213867188,
+"cy": 429.28106689453125,
+"u": 35.8
+},
+{
+"item": "C09",
+"pellet_id": "video_045|11274",
+"video": "video_045",
+"kind": "case",
+"sf": 11274,
+"ef": 13108,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+11627,
+11637
+],
+[
+11689,
+11692
+],
+[
+11702,
+11716
+],
+[
+11781,
+11788
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 173.85696411132812,
+"cy": 439.37652587890625,
+"u": 37.9
+},
+{
+"item": "C10",
+"pellet_id": "video_046|22235",
+"video": "video_046",
+"kind": "case",
+"sf": 22235,
+"ef": 24072,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+22305,
+22316
+],
+[
+22348,
+22365
+],
+[
+22366,
+22378
+],
+[
+23013,
+23020
+],
+[
+23220,
+23234
+],
+[
+23266,
+23280
+],
+[
+23284,
+23306
+],
+[
+23359,
+23367
+],
+[
+23406,
+23421
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 164.7591094970703,
+"cy": 429.9314880371094,
+"u": 37.4
+},
+{
+"item": "C11",
+"pellet_id": "video_047|18713",
+"video": "video_047",
+"kind": "control",
+"sf": 18713,
+"ef": 20565,
+"truth_outcome": "retrieved",
+"truth_reach": "R1",
+"reaches": [
+[
+19431,
+19450
+],
+[
+20337,
+20358
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 152.59072875976562,
+"cy": 437.6853942871094,
+"u": 34.1
+},
+{
+"item": "C12",
+"pellet_id": "video_048|9246",
+"video": "video_048",
+"kind": "case",
+"sf": 9246,
+"ef": 11089,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+9242,
+9267
+],
+[
+9280,
+9284
+],
+[
+9286,
+9311
+],
+[
+9317,
+9331
+],
+[
+9333,
+9350
+],
+[
+9368,
+9389
+],
+[
+9411,
+9463
+],
+[
+9472,
+9513
+],
+[
+9520,
+9557
+],
+[
+9711,
+9736
+],
+[
+9740,
+9769
+],
+[
+9776,
+9782
+],
+[
+9790,
+9823
+],
+[
+9922,
+9963
+],
+[
+10661,
+10686
+],
+[
+10705,
+10742
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: answered_before_recut",
+"cx": 164.56637573242188,
+"cy": 429.0980682373047,
+"u": 36.5
+},
+{
+"item": "C13",
+"pellet_id": "video_049|29450",
+"video": "video_049",
+"kind": "control",
+"sf": 29450,
+"ef": 31285,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+29517,
+29526
+],
+[
+29539,
+29552
+],
+[
+29567,
+29582
+],
+[
+29591,
+29603
+],
+[
+29619,
+29632
+],
+[
+29647,
+29662
+],
+[
+29699,
+29706
+],
+[
+29715,
+29728
+],
+[
+29881,
+29896
+],
+[
+30098,
+30113
+],
+[
+30127,
+30140
+],
+[
+30151,
+30163
+],
+[
+30182,
+30198
+],
+[
+30391,
+30397
+],
+[
+30412,
+30427
+],
+[
+30652,
+30665
+],
+[
+30705,
+30709
+],
+[
+30716,
+30733
+],
+[
+30856,
+30871
+],
+[
+31182,
+31193
+],
+[
+31206,
+31217
+],
+[
+31230,
+31242
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 146.4869155883789,
+"cy": 430.1640167236328,
+"u": 80.8
+},
+{
+"item": "C14",
+"pellet_id": "video_050|14893",
+"video": "video_050",
+"kind": "case",
+"sf": 14893,
+"ef": 16733,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+14985,
+15000
+],
+[
+15001,
+15015
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: answered_before_recut",
+"cx": 159.62643432617188,
+"cy": 447.2789611816406,
+"u": 34.1
+},
+{
+"item": "C15",
+"pellet_id": "video_051|25921",
+"video": "video_051",
+"kind": "control",
+"sf": 25921,
+"ef": 27755,
+"truth_outcome": "displaced",
+"truth_reach": "R3",
+"reaches": [
+[
+25986,
+25997
+],
+[
+26003,
+26021
+],
+[
+26026,
+26043
+],
+[
+26046,
+26074
+],
+[
+26075,
+26095
+],
+[
+26100,
+26130
+],
+[
+26150,
+26178
+],
+[
+26209,
+26245
+],
+[
+26610,
+26636
+],
+[
+26792,
+26812
+],
+[
+26933,
+26949
+],
+[
+27004,
+27027
+],
+[
+27362,
+27375
+],
+[
+27385,
+27407
+],
+[
+27408,
+27429
+],
+[
+27433,
+27447
+],
+[
+27452,
+27476
+],
+[
+27477,
+27512
+],
+[
+27629,
+27645
+],
+[
+27647,
+27664
+],
+[
+27710,
+27739
+],
+[
+27740,
+27763
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 159.54505920410156,
+"cy": 422.7032165527344,
+"u": 37.4
+},
+{
+"item": "C16",
+"pellet_id": "video_027|31631",
+"video": "video_027",
+"kind": "control",
+"sf": 31631,
+"ef": 33470,
+"truth_outcome": "displaced",
+"truth_reach": "R12",
+"reaches": [
+[
+31853,
+31857
+],
+[
+31887,
+31898
+],
+[
+31920,
+31930
+],
+[
+31973,
+31981
+],
+[
+32005,
+32016
+],
+[
+32035,
+32048
+],
+[
+32155,
+32164
+],
+[
+32190,
+32201
+],
+[
+32277,
+32286
+],
+[
+32316,
+32322
+],
+[
+32349,
+32363
+],
+[
+32453,
+32473
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 151.31605529785156,
+"cy": 450.8466491699219,
+"u": 33.5
+}
+],
+"answers": {
+"W1": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R6",
+"reason": "Pillar bare from frame 18933 and the pellet rests off it near the slit through frame 20474"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "A new dim pellet-sized object appears up and right of the bare pillar at frame 3848 and moves with the tray to frame 5631"
+},
+"C03": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw takes the pellet toward the slit in frames 22238-22245 and no pellet shows anywhere through frame 23937"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R7",
+"reason": "Pillar is bare after the paw withdraws in frames 2354-2361 and no pellet shows anywhere through frame 3864"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw covers the pellet in frames 3873-3878 and the pillar is bare from frame 3879 with no pellet seen through frame 5649"
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet is off the pillar and near the slit at frame 5803 and still rests there at frame 7571"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "Pellet leaves the pillar by frame 31591 and rests beside it through frame 31634"
+},
+"C08": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "The pellet in cell 17 near the slit stays on its pillar from frame 31413 through frame 33068 under a half-shifted tray"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet flies from the pillar at frames 11636-11638 and rests as a dim object up and right through frame 13088"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "A dim pellet-sized object appears up and right of the bare pillar at frames 22313-22317 and stays through frame 24052"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "The pillar pellet leaves with the paw at frames 19448-19451 while the other pellet was already beside it at segment start"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet leaves the pillar at frames 9307-9310 and rests up and right through frame 11069"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet leaves the pillar at frames 29520-29526 and rests near the slit through frame 31265"
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet leaves the pillar at frames 15012-15017 and rests up and left through frame 16713"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet flies down from the pillar at frames 26037-26043 and rests low in the area through frame 27736"
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R12",
+"reason": "Pellet leaves the pillar at frames 32462-32466 and rests near the slit through frame 33450"
+}
+},
+"W2": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R6",
+"reason": "Pillar is bare after f18933 and a new pellet-like object rests near the slit from f18938 to f20474"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet leaves the pillar by f3845 and a dim pellet that was not there at f3831 rests near the slit lip from f3847 on"
+},
+"C03": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw takes the pellet at f22238-22240 and f22246-23937 show no pellet anywhere"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R7",
+"reason": "Paw covers the pellet at f2352-2358 and it is nowhere from f2362 to the segment end"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw covers the pellet at f3872-3878 and f3882-5649 show no pellet in the area"
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet is knocked off at f5798-5803 and rests near the slit lip through f7571"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "Pellet leaves the pillar at f31586-31592 and rests off it through f31634"
+},
+"C08": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "The pellet in front of the slit stays on its pillar in tray views from f31437 to f33015"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet flies off the pillar at f11636-11637 and rests dim near the slit from f11638 to f13088"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet leaves the pillar at f22311-22313 and a dim pellet settles near the slit from f22315 and moves with the tray at f24078"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "Paw takes the pillar pellet at f19448-19449 while the other loose pellet stays unchanged to f20545"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet is knocked off at f9307-9310 and rests off the pillar through f11069"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet leaves the pillar at f29523 and rests near the slit from f29528 to f31265"
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet leaves the pillar at f15012-15017 and rests to its upper left through f16713"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet flies off at f26032-26043 and rests at the lower right of the area through f27736"
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R12",
+"reason": "Pellet leaves the pillar at f32460-32466 and rests near the slit through f33450"
+}
+},
+"W3": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R6",
+"reason": "pillar pellet leaves in f18932-18935 and a second pellet rests at the slit lip from f18937 to the end"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pillar empties in f3840-3848 and a new dim pellet rests near the slit lip from f3848 to the end"
+},
+"C03": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw covers the pellet at f22238 and carries it in by f22244 with no pellet seen anywhere afterwards"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R7",
+"reason": "pellet is under the paw in f2353-2357 and gone by f2361 with no sign of it in later frames or the tray"
+},
+"C05": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw takes the pellet in f3872-3880 and it is not seen again through the segment end"
+},
+"C06": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet comes off the pillar by f5803 and ends resting near the slit lip from f5820 to the end"
+},
+"C07": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet is knocked off in f31584-31592 and rests off the pillar through f31634"
+},
+"C08": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "pellet in the cell at the slit stays on its pillar from f31437 through f33040"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet leaves the pillar in f11633-11637 and a dim pellet rests near the slit lip from f11639 to the end"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pillar empties in f22310-22316 and a dim pellet rests up and right of it from f22316 to the end"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw removes the pillar pellet in f19446-19449 while the other pellet already beside it never moves"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet flies off the pillar at f9307-9308 and rests off it from f9317 to the end"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet moves off the pillar at f29523 and rests near the slit lip from f29527 onward"
+},
+"C14": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet leaves the pillar by f15012 and rests at the left of the slit lip from f15017 to the end"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet is flung off the pillar in f26032-26043 and rests low in the scoring area from f26049 to the end"
+},
+"C16": {
+"outcome": "displaced",
+"causal_reach": "R12",
+"reason": "pellet is knocked off in f32455-32465 and rests near the slit lip from f32475 to the end"
+}
+}
+},
+"looks": {
+"W1": [
+{
+"item": "C02",
+"frames": "3830-3852",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "5611-5671",
+"step": 10,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "22236-22247",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "2353-2364",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "3873-3884",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "31413-31469",
+"step": 8,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "31700-33300",
+"step": 228,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "22308-22319",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "19444-19455",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+}
+],
+"W2": [
+{
+"item": "C02",
+"frames": "3836-3859",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "22236-22253",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "2350-2373",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "3871-3894",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "3880-5660",
+"step": 80,
+"view": "box",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "31437-33278",
+"step": 263,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C09",
+"frames": "11621-11644",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "22303-22326",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "19443-19458",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "5630-5749",
+"step": 17,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C09",
+"frames": "13096-13222",
+"step": 18,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "24060-24186",
+"step": 18,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "3775-3831",
+"step": 8,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+}
+],
+"W3": [
+{
+"item": "C01",
+"frames": "18928-18943",
+"step": 3,
+"view": "sa",
+"zoom": 3,
+"points": "on"
+},
+{
+"item": "C02",
+"frames": "3836-3856",
+"step": 4,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "3808-3833",
+"step": 5,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "22236-22246",
+"step": 2,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "22250-22300",
+"step": 10,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "2353-2363",
+"step": 2,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "3872-3882",
+"step": 2,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "31377-31477",
+"step": 20,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "31540-33040",
+"step": 300,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "31435-31465",
+"step": 6,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "19446-19451",
+"step": 1,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+},
+{
+"item": "C13",
+"frames": "29519-29529",
+"step": 2,
+"view": "sa",
+"zoom": 3,
+"points": "off"
+}
+]
+},
+"scored": [
+{
+"item": "C01",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R6",
+"reach_start": "18927",
+"reach_end": "18936",
+"W1": "displaced/R6",
+"W2": "displaced/R6",
+"W3": "displaced/R6",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C02",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "3834",
+"reach_end": "3848",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C03",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "22230",
+"reach_end": "22245",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C04",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R7",
+"reach_start": "2349",
+"reach_end": "2361",
+"W1": "retrieved/R7",
+"W2": "retrieved/R7",
+"W3": "retrieved/R7",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C05",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "3871",
+"reach_end": "3881",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C06",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "5795",
+"reach_end": "5803",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C07",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R4",
+"reach_start": "31580",
+"reach_end": "31592",
+"W1": "displaced/R4",
+"W2": "displaced/R4",
+"W3": "displaced/R4",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C08",
+"kind": "control",
+"unanimous": "True",
+"outcome": "untouched",
+"reach": "none",
+"reach_start": "",
+"reach_end": "",
+"W1": "untouched/none",
+"W2": "untouched/none",
+"W3": "untouched/none",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C09",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "11627",
+"reach_end": "11637",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C10",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "22305",
+"reach_end": "22316",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C11",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R1",
+"reach_start": "19431",
+"reach_end": "19450",
+"W1": "retrieved/R1",
+"W2": "retrieved/R1",
+"W3": "retrieved/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C12",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "9286",
+"reach_end": "9311",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C13",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "29517",
+"reach_end": "29526",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C14",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "15001",
+"reach_end": "15015",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C15",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "26026",
+"reach_end": "26043",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C16",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R12",
+"reach_start": "32453",
+"reach_end": "32473",
+"W1": "displaced/R12",
+"W2": "displaced/R12",
+"W3": "displaced/R12",
+"batch_passed": "True",
+"answered": "False"
+}
+]
+},
+"b00010": {
+"key": [
+{
+"item": "C01",
+"pellet_id": "video_009|18853",
+"video": "video_009",
+"kind": "control",
+"sf": 18853,
+"ef": 20694,
+"truth_outcome": "displaced",
+"truth_reach": "R4",
+"reaches": [
+[
+18860,
+18868
+],
+[
+18872,
+18875
+],
+[
+18888,
+18902
+],
+[
+18904,
+18918
+],
+[
+18960,
+18995
+],
+[
+19032,
+19056
+],
+[
+19239,
+19260
+],
+[
+19996,
+20021
+],
+[
+20137,
+20162
+],
+[
+20163,
+20176
+],
+[
+20179,
+20183
+],
+[
+20187,
+20213
+],
+[
+20216,
+20219
+],
+[
+20224,
+20253
+],
+[
+20292,
+20301
+],
+[
+20304,
+20322
+],
+[
+20477,
+20505
+],
+[
+20535,
+20556
+],
+[
+20558,
+20579
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 166.85294342041016,
+"cy": 445.5633850097656,
+"u": 34.8
+},
+{
+"item": "C02",
+"pellet_id": "video_052|4028",
+"video": "video_052",
+"kind": "case",
+"sf": 4028,
+"ef": 5862,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+4052,
+4060
+],
+[
+4069,
+4078
+],
+[
+4111,
+4124
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: cv_artifact_landing_no_pellet_arrival",
+"cx": 168.42958068847656,
+"cy": 425.3479309082031,
+"u": 35.6
+},
+{
+"item": "C03",
+"pellet_id": "video_003|31437",
+"video": "video_003",
+"kind": "control",
+"sf": 31437,
+"ef": 33278,
+"truth_outcome": "untouched",
+"truth_reach": "none",
+"reaches": [
+[
+31413,
+31425
+],
+[
+31452,
+31465
+],
+[
+31515,
+31525
+],
+[
+31533,
+31560
+],
+[
+31574,
+31584
+],
+[
+31633,
+31645
+],
+[
+31653,
+31670
+],
+[
+31727,
+31741
+],
+[
+31893,
+31906
+],
+[
+31921,
+31942
+],
+[
+31982,
+32002
+],
+[
+32021,
+32038
+],
+[
+32045,
+32064
+],
+[
+32131,
+32140
+],
+[
+32795,
+32805
+],
+[
+32843,
+32859
+],
+[
+33024,
+33036
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 169.11569213867188,
+"cy": 429.28106689453125,
+"u": 35.8
+},
+{
+"item": "C04",
+"pellet_id": "video_051|33275",
+"video": "video_051",
+"kind": "control",
+"sf": 33275,
+"ef": 35108,
+"truth_outcome": "retrieved",
+"truth_reach": "R1",
+"reaches": [
+[
+33297,
+33316
+],
+[
+33373,
+33378
+],
+[
+33395,
+33397
+],
+[
+33522,
+33539
+],
+[
+33542,
+33561
+],
+[
+33568,
+33589
+],
+[
+33703,
+33725
+],
+[
+34102,
+34115
+],
+[
+34123,
+34142
+],
+[
+34149,
+34181
+],
+[
+34182,
+34201
+],
+[
+34205,
+34238
+],
+[
+34250,
+34270
+],
+[
+34755,
+34772
+],
+[
+34777,
+34801
+],
+[
+34802,
+34817
+],
+[
+34822,
+34848
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 169.62230682373047,
+"cy": 422.29747009277344,
+"u": 37.4
+},
+{
+"item": "C05",
+"pellet_id": "video_014|16836",
+"video": "video_014",
+"kind": "control",
+"sf": 16836,
+"ef": 18676,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+17023,
+17036
+],
+[
+17089,
+17098
+],
+[
+17107,
+17120
+],
+[
+17636,
+17651
+],
+[
+17661,
+17678
+],
+[
+17753,
+17764
+],
+[
+17790,
+17808
+],
+[
+17814,
+17826
+],
+[
+18027,
+18042
+],
+[
+18059,
+18069
+],
+[
+18072,
+18087
+],
+[
+18381,
+18389
+],
+[
+18471,
+18484
+],
+[
+18491,
+18507
+],
+[
+18516,
+18530
+],
+[
+18547,
+18569
+],
+[
+18586,
+18603
+],
+[
+18617,
+18632
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 158.64073181152344,
+"cy": 460.0177307128906,
+"u": 32.9
+},
+{
+"item": "C06",
+"pellet_id": "video_013|1889",
+"video": "video_013",
+"kind": "control",
+"sf": 1889,
+"ef": 3724,
+"truth_outcome": "retrieved",
+"truth_reach": "R4",
+"reaches": [
+[
+2296,
+2308
+],
+[
+2315,
+2326
+],
+[
+2331,
+2360
+],
+[
+2442,
+2454
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 165.37206268310547,
+"cy": 428.78504943847656,
+"u": 36.9
+},
+{
+"item": "C07",
+"pellet_id": "video_017|2037",
+"video": "video_017",
+"kind": "control",
+"sf": 2037,
+"ef": 3873,
+"truth_outcome": "retrieved",
+"truth_reach": "R4",
+"reaches": [
+[
+2243,
+2249
+],
+[
+2258,
+2269
+],
+[
+2289,
+2291
+],
+[
+2299,
+2309
+],
+[
+3563,
+3576
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 175.4022979736328,
+"cy": 430.22137451171875,
+"u": 37.4
+},
+{
+"item": "C08",
+"pellet_id": "video_022|5769",
+"video": "video_022",
+"kind": "case",
+"sf": 5769,
+"ef": 7605,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+5747,
+5757
+],
+[
+5784,
+5798
+],
+[
+6262,
+6273
+],
+[
+6278,
+6293
+],
+[
+6302,
+6311
+],
+[
+6320,
+6335
+],
+[
+6372,
+6385
+],
+[
+6863,
+6875
+],
+[
+6883,
+6893
+],
+[
+7365,
+7376
+],
+[
+7384,
+7390
+],
+[
+7395,
+7407
+],
+[
+7415,
+7435
+],
+[
+7447,
+7462
+],
+[
+7475,
+7482
+],
+[
+7491,
+7506
+],
+[
+7541,
+7561
+],
+[
+7576,
+7588
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 161.34951782226562,
+"cy": 434.30517578125,
+"u": 37.0
+},
+{
+"item": "C09",
+"pellet_id": "video_053|33275",
+"video": "video_053",
+"kind": "case",
+"sf": 33275,
+"ef": 35112,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+33305,
+33317
+],
+[
+33318,
+33326
+],
+[
+33391,
+33406
+],
+[
+33407,
+33422
+]
+],
+"bench_held": false,
+"reason": "outcome decided, causal reach not named",
+"cx": 164.38299560546875,
+"cy": 426.968505859375,
+"u": 36.3
+},
+{
+"item": "C10",
+"pellet_id": "video_038|29634",
+"video": "video_038",
+"kind": "case",
+"sf": 29634,
+"ef": 31471,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+29663,
+29675
+],
+[
+29681,
+29697
+],
+[
+29725,
+29729
+],
+[
+30445,
+30452
+]
+],
+"bench_held": false,
+"reason": "outcome decided, causal reach not named",
+"cx": 164.90689849853516,
+"cy": 438.75909423828125,
+"u": 37.4
+},
+{
+"item": "C11",
+"pellet_id": "video_033|3875",
+"video": "video_033",
+"kind": "case",
+"sf": 3875,
+"ef": 5711,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+3874,
+3882
+],
+[
+3884,
+3894
+],
+[
+3901,
+3936
+],
+[
+4019,
+4024
+],
+[
+4027,
+4039
+],
+[
+4281,
+4283
+],
+[
+4353,
+4372
+],
+[
+4383,
+4394
+],
+[
+4396,
+4441
+],
+[
+4525,
+4527
+],
+[
+4530,
+4542
+],
+[
+4578,
+4581
+],
+[
+4584,
+4593
+],
+[
+4605,
+4696
+],
+[
+4860,
+4871
+],
+[
+4873,
+4879
+],
+[
+5344,
+5367
+],
+[
+5394,
+5414
+],
+[
+5571,
+5573
+],
+[
+5577,
+5580
+],
+[
+5587,
+5592
+],
+[
+5595,
+5600
+],
+[
+5626,
+5629
+],
+[
+5632,
+5636
+],
+[
+5642,
+5651
+],
+[
+5661,
+5694
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 162.2017364501953,
+"cy": 465.1866149902344,
+"u": 37.4
+},
+{
+"item": "C12",
+"pellet_id": "video_012|32418",
+"video": "video_012",
+"kind": "control",
+"sf": 32418,
+"ef": 34315,
+"truth_outcome": "displaced",
+"truth_reach": "R3",
+"reaches": [
+[
+32621,
+32634
+],
+[
+32640,
+32651
+],
+[
+32661,
+32673
+],
+[
+32684,
+32698
+],
+[
+32711,
+32726
+],
+[
+32736,
+32745
+],
+[
+32970,
+32977
+],
+[
+32985,
+32996
+],
+[
+33008,
+33018
+],
+[
+33231,
+33236
+],
+[
+33244,
+33255
+],
+[
+33264,
+33292
+],
+[
+33363,
+33374
+],
+[
+33381,
+33395
+],
+[
+33427,
+33445
+],
+[
+33861,
+33877
+],
+[
+33879,
+33891
+],
+[
+33902,
+33928
+],
+[
+33950,
+33954
+],
+[
+33964,
+33977
+],
+[
+33980,
+33993
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 167.79872131347656,
+"cy": 444.31565856933594,
+"u": 33.9
+},
+{
+"item": "C13",
+"pellet_id": "video_006|33265",
+"video": "video_006",
+"kind": "control",
+"sf": 33265,
+"ef": 35105,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+33371,
+33386
+],
+[
+33387,
+33398
+],
+[
+33430,
+33456
+],
+[
+34053,
+34069
+],
+[
+34202,
+34219
+],
+[
+34258,
+34268
+],
+[
+34613,
+34622
+],
+[
+34673,
+34694
+],
+[
+34866,
+34884
+],
+[
+35088,
+35100
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 160.93223571777344,
+"cy": 444.2216491699219,
+"u": 35.0
+},
+{
+"item": "C14",
+"pellet_id": "video_007|11179",
+"video": "video_007",
+"kind": "case",
+"sf": 11179,
+"ef": 13022,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+11173,
+11183
+],
+[
+11223,
+11241
+],
+[
+11994,
+12005
+],
+[
+12028,
+12039
+],
+[
+12049,
+12061
+],
+[
+12087,
+12096
+],
+[
+12238,
+12252
+],
+[
+12295,
+12308
+],
+[
+12326,
+12340
+],
+[
+12349,
+12363
+],
+[
+12386,
+12400
+],
+[
+12447,
+12470
+],
+[
+12493,
+12507
+],
+[
+12514,
+12533
+],
+[
+12859,
+12876
+],
+[
+12931,
+12950
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 165.02045440673828,
+"cy": 444.6310729980469,
+"u": 38.5
+},
+{
+"item": "C15",
+"pellet_id": "video_001|2187",
+"video": "video_001",
+"kind": "case",
+"sf": 2187,
+"ef": 4023,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+2266,
+2276
+],
+[
+2295,
+2309
+],
+[
+2340,
+2360
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: answered_before_recut",
+"cx": 164.18765258789062,
+"cy": 449.0490417480469,
+"u": 34.5
+},
+{
+"item": "C16",
+"pellet_id": "video_054|22463",
+"video": "video_054",
+"kind": "case",
+"sf": 22463,
+"ef": 24317,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+22478,
+22497
+],
+[
+22531,
+22563
+],
+[
+23500,
+23518
+],
+[
+23528,
+23544
+],
+[
+23550,
+23565
+],
+[
+23580,
+23599
+],
+[
+24066,
+24079
+],
+[
+24103,
+24118
+],
+[
+24124,
+24139
+],
+[
+24160,
+24178
+],
+[
+24214,
+24238
+],
+[
+24259,
+24272
+],
+[
+24280,
+24294
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 165.42942810058594,
+"cy": 445.8146667480469,
+"u": 34.1
+}
+],
+"answers": {
+"W1": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "pellet leaves the pillar by frame 18915 in R4 and rests at the slit lip through frame 20674"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet leaves in frames 4072-4076 and a new dim spot sits right of the pillar from frame 4076 to 5842"
+},
+"C03": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "tray stops between cells and the nearby pellets stay on their pillars from frame 31441 to 33250"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw carries the pellet into the box in frames 33316-33384 and none shows in the tray afterwards"
+},
+"C05": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet streaks across the area in frames 17033-17037 and sits off the pillar at frames 17039-17043"
+},
+"C06": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "paw closes on the pellet in frames 2445-2449 and withdraws with nothing left behind through 2467"
+},
+"C07": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "paw covers the pellet at frame 2301 and withdraws by 2310 with no pellet seen afterwards"
+},
+"C08": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw takes the pellet in frames 5788-5798 and it shows nowhere in the tray through frame 7575"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet is knocked off in frames 33320-33326 and rests near the slit from frame 33328 to 35092"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is off the pillar to the right at frame 29675 and rests there dimly through frame 31451"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "pellet goes under the paw at frame 3927 and is gone after the withdrawal in frames 3933-3949"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "pellet is knocked off in frames 32669-32673 and rests near the slit through frame 34273"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "pellet is beside the pillar at frame 33381 and still in the area at frame 35085"
+},
+"C14": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "paw covers the pellet at frames 11232-11236 and none is seen after the withdrawal at 11244"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "pellet is knocked off in frames 2301-2308 and rests at the slit lip through frame 3980"
+},
+"C16": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "paw takes the pellet at frames 22485-22492 and it is inside the box at frames 22497-22563"
+}
+},
+"W2": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "Pellet leaves the pillar in f18910-18918 and rests near the slit lip from f18924 to f20674"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pillar is bare by f4076 and a dim pellet-sized spot newly appears up and right and stays to f5842"
+},
+"C03": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "The pellets on the pillars beside the slit are still in place from f31446 to f33258"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "Paw takes the pellet in f33310-33316 and it is held up in the box in f33322-33397 then gone"
+},
+"C05": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet flies off as a streak in f17033-17038 and sits at the left slit lip in f17039-17043"
+},
+"C06": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "Paw grabs the pellet in f2446-2454 and no pellet is seen anywhere through f3704"
+},
+"C07": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "Paw takes the pellet in f2301-2309 and no pellet is seen anywhere through f3853"
+},
+"C08": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw takes the pellet in f5788-5796 and no pellet is seen afterwards through f7575"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet comes off in f33320-33325 and rests up and right of the pillar from f33328 to f35092"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Dim pellet is seen moving right of the pillar in f29673-29677 and rests up and right afterwards"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "Paw carries the pellet off in f3925-3931 and no pellet is seen afterwards through f5568"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet is off the pillar in f32673 and rests up and right through f34273"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet is knocked beside the pillar by f33381 and rests in the area through f35085"
+},
+"C14": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw takes the pellet in f11232-11239 and no pellet is seen afterwards through f13002"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet is knocked off in f2302-2306 and rests at the left slit lip from f2310 to f4003"
+},
+"C16": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "Paw takes the pellet in f22485-22492 and it is held in the box in f22525-22563 then gone"
+}
+},
+"W3": {
+"C01": {
+"outcome": "displaced",
+"causal_reach": "R4",
+"reason": "Pellet leaves the pillar in R4 (18910-18915) and rests near the slit lip from 18918 to 20674"
+},
+"C02": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet knocked off at 4072-4076 and a dim pellet-sized disc rests beyond the pillar from 4076 to the segment end"
+},
+"C03": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "No pellet leaves any pillar across 31437-33278 as the slit sits between pillars whose pellets stay put"
+},
+"C04": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "Pellet carried into the slit at 33316-33318 and held inside the box until it vanishes after 33395"
+},
+"C05": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet flies across the scoring area at 17033-17041 and ends at the slit lip"
+},
+"C06": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "Paw takes the pellet at 2446-2453 into the box and no pellet shows through 3704"
+},
+"C07": {
+"outcome": "retrieved",
+"causal_reach": "R4",
+"reason": "Paw takes the pellet at 2301-2309 and no pellet shows through 3853"
+},
+"C08": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw removes the pellet at 5788-5796 and no pellet shows anywhere through 7575"
+},
+"C09": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet knocked off at 33320-33326 and rests near the slit lip from 33328 to 35092"
+},
+"C10": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet leaves at 29667-29675 and rests off the pillar to the right from 29675 onward"
+},
+"C11": {
+"outcome": "retrieved",
+"causal_reach": "R3",
+"reason": "Paw takes the pellet at 3926-3931 into the slit and no pellet shows through 5568"
+},
+"C12": {
+"outcome": "displaced",
+"causal_reach": "R3",
+"reason": "Pellet knocked off at 32669-32673 and rests up and right of the pillar to 34273"
+},
+"C13": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet knocked off at 33376-33381 and rests in the scoring area to 35085"
+},
+"C14": {
+"outcome": "retrieved",
+"causal_reach": "R2",
+"reason": "Paw takes the pellet at 11231-11239 and no pellet shows through 13002"
+},
+"C15": {
+"outcome": "displaced",
+"causal_reach": "R2",
+"reason": "Pellet knocked off at 2301-2303 and rests at the slit lip from 2311 to 4003"
+},
+"C16": {
+"outcome": "retrieved",
+"causal_reach": "R1",
+"reason": "Pellet carried into the slit at 22490-22499 and held inside the box until it vanishes by 22565"
+}
+}
+},
+"looks": {
+"W1": [
+{
+"item": "C02",
+"frames": "4068-4091",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "4028-4068",
+"step": 6,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "4070-4091",
+"step": 3,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "31409-31465",
+"step": 8,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "33180-33278",
+"step": 14,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "17029-17052",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C06",
+"frames": "2445-2468",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C07",
+"frames": "2300-2311",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "5786-5799",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "5787-5808",
+"step": 3,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "5794-5816",
+"step": 2,
+"view": "box",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "3925-3936",
+"step": 1,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "3925-3949",
+"step": 4,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C14",
+"frames": "11230-11245",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C15",
+"frames": "2300-2323",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C15",
+"frames": "2210-2260",
+"step": 25,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C15",
+"frames": "3900-4000",
+"step": 40,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+}
+],
+"W2": [
+{
+"item": "C02",
+"frames": "4068-4083",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "4071-4086",
+"step": 2,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "3968-4048",
+"step": 10,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "5862-5922",
+"step": 10,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "31420-31450",
+"step": 4,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "17031-17046",
+"step": 1,
+"view": "sa",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C10",
+"frames": "29671-29686",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "5786-5801",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "3925-3940",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C15",
+"frames": "2302-2317",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C15",
+"frames": "2207-2487",
+"step": 40,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+}
+],
+"W3": [
+{
+"item": "C02",
+"frames": "4068-4083",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "31429-31448",
+"step": 3,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "4100-5800",
+"step": 300,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C02",
+"frames": "4126-4140",
+"step": 2,
+"view": "box",
+"zoom": 1,
+"points": "on"
+},
+{
+"item": "C02",
+"frames": "3970-4046",
+"step": 12,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "33190-33278",
+"step": 13,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C03",
+"frames": "31452-32900",
+"step": 207,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C04",
+"frames": "33318-33398",
+"step": 11,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C06",
+"frames": "2449-2463",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C05",
+"frames": "17029-17050",
+"step": 3,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C07",
+"frames": "2301-2315",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "5786-5800",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "5798-5882",
+"step": 12,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C08",
+"frames": "5770-5854",
+"step": 12,
+"view": "tray",
+"zoom": 1,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "3925-3939",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C11",
+"frames": "3929-3989",
+"step": 8,
+"view": "box",
+"zoom": 2,
+"points": "off"
+},
+{
+"item": "C14",
+"frames": "11231-11245",
+"step": 2,
+"view": "sa",
+"zoom": 2,
+"points": "off"
+}
+]
+},
+"scored": [
+{
+"item": "C01",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R4",
+"reach_start": "18904",
+"reach_end": "18918",
+"W1": "displaced/R4",
+"W2": "displaced/R4",
+"W3": "displaced/R4",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C02",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "4069",
+"reach_end": "4078",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C03",
+"kind": "control",
+"unanimous": "True",
+"outcome": "untouched",
+"reach": "none",
+"reach_start": "",
+"reach_end": "",
+"W1": "untouched/none",
+"W2": "untouched/none",
+"W3": "untouched/none",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C04",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R1",
+"reach_start": "33297",
+"reach_end": "33316",
+"W1": "retrieved/R1",
+"W2": "retrieved/R1",
+"W3": "retrieved/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C05",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "17023",
+"reach_end": "17036",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C06",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R4",
+"reach_start": "2442",
+"reach_end": "2454",
+"W1": "retrieved/R4",
+"W2": "retrieved/R4",
+"W3": "retrieved/R4",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C07",
+"kind": "control",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R4",
+"reach_start": "2299",
+"reach_end": "2309",
+"W1": "retrieved/R4",
+"W2": "retrieved/R4",
+"W3": "retrieved/R4",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C08",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "5784",
+"reach_end": "5798",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C09",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "33318",
+"reach_end": "33326",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C10",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "29663",
+"reach_end": "29675",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C11",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R3",
+"reach_start": "3901",
+"reach_end": "3936",
+"W1": "retrieved/R3",
+"W2": "retrieved/R3",
+"W3": "retrieved/R3",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C12",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R3",
+"reach_start": "32661",
+"reach_end": "32673",
+"W1": "displaced/R3",
+"W2": "displaced/R3",
+"W3": "displaced/R3",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C13",
+"kind": "control",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "33371",
+"reach_end": "33386",
+"W1": "displaced/R1",
+"W2": "displaced/R1",
+"W3": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C14",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R2",
+"reach_start": "11223",
+"reach_end": "11241",
+"W1": "retrieved/R2",
+"W2": "retrieved/R2",
+"W3": "retrieved/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C15",
+"kind": "case",
+"unanimous": "True",
+"outcome": "displaced",
+"reach": "R2",
+"reach_start": "2295",
+"reach_end": "2309",
+"W1": "displaced/R2",
+"W2": "displaced/R2",
+"W3": "displaced/R2",
+"batch_passed": "True",
+"answered": "True"
+},
+{
+"item": "C16",
+"kind": "case",
+"unanimous": "True",
+"outcome": "retrieved",
+"reach": "R1",
+"reach_start": "22478",
+"reach_end": "22497",
+"W1": "retrieved/R1",
+"W2": "retrieved/R1",
+"W3": "retrieved/R1",
+"batch_passed": "True",
+"answered": "True"
+}
+]
+}
+},
+"stage2": {
+"b09001": {
+"key": [
+{
+"item": "C01",
+"pellet_id": "video_037|222",
+"video": "video_037",
+"kind": "case",
+"sf": 222,
+"ef": 2058,
+"truth_outcome": "",
+"truth_reach": "",
+"reaches": [
+[
+815,
+818
+],
+[
+865,
+876
+],
+[
+1143,
+1150
+],
+[
+1188,
+1196
+],
+[
+1225,
+1232
+],
+[
+1243,
+1260
+],
+[
+1477,
+1486
+],
+[
+1524,
+1534
+],
+[
+1947,
+1954
+],
+[
+1983,
+1995
+]
+],
+"bench_held": false,
+"reason": "outcome not decided: fell_through_all_committing_stages",
+"cx": 170.75286102294922,
+"cy": 440.7953338623047,
+"u": 37.5,
+"first_stage": "b00008/C12"
+},
+{
+"item": "C02",
+"pellet_id": "video_003|31437",
+"video": "video_003",
+"kind": "control",
+"sf": 31437,
+"ef": 33278,
+"truth_outcome": "untouched",
+"truth_reach": "none",
+"reaches": [
+[
+31413,
+31425
+],
+[
+31452,
+31465
+],
+[
+31515,
+31525
+],
+[
+31533,
+31560
+],
+[
+31574,
+31584
+],
+[
+31633,
+31645
+],
+[
+31653,
+31670
+],
+[
+31727,
+31741
+],
+[
+31893,
+31906
+],
+[
+31921,
+31942
+],
+[
+31982,
+32002
+],
+[
+32021,
+32038
+],
+[
+32045,
+32064
+],
+[
+32131,
+32140
+],
+[
+32795,
+32805
+],
+[
+32843,
+32859
+],
+[
+33024,
+33036
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 169.11569213867188,
+"cy": 429.28106689453125,
+"u": 35.8,
+"first_stage": "b00008/C06"
+},
+{
+"item": "C03",
+"pellet_id": "video_006|33265",
+"video": "video_006",
+"kind": "control",
+"sf": 33265,
+"ef": 35105,
+"truth_outcome": "displaced",
+"truth_reach": "R1",
+"reaches": [
+[
+33371,
+33386
+],
+[
+33387,
+33398
+],
+[
+33430,
+33456
+],
+[
+34053,
+34069
+],
+[
+34202,
+34219
+],
+[
+34258,
+34268
+],
+[
+34613,
+34622
+],
+[
+34673,
+34694
+],
+[
+34866,
+34884
+],
+[
+35088,
+35100
+]
+],
+"bench_held": false,
+"reason": "",
+"cx": 160.93223571777344,
+"cy": 444.2216491699219,
+"u": 35.0,
+"first_stage": "b00010/C13"
+}
+],
+"answers": {
+"S1": {
+"C01": {
+"outcome": "cannot tell",
+"causal_reach": "cannot tell",
+"reason": "The pillar is already bare before the segment in frames 190 to 232 and looks unchanged through R2 at 862 to 885 and to the end at 2052"
+},
+"C02": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "The pellet stays on its pillar through R1 at frames 31413 to 31425 and in every sampled frame to the end at 33272"
+},
+"C03": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "The pellet leaves the pillar under the paw in frames 33374 to 33379 and still rests beside the pillar at frame 35103"
+}
+},
+"S2": {
+"C01": {
+"outcome": "cannot tell",
+"causal_reach": "cannot tell",
+"reason": "Pillar already bare and pellet already on the cell floor from f102 before the segment and unmoved through f2058 so no reach moved it"
+},
+"C02": {
+"outcome": "untouched",
+"causal_reach": "none",
+"reason": "Pellet stays on its pillar from f31405 through every reach to f33249 and only shifts with the tray; no paw reaches it"
+},
+"C03": {
+"outcome": "displaced",
+"causal_reach": "R1",
+"reason": "Pellet on pillar at f33373 and off it beside the pillar at f33379 in R1 then rests in the cell to f35105"
+}
+}
+},
+"scored": [
+{
+"item": "C01",
+"kind": "case",
+"agreed": "False",
+"outcome": "",
+"reach": "",
+"reach_start": "",
+"reach_end": "",
+"S1": "cannot tell/cannot tell",
+"S2": "cannot tell/cannot tell",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C02",
+"kind": "control",
+"agreed": "True",
+"outcome": "untouched",
+"reach": "none",
+"reach_start": "",
+"reach_end": "",
+"S1": "untouched/none",
+"S2": "untouched/none",
+"batch_passed": "True",
+"answered": "False"
+},
+{
+"item": "C03",
+"kind": "control",
+"agreed": "True",
+"outcome": "displaced",
+"reach": "R1",
+"reach_start": "33371",
+"reach_end": "33386",
+"S1": "displaced/R1",
+"S2": "displaced/R1",
+"batch_passed": "True",
+"answered": "False"
+}
+]
+}
+}
+}
