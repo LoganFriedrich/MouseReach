@@ -157,7 +157,7 @@ def test_the_fixer_saves_the_problem_with_the_cuts_and_shows_it_again(tmp_path, 
     monkeypatch.setattr(D, "ask", lambda *a, **k: (
         fp.record(fp.STARTED_LATE, "3", "door opened", "me", fp.plan(cuts, fp.STARTED_LATE, "3")),
         False, []))
-    fx.button(p, "Problem with this video").click()
+    fx.button(p, "Bad video, or a segment is missing").click()
     assert "first full segment is pellet 3" in p.problem_line.text()
     p._save()
     seg = json.loads(path.read_text())

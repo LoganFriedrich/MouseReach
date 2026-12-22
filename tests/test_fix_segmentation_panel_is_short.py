@@ -33,7 +33,7 @@ ALWAYS_VISIBLE = sorted([
     "Here because: not every boundary was confirmed by a person",
     "Rev", "Play", "Stop", "Speed:", "0.25x", "0.5x", "1x", "2x", "4x", "8x",
     "<seg", "<<", "<", "-1", "+1", ">", ">>", "seg>",
-    "< Back a boundary", "More", "Problem with this video", "Save these cuts",
+    "< Back a boundary", "More", "Bad video, or a segment is missing", "Save these cuts",
     "Skip this video"])
 
 # Said on the panel before the change; none of it may be seen any more.
@@ -118,7 +118,8 @@ def test_no_text_on_the_panel_is_longer_than_the_question(panel):
 
 def test_the_answers_are_three_big_one_word_buttons_in_a_block_of_their_own(panel):
     block = panel.findChild(QFrame, "answer_block")
-    buttons = [b for b in block.findChildren(QAbstractButton) if b.text() != "Add"]
+    buttons = [b for b in block.findChildren(QAbstractButton)
+               if b not in (panel.add_button, panel.all_there_is_button)]
     assert [b.text() for b in buttons] == ["Yes", "Here", "None"]
     assert not panel.add_button.isVisibleTo(panel)           # only when nothing is left to ask
     assert [l.text() for l in block.findChildren(QLabel)][0] == QUESTION_1_OF_21
@@ -137,9 +138,10 @@ def test_the_panel_is_three_separate_blocks(panel):
         f = panel.findChild(QFrame, name)
         return {b.text() for b in f.findChildren(QAbstractButton)}
     assert texts_in("nav_block") >= {"Rev", "Play", "Stop", "<seg", "seg>", "+1", "< Back a boundary"}
-    assert texts_in("save_block") == {"Problem with this video", "Save these cuts",
+    assert texts_in("save_block") == {"Bad video, or a segment is missing", "Save these cuts",
                                       "Skip this video"}
-    assert texts_in("answer_block") == {"Yes", "Here", "None", "Add"}
+    assert texts_in("answer_block") == {"Yes", "Here", "None", "Add",
+                                        "No more: this is all the video has"}
     # Video name, queue count and the reason are outside all three.
     blocks = [panel.findChild(QFrame, n) for n in ("answer_block", "nav_block", "save_block")]
     for w in (panel.header, panel._queue_line, panel.why):

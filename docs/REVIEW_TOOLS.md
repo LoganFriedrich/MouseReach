@@ -383,9 +383,9 @@ moves any such bundle already sitting in triage. If a person has cleared the
 video in re-segmentation and kept those cuts, there is no pellet in such a segment
 to ask about, and it stops holding the video.
 
-### Problem with this video: a recording that started late, ended early or cannot be used
+### Bad video, or a segment is missing: a recording that started late, ended early or cannot be used
 
-Both review tools have one amber button, **Problem with this video**. Press it
+Both review tools have one amber button, **Bad video, or a segment is missing**. Press it
 and choose what is wrong:
 
 | Choose | Then type | What happens |
@@ -1218,10 +1218,14 @@ boundary is already correctly placed or have corrected it." So:
   *Drop this cut* removes it.
 - *Save these cuts* refuses unless there are 21 boundaries: one at the start of
   each of the 20 segments and one at the end of segment 20, where the tray moves
-  out to the right. The message names the last boundary and the longest stretch
-  without one, which is where the missing one usually is. The exception is a video
-  that was not filmed in full: press *Problem with this video*, say which pellets
-  were filmed, then save.
+  out to the right. With fewer, it asks whether this is all the video has.
+- **A video with fewer than 20 segments**: set the boundaries it has, then press
+  **No more: this is all the video has** (under *Add*). Say which segments they
+  are, `1-8` or, when there is no segment 1, `2-9`, and press *Yes, save*. Later
+  steps use those segments and know the others are not in the video. The window
+  says so when a boundary looks forgotten (a long stretch without one, or video
+  left after the last one). The same numbers are offered for the other videos of
+  the recording when they are opened.
 - *Save these cuts* asks first when two cuts are 5 frames apart or less: that is
   usually one tray move marked twice, with a cut missing somewhere else. The
   question names the longest stretch without a cut, which is the place to look.

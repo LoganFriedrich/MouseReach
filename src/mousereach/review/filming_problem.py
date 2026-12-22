@@ -1,4 +1,5 @@
-"""A problem with the filming, recorded as an answer: "Problem with this video".
+"""A problem with the filming, recorded as an answer: the amber button of both
+review tools, and "this is all the video has" in the re-segmentation tool.
 
 WHY THIS EXISTS
 ---------------

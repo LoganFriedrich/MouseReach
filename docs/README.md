@@ -18,7 +18,7 @@
 | [../INSTALL.md](../INSTALL.md) | Installing, dependency by dependency |
 | [STANDALONE_LAB.md](STANDALONE_LAB.md) | One PC that does everything, from install to spreadsheet |
 | [../USER_GUIDE.md](../USER_GUIDE.md), [../QUICKSTART.md](../QUICKSTART.md) | Using the windows |
-| [REVIEW_TOOLS.md](REVIEW_TOOLS.md) | Triage and re-segmentation, including the **Problem with this video** button |
+| [REVIEW_TOOLS.md](REVIEW_TOOLS.md) | Triage and re-segmentation, including the **Bad video, or a segment is missing** button |
 | [PHONE_TRIAGE.md](PHONE_TRIAGE.md) | The phone-shaped triage window |
 | [SENDING_RECORDINGS.md](SENDING_RECORDINGS.md), [RECORDING_ISSUES.md](RECORDING_ISSUES.md) | Getting recordings in; recordings that failed |
 | [WORK_PRIORITY.md](WORK_PRIORITY.md) | Choosing which videos come first |

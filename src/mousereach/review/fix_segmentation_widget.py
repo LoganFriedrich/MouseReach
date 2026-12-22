@@ -515,6 +515,15 @@ after a save that releases).
         self._add_timer.setSingleShot(True)
         self._add_timer.timeout.connect(lambda: self.add_button.setEnabled(True))
         qv.addWidget(self.add_button)
+        # The other answer to "Add the next one?": there is no next one.
+        from .filming_problem_dialog import ALL_THERE_IS_TEXT, ALL_THERE_IS_TIP
+        self.all_there_is_button = QPushButton(ALL_THERE_IS_TEXT)
+        self.all_there_is_button.setToolTip(ALL_THERE_IS_TIP)
+        self.all_there_is_button.setMinimumHeight(36)
+        self.all_there_is_button.setStyleSheet("font-weight: bold;")
+        self.all_there_is_button.clicked.connect(self._save)
+        self.all_there_is_button.setVisible(False)
+        qv.addWidget(self.all_there_is_button)
         # Where it matters, in a short phrase each (small, under the buttons):
         # the segmenter left this cut to you; and where the walk stands.
         self.gw_mark = QLabel("")
@@ -1127,6 +1136,9 @@ after a save that releases).
         self._adding = bool(adding)
         for w in getattr(self, "_answer_widgets", []):
             w.setVisible(not adding)
+        rest = getattr(self, "all_there_is_button", None)
+        if rest is not None:
+            rest.setVisible(bool(adding) and 2 <= len(self.boundaries) < FULL_BOUNDARIES)
         add = getattr(self, "add_button", None)
         if add is not None:
             add.setVisible(bool(adding))
@@ -1839,6 +1851,19 @@ after a save that releases).
                 return
 
         problem, placed = getattr(self, "_problem", None), None
+        short = (0 if filming_problem.full_count(len(cuts)) else FULL_BOUNDARIES - len(cuts))
+        named_now = False
+        if short > 0 and ((problem or {}).get("from_video")
+                          or not (problem or {}).get("pellets")):
+            # Fewer than a full video: is this all of it, and which segments?
+            from .filming_problem_dialog import ask_all_there_is
+            doc = ask_all_there_is(
+                self, cuts, int(self.n_frames or 0),
+                os.environ.get("USERNAME", os.environ.get("USER", "unknown")), problem)
+            if doc is None:
+                _say_edit(self, "Not saved: %d of %d boundaries." % (len(cuts), FULL_BOUNDARIES))
+                return
+            problem, named_now = doc, True
         if problem and problem.get("from_video"):
             answer = QMessageBox.question(
                 self, "Suggested problem not checked",
@@ -1849,21 +1874,14 @@ after a save that releases).
             problem = None
         # A filming problem that says which pellets were filmed explains
         # another count; nothing else does.
-        if not filming_problem.full_count(len(cuts)) and not (problem or {}).get("pellets"):
-            from .filming_problem_dialog import BUTTON_TEXT
-            short = FULL_BOUNDARIES - len(cuts)
-            gap, a, b = max((b - a, a, b) for a, b in zip(cuts, cuts[1:]))
+        if short < 0 and not (problem or {}).get("pellets"):
             QMessageBox.warning(
                 self, "%d boundaries, not %d" % (len(cuts), FULL_BOUNDARIES),
                 ("A full video has %d boundaries: one at the start of each of the 20 "
                  "segments and one at the end of segment 20, where the tray moves out "
                  "to the right. This one has %d.\n\n" % (FULL_BOUNDARIES, len(cuts)))
-                + (("Add the missing %s. The last boundary is at frame %d; the longest "
-                    "stretch without one is %d to %d (%d frames).\n\nIf part of the video "
-                    "was not filmed, press \"%s\" and say so, then save."
-                    % ("one" if short == 1 else str(short), cuts[-1], a, b, gap, BUTTON_TEXT))
-                   if short > 0 else "Remove the extra %s." % ("one" if short == -1 else str(-short)))
-                + "\n\nNothing was saved.")
+                + "Remove the extra %s.\n\nNothing was saved."
+                % ("one" if short == -1 else str(-short)))
             _say_edit(self, "Not saved: %d of %d boundaries." % (len(cuts), FULL_BOUNDARIES))
             return
         if problem and problem.get("pellets"):
@@ -1978,6 +1996,14 @@ after a save that releases).
         # gets back into the pipeline, is its tooltip and sits behind the "?".
         released = (Path(self.seg_path).parent
                     / ("%s_deep_review_cleared.json" % self.video_stem)).exists()
+        if named_now:
+            # Shown when the recording's other videos are opened; each has its
+            # own cuts, so nothing in them is changed.
+            try:
+                filming_problem.apply_to_recording(
+                    self.video_stem, problem, filming_problem.same_recording(self.video_stem))
+            except Exception as err:
+                logger.warning("Not suggested for the recording's other videos: %s", err)
         self._last_save = saved
         _say(self, "Saved %d cuts. %s." % (
             len(self.boundaries), "Released" if released else "Not released"), saved)

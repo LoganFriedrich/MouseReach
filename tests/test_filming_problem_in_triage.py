@@ -1,4 +1,4 @@
-"""Pressing "Problem with this video" in the triage window: pellets that
+"""Pressing "Bad video, or a segment is missing" in the triage window: pellets that
 cannot be used are answered on the spot, a problem that changes the pellets'
 numbers goes to re-segmentation with the answer waiting there, and a video
 that cannot be used leaves the queue whole. Built under tmp_path."""

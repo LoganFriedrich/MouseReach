@@ -253,9 +253,9 @@ with whoever owns the data; it is never automatic.
    re-segmentation review window (REVIEW_TOOLS.md).
 4. Is a window holding it? An open review window claims its video.
 5. Is the filming the problem (started late, ended early, segments missing,
-   unusable)? The reviewer presses **Problem with this video** in either review
+   unusable)? The reviewer presses **Bad video, or a segment is missing** in either review
    tool, says which pellets are usable, and the video can move on or leaves the
-   queue for good (REVIEW_TOOLS.md, "Problem with this video").
+   queue for good (REVIEW_TOOLS.md, "Bad video, or a segment is missing").
 6. Is the bundle stranded? If someone edited its outcomes file so that no
    pellet is flagged, the return scan sees no triage pellet and never takes it
    back, and no window offers it. That is a repair (section 8); do not

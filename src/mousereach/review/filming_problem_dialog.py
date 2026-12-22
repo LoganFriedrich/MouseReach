@@ -1,4 +1,4 @@
-"""The "Problem with this video" window, the same one in both review tools.
+"""The "Bad video, or a segment is missing" window, the same one in both review tools.
 What each answer means and does is in filming_problem.py."""
 from __future__ import annotations
 
@@ -9,9 +9,13 @@ from qtpy.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, 
 
 from . import filming_problem as fp
 
-BUTTON_TEXT = "Problem with this video"
-BUTTON_TIP = ("The recording started late, ended early, misses a segment, or cannot be used? "
+BUTTON_TEXT = "Bad video, or a segment is missing"
+BUTTON_TIP = ("The video cannot be used, or it started late, ended early or misses a segment? "
               "Say so here. You can also leave a note.")
+# The answer to "Add the next one?" when there is no next one.
+ALL_THERE_IS_TEXT = "No more: this is all the video has"
+ALL_THERE_IS_TIP = ("The video is shorter than 20 segments. Say which segments these are "
+                    "(1-8, or 2-9 when it starts at segment 2), and it is saved.")
 BUTTON_STYLE = "background: #8a5a00; color: white; font-weight: bold;"
 NOTE_ONLY = "note"
 
@@ -126,6 +130,94 @@ def ask(parent, stem, cuts, by, current=None, allow_note_only=True):
     if d.cleared:
         return None, True, []
     return d.answer, False, (others if d.for_all else [])
+
+
+class AllThereIsDialog(QDialog):
+    """"This is all the video has": which segments the cuts mark."""
+
+    def __init__(self, parent, cuts: List[int], n_frames: int, by: str,
+                 suggested: Optional[dict] = None):
+        super().__init__(parent)
+        self._cuts, self._by, self.answer = sorted(cuts), by, None
+        m = len(self._cuts) - 1
+        some = "1 segment" if m == 1 else "%d segments" % m
+        self.setWindowTitle("Is this all the video has?")
+        box = QVBoxLayout(self)
+        title = QLabel("This video has only %s?" % some)
+        title.setStyleSheet("font-weight: bold; font-size: 14px;")
+        box.addWidget(title)
+        # Where a boundary may have been forgotten instead.
+        gaps = [b - a for a, b in zip(self._cuts, self._cuts[1:])]
+        usual = sorted(gaps)[len(gaps) // 2]
+        look = ["no boundary from frame %d to %d" % (a, b)
+                for a, b in zip(self._cuts, self._cuts[1:]) if b - a > 1.5 * usual]
+        if n_frames - self._cuts[-1] > 0.75 * usual:
+            look.append("the video goes on after the last boundary (frame %d of %d)"
+                        % (self._cuts[-1], n_frames))
+        self.check = QLabel("Check first: %s." % "; ".join(look) if look else "")
+        self.check.setWordWrap(True)
+        self.check.setStyleSheet("color: #e08020;")
+        self.check.setVisible(bool(look))
+        box.addWidget(self.check)
+        row = QGridLayout()
+        row.addWidget(QLabel("These are segments"), 0, 0)
+        self.field = QLineEdit(self._first_guess(m, suggested))
+        self.field.setMaximumWidth(120)
+        row.addWidget(self.field, 0, 1)
+        row.addWidget(QLabel("(for example 2-%d if there is no segment 1)" % (m + 1)), 0, 2)
+        box.addLayout(row)
+        self.says = QLabel("")
+        self.says.setWordWrap(True)
+        self.says.setMinimumHeight(48)
+        box.addWidget(self.says)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.ok = buttons.button(QDialogButtonBox.Ok)
+        self.ok.setText("Yes, save %s" % some)
+        buttons.button(QDialogButtonBox.Cancel).setText("No, go back and add more")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        box.addWidget(buttons)
+        self.field.textChanged.connect(self._refresh)
+        self._refresh()
+
+    @staticmethod
+    def _first_guess(m: int, suggested: Optional[dict]) -> str:
+        """The numbers given for another video of the recording when they fit
+        this many segments, else counted from 1."""
+        text, first = str((suggested or {}).get("pellets") or ""), 1
+        try:
+            given = fp.parse_pellets(text)
+            if (suggested or {}).get("kind") == fp.ONLY and len(given) == m:
+                return text
+            if suggested.get("kind") == fp.STARTED_LATE and given[0] + m - 1 <= fp.PELLETS_PER_TRAY:
+                first = given[0]
+        except fp.ProblemError:
+            pass
+        return str(first) if m == 1 else "%d-%d" % (first, first + m - 1)
+
+    def _refresh(self, *_):
+        self.answer, m = None, len(self._cuts) - 1
+        try:
+            given = fp.parse_pellets(self.field.text())
+            if len(given) != m:
+                raise fp.ProblemError("That is %d segment(s), but the boundaries make %d."
+                                      % (len(given), m))
+            plan = fp.plan(self._cuts, fp.ONLY, given)
+            # Every pellet of the tray that is not named is not in the video.
+            gone = [n for n in range(1, fp.PELLETS_PER_TRAY + 1) if n not in given]
+            text = ("Later steps use these %d. The video has no segment %s."
+                    % (m, ", ".join(str(n) for n in gone)))
+            self.answer = fp.record(fp.ONLY, self.field.text().strip(), "", self._by, plan)
+        except fp.ProblemError as e:
+            text = str(e)
+        self.says.setText(text)
+        self.ok.setEnabled(self.answer is not None)
+
+
+def ask_all_there_is(parent, cuts, n_frames, by, suggested=None) -> Optional[dict]:
+    """The answer to save with the cuts, or None to go back."""
+    d = AllThereIsDialog(parent, cuts, n_frames, by, suggested)
+    return d.answer if d.exec_() == QDialog.Accepted else None
 
 
 def told(result) -> str:
