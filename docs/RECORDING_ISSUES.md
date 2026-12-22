@@ -63,7 +63,8 @@ scores, if the trays were scored, are kept as usual.
 * The Pipeline Dashboard: listed under the red panel, one line per recording.
   It is not shown as an alarm: there is nothing left to do in the pipeline.
 * `mousereach-recording-issue --list`: every recording set aside, with its
-  reason.
+  reason, and every single video a person set aside as unusable with the
+  **Problem with this video** button (docs/REVIEW_TOOLS.md).
 * The pipeline census (`mousereach-census`): the sessions of such a recording
   are counted as `recording_issue`, never as waiting.
 * The database tool (mousedb): its Where Is My Data tab and the cohort's

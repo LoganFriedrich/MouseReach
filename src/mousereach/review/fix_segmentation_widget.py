@@ -151,7 +151,22 @@ def _block(name: str) -> "QFrame":
 # has none yet, or every boundary it has is answered. One button, "Add", then
 # puts a boundary at the frame the video is on.
 NO_BOUNDARY_QUESTION = "No boundary yet. Is the wall on the slit middle here?"
-BOUNDARIES_SET_QUESTION = "{n} {boundaries} set. Add the next one?"
+BOUNDARIES_SET_QUESTION = "{n} of {full} boundaries set. Add the next one?"
+ALL_SET_LINE = "All {full} boundaries set. Press Save these cuts."
+TOO_MANY_LINE = "{n} boundaries set, but there should be {full}. Remove the extra."
+
+# A full video: 20 segments, a boundary at the start of each and one more at
+# the end of the last, where the tray moves out to the right.
+FULL_BOUNDARIES = filming_problem.FULL_BOUNDARIES
+
+
+def boundaries_line(n: int) -> str:
+    """What the question says once every boundary there is has its answer."""
+    if n == 0:
+        return NO_BOUNDARY_QUESTION
+    line = (BOUNDARIES_SET_QUESTION if n < FULL_BOUNDARIES else
+            ALL_SET_LINE if n == FULL_BOUNDARIES else TOO_MANY_LINE)
+    return line.format(n=n, full=FULL_BOUNDARIES)
 
 # What the panel says when some of a video's cuts already have a person's
 # answer ("18 of 21 already set by a person"): one short phrase.
@@ -300,7 +315,7 @@ revisits the previous one.
 When there is no boundary to ask about -- the video has none yet (the
 segmenter could not cut it), or every one is answered -- the three buttons
 give way to one, "Add", and the question reads "No boundary yet. Is the wall on
-the slit middle here?" or "N boundaries set. Add the next one?". Put the video
+the slit middle here?" or "N of 21 boundaries set. Add the next one?". Put the video
 on the frame where the centre of the wall is on the slit middle and press
 "Add": a boundary is added there (the same as "Add a cut at the current frame"
 under "More") and counts as answered. Add as many as the video needs, then
@@ -1113,17 +1128,16 @@ after a save that releases).
         (_gw_load shows it again as soon as a boundary is asked about)."""
         self._set_adding(True)
         # A new state starts with no leftover line: what the last state said
-        # ("All 21 boundaries answered.") is not about this one.
+        # ("21 of 21 boundaries answered.") is not about this one.
         self.gw_status.setText("")
         self._gw_frame = None
         n = len(self.boundaries)
         self.gw_plain.setText(
-            NO_BOUNDARY_QUESTION if n == 0 else BOUNDARIES_SET_QUESTION.format(
-                n=n, boundaries="boundary" if n == 1 else "boundaries"))
+            boundaries_line(n))
         self.gw_plain.setToolTip(
             "Step the video to the frame where the centre of the wall is on "
-            "the slit middle and press Add. When every boundary is set, press "
-            "Save these cuts.")
+            "the slit middle and press Add. Segment 20 needs a boundary at its "
+            "end too, where the tray moves out to the right.")
         self.gw_mark.setVisible(False)
         self._gw_fill_candidate_row(self.gw_cands, int(self._playhead_frame() or 0))
 
@@ -1224,7 +1238,7 @@ after a save that releases).
             # still missing (the cut table and the segment table under More
             # show every cut).
             self._gw_show_adding()
-            self.gw_status.setText("All %d boundaries answered." % total)
+            self.gw_status.setText("%d of %d boundaries answered." % (total, FULL_BOUNDARIES))
 
     def _gw_quick_yes(self):
         """Pinned 'Yes': the boundary is right as it stands."""
@@ -1798,7 +1812,7 @@ after a save that releases).
                 _say_edit(self, "Not saved: check cuts %d and %d." % doubled[0])
                 return
 
-        problem, placed = self._problem, None
+        problem, placed = getattr(self, "_problem", None), None
         if problem and problem.get("from_video"):
             answer = QMessageBox.question(
                 self, "Suggested problem not checked",
@@ -1807,6 +1821,25 @@ after a save that releases).
             if answer != QMessageBox.Yes:
                 return
             problem = None
+        # A filming problem that says which pellets were filmed explains
+        # another count; nothing else does.
+        if not filming_problem.full_count(len(cuts)) and not (problem or {}).get("pellets"):
+            from .filming_problem_dialog import BUTTON_TEXT
+            short = FULL_BOUNDARIES - len(cuts)
+            gap, a, b = max((b - a, a, b) for a, b in zip(cuts, cuts[1:]))
+            QMessageBox.warning(
+                self, "%d boundaries, not %d" % (len(cuts), FULL_BOUNDARIES),
+                ("A full video has %d boundaries: one at the start of each of the 20 "
+                 "segments and one at the end of segment 20, where the tray moves out "
+                 "to the right. This one has %d.\n\n" % (FULL_BOUNDARIES, len(cuts)))
+                + (("Add the missing %s. The last boundary is at frame %d; the longest "
+                    "stretch without one is %d to %d (%d frames).\n\nIf part of the video "
+                    "was not filmed, press \"%s\" and say so, then save."
+                    % ("one" if short == 1 else str(short), cuts[-1], a, b, gap, BUTTON_TEXT))
+                   if short > 0 else "Remove the extra %s." % ("one" if short == -1 else str(-short)))
+                + "\n\nNothing was saved.")
+            _say_edit(self, "Not saved: %d of %d boundaries." % (len(cuts), FULL_BOUNDARIES))
+            return
         if problem and problem.get("pellets"):
             # Again on the cuts as they are now: they may have been moved since.
             try:

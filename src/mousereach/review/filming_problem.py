@@ -58,6 +58,8 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 KEY = "filming_problem"
 OUTCOME = "no_pellet"
 PELLETS_PER_TRAY = 20
+# A boundary at the start of each segment and one at the end of the last.
+FULL_BOUNDARIES = PELLETS_PER_TRAY + 1
 UNUSABLE_SUFFIX = "_unusable_video.json"
 PROPOSED_SUFFIX = "_filming_problem_proposed.json"
 
@@ -76,6 +78,11 @@ CHOICES = (
 
 class ProblemError(ValueError):
     """The answer cannot be applied; the message says why, for the person."""
+
+
+def full_count(n: int) -> bool:
+    """True when ``n`` boundaries mark a video filmed in full."""
+    return n == FULL_BOUNDARIES
 
 
 def parse_pellets(text) -> List[int]:
