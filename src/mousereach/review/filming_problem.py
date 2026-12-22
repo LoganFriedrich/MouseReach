@@ -389,6 +389,34 @@ def where(stem: str) -> Tuple[str, Optional[Path]]:
     return "not in a review queue", None
 
 
+def picture(stem: str, frame: int = 0):
+    """One frame (RGB) of a video in a review queue; -1 is its last. None when
+    it cannot be read. The file is closed again: an open one cannot be moved."""
+    _, folder = where(stem)
+    if folder is None:
+        return None
+    try:
+        import cv2
+        from .bundle_media import resolve_bundle_video
+        listed = folder / (stem + "_manifest.json")
+        path = resolve_bundle_video(json.loads(listed.read_text(encoding="utf-8"))
+                                    if listed.is_file() else None, folder, stem)
+        cap = cv2.VideoCapture(str(path))
+        try:
+            last = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) - 1
+            # The very last frame of a cut-off file often cannot be decoded.
+            for f in ([last, last - 5, last - 60] if frame < 0 else [min(int(frame), last)]):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, f))
+                ok, image = cap.read()
+                if ok:
+                    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        finally:
+            cap.release()
+    except Exception as e:
+        print("[filming_problem] %s: no picture (%s)" % (stem, e))
+    return None
+
+
 def suggest(folder, stem: str, doc: dict, from_stem: str) -> None:
     from mousereach.pipeline.fsutil import write_json_atomic
     write_json_atomic(Path(folder) / (stem + PROPOSED_SUFFIX),

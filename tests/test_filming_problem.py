@@ -186,4 +186,36 @@ def test_the_window_says_what_will_happen_before_it_is_saved():
     d._rows[fp.UNUSABLE][0].setChecked(True)
     assert not d.ok.isEnabled()              # needs a note
     d.note.setPlainText("camera fell")
-    assert d.ok.isEnabled() and d.for_all
+    assert d.ok.isEnabled()
+
+
+def test_the_other_videos_are_seen_before_they_are_ticked(monkeypatch):
+    pytest.importorskip("qtpy")
+    import numpy as np
+    from qtpy.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from mousereach.review.filming_problem_dialog import ProblemDialog
+    read = []
+
+    def picture(stem, frame):
+        read.append((stem, frame))
+        return None if stem == B2 else np.zeros((54, 48, 3), np.uint8)
+    B1, B2 = "20250101_ABC0102_P1", "20250101_ABC0103_P1"
+    monkeypatch.setattr(fp, "picture", picture)
+    d = ProblemDialog(None, "20250101_ABC0101_P1", CUTS, [B1, B2], "me", frame=77)
+    d.show()
+    assert d.same_problem == [] and read == []
+    d._rows[fp.UNUSABLE][0].setChecked(True)
+    assert read == [(B1, 77), (B2, 77)] and d.pictures.isVisible()
+    assert d.same_problem == []                # setting aside is only ticked by the person
+    tick, pic = d.pictures._tiles[B1]
+    assert tick.text() == "ABC0102" and pic.pixmap() is not None
+    assert d.pictures._tiles[B2][1].text() == "No picture"
+    tick.setChecked(True)
+    d.note.setPlainText("camera fell")
+    assert d.same_problem == [B1]              # typing does not change the ticks
+    d.pictures.show_frame(-1)
+    assert read[-1] == (B2, -1)
+    d._rows[fp.ENDED_EARLY][0].setChecked(True)
+    assert d.same_problem == [B1, B2]
+    d.close()

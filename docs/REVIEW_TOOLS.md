@@ -409,10 +409,12 @@ changes the pellet numbers sends the video to re-segmentation, where the answer
 is waiting.
 
 **The other videos of the recording.** One recording films 8 mice at once, so
-its problem belongs to all 8 videos. The tick box is on by default: an unusable
-recording sets all of them aside; any other answer is shown as a suggestion when
-each video is opened, because each has its own cuts. A video that is already
-filed is listed and left alone.
+its problem usually belongs to all 8 videos. The window shows a picture of each
+of the others that is still in a review queue, at the frame you are on (or its
+first or last frame), with a tick box. "Unusable" ticks none of them: tick the
+ones you can see are unusable too, and they are set aside with this one. Any other
+answer ticks them all, because it is only shown as a suggestion when each video
+is opened; each has its own cuts. A filed video is not shown and is left alone.
 
 What is stored: a pellet that was not filmed keeps its place in the cuts as a
 placeholder (`filming_problem.placeholders` in the segments file), and every

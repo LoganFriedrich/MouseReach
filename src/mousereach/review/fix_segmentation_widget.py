@@ -1358,7 +1358,8 @@ after a save that releases).
             return
         from .filming_problem_dialog import ask, told
         by = os.environ.get("USERNAME", os.environ.get("USER", "unknown"))
-        doc, cleared, others = ask(self, self.video_stem, self.boundaries, by, self._problem)
+        doc, cleared, others = ask(self, self.video_stem, self.boundaries, by, self._problem,
+                                   frame=int(self._playhead_frame() or 0))
         if cleared:
             self._set_problem(None)
         if doc is None:

@@ -2802,7 +2802,8 @@ The notes box travels with the video.
         bundle = Path(bundle)
         cuts = fp.persons_cuts(getattr(self, "_segments_data", None))
         doc, _, others = ask(self, stem, cuts, _get_username(), fp.suggestion(bundle, stem),
-                             allow_note_only=False)
+                             allow_note_only=False,
+                             frame=int((tuple(self.viewer.dims.current_step) or (0,))[0]))
         if doc is None:
             return
         db = None

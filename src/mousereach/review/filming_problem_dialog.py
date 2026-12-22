@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from qtpy.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QGridLayout,
-                            QLabel, QLineEdit, QPlainTextEdit, QRadioButton, QVBoxLayout)
+from qtpy.QtCore import Qt
+from qtpy.QtGui import QImage, QPixmap
+from qtpy.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
+                            QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+                            QPushButton, QRadioButton, QVBoxLayout, QWidget)
 
 from . import filming_problem as fp
 
@@ -20,9 +23,75 @@ BUTTON_STYLE = "background: #8a5a00; color: white; font-weight: bold;"
 NOTE_ONLY = "note"
 
 
+class RecordingPictures(QWidget):
+    """The other videos of the recording, a picture and a tick box each: a
+    person can only say they have the same problem after seeing them."""
+    WIDTH, ACROSS = 150, 7
+
+    def __init__(self, others: List[str], frame: int, read=None):
+        super().__init__()
+        self._read, self._frame, self._shown = read or fp.picture, int(frame or 0), False
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(QLabel("Filmed at the same time. Tick each one with the same problem:"))
+        row = QHBoxLayout()
+        for text, which in (("This frame", self._frame), ("First frame", 0), ("Last frame", -1)):
+            b = QPushButton(text)
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda _=False, w=which: self.show_frame(w))
+            row.addWidget(b)
+        row.addStretch()
+        for text, on in (("Tick all", True), ("Tick none", False)):
+            b = QPushButton(text)
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda _=False, v=on: self.tick(v))
+            row.addWidget(b)
+        box.addLayout(row)
+        grid, self._tiles = QGridLayout(), {}
+        for i, stem in enumerate(others):
+            tick, pic = QCheckBox("_".join(stem.split("_")[1:-1]) or stem), QLabel("")
+            tick.setToolTip(stem)
+            pic.setFixedSize(self.WIDTH, self.WIDTH * 9 // 8)
+            pic.setAlignment(Qt.AlignCenter)
+            r, c = divmod(i, self.ACROSS)
+            grid.addWidget(pic, 2 * r, c)
+            grid.addWidget(tick, 2 * r + 1, c)
+            self._tiles[stem] = (tick, pic)
+        box.addLayout(grid)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._shown:
+            self.show_frame(self._frame)
+
+    def show_frame(self, frame: int) -> None:
+        self._shown = True
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for stem, (_, pic) in self._tiles.items():
+                rgb = self._read(stem, frame)
+                if rgb is None:
+                    pic.setText("No picture")
+                    continue
+                h, w = rgb.shape[:2]
+                image = QImage(rgb.tobytes(), w, h, 3 * w, QImage.Format_RGB888)
+                pic.setPixmap(QPixmap.fromImage(image).scaled(
+                    pic.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def tick(self, on: bool) -> None:
+        for box, _ in self._tiles.values():
+            box.setChecked(on)
+
+    def ticked(self) -> List[str]:
+        return [s for s, (box, _) in self._tiles.items() if box.isChecked()]
+
+
 class ProblemDialog(QDialog):
     def __init__(self, parent, stem: str, cuts: List[int], others: List[str],
-                 by: str, current: Optional[dict] = None, allow_note_only: bool = True):
+                 by: str, current: Optional[dict] = None, allow_note_only: bool = True,
+                 frame: int = 0):
         super().__init__(parent)
         self.setWindowTitle("Problem with %s" % stem)
         self._cuts, self._by, self.answer, self.cleared = list(cuts), by, None, False
@@ -52,12 +121,12 @@ class ProblemDialog(QDialog):
         self.note.setMaximumHeight(60)
         self.note.textChanged.connect(self._refresh)
         box.addWidget(self.note)
-        self.all = QCheckBox("The other %d videos of this recording have the same problem"
-                             % len(others))
-        self.all.setToolTip("One recording films 8 mice at once: %s" % ", ".join(others))
-        self.all.setChecked(bool(others))
-        self.all.setVisible(bool(others))
-        box.addWidget(self.all)
+        # Shown once an answer is chosen that the others can share.
+        self.pictures = RecordingPictures(others, frame) if others else None
+        self._ticked_for = None
+        if self.pictures is not None:
+            self.pictures.setVisible(False)
+            box.addWidget(self.pictures)
         self.says = QLabel("")
         self.says.setWordWrap(True)
         self.says.setMinimumHeight(48)
@@ -90,7 +159,13 @@ class ProblemDialog(QDialog):
                 label.setEnabled(k == kind)
                 field.setEnabled(k == kind)
         note = self.note.toPlainText().strip()
-        self.all.setEnabled(kind not in (None, NOTE_ONLY))
+        if self.pictures is not None and kind != self._ticked_for:
+            # Setting a video aside is only ever ticked by the person; any
+            # other answer is just shown when that video is opened.
+            self._ticked_for = kind
+            self.pictures.tick(kind not in (None, NOTE_ONLY, fp.UNUSABLE))
+            self.pictures.setVisible(kind not in (None, NOTE_ONLY))
+            self.adjustSize()
         self.answer = None
         try:
             if kind is None:
@@ -117,19 +192,21 @@ class ProblemDialog(QDialog):
         self.ok.setEnabled(self.answer is not None)
 
     @property
-    def for_all(self) -> bool:
-        return self.all.isChecked() and self.all.isEnabled()
+    def same_problem(self) -> List[str]:
+        """The other videos the person ticked."""
+        return self.pictures.ticked() if self.pictures is not None else []
 
 
-def ask(parent, stem, cuts, by, current=None, allow_note_only=True):
+def ask(parent, stem, cuts, by, current=None, allow_note_only=True, frame=0):
     """(answer or None, cleared, other videos to carry it to)."""
-    others = fp.same_recording(stem)
-    d = ProblemDialog(parent, stem, cuts, others, by, current, allow_note_only)
+    # Only those still in a review queue: nothing is done to the rest.
+    others = [s for s in fp.same_recording(stem) if fp.where(s)[0].endswith("queue")]
+    d = ProblemDialog(parent, stem, cuts, others, by, current, allow_note_only, frame)
     if d.exec_() != QDialog.Accepted:
         return None, False, []
     if d.cleared:
         return None, True, []
-    return d.answer, False, (others if d.for_all else [])
+    return d.answer, False, d.same_problem
 
 
 class AllThereIsDialog(QDialog):
