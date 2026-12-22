@@ -2557,7 +2557,8 @@ Exit code 1 when any recording is held (listed with its reason), else 0.
 ### `mousereach-recording-issue`
 
 ```
-usage: mousereach-recording-issue [-h] [--reason REASON] [--by BY] [--check] [--list] [file]
+usage: mousereach-recording-issue [-h] [--reason REASON] [--by BY] [--check] [--list]
+                                  [--undo-video VIDEO] [file]
 
 Set a multi-animal recording aside as a RECORDING ISSUE: a recording that
 failed (empty, a fraction of a second, unreadable). It is moved to
@@ -2573,7 +2574,11 @@ options:
   --by BY          who is setting it aside (default: your login name)
   --check          only run the automatic check on FILE and say what it
                    finds; move nothing
-  --list           list every recording set aside
+  --list           list every recording set aside, and every single video a
+                   person set aside as unusable
+  --undo-video VIDEO
+                   put a single video that was set aside as unusable back
+                   into its review queue
 ```
 
 See docs/RECORDING_ISSUES.md.

@@ -47,6 +47,8 @@ def pytest_configure(config):
         GUARD.add_exempt(str(basetemp))
     config.addinivalue_line(
         "markers", "real_recording_check: run the real recording check (no stand-in)")
+    config.addinivalue_line(
+        "markers", "real_full_count: only 21 boundaries are a full video")
 
 
 def pytest_collectreport(report):
@@ -145,6 +147,16 @@ def _recording_check_passes(request, monkeypatch):
     from mousereach.watcher import recording_issue
     monkeypatch.setattr(recording_issue, "assess",
                         lambda path, settings=None, **kw: recording_issue.Verdict("ok"))
+
+
+@pytest.fixture(autouse=True)
+def _any_number_of_boundaries_is_a_full_video(request, monkeypatch):
+    """The re-segmentation tool saves only a full video's 21 boundaries; tests
+    use videos of a few. A test of that rule is marked ``real_full_count``."""
+    if request.node.get_closest_marker("real_full_count"):
+        return
+    from mousereach.review import filming_problem
+    monkeypatch.setattr(filming_problem, "full_count", lambda n: True)
 
 
 # The filing layout every test sees unless it sets its own: one project folder

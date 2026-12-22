@@ -599,6 +599,14 @@ The notes box travels with the video.
         # one element) -- the whole video needs manual re-segmentation, so it
         # moves to the deep-review queue right now instead of waiting for the
         # per-element answers to finish.
+        from .filming_problem_dialog import BUTTON_STYLE, BUTTON_TEXT, BUTTON_TIP
+        self._problem_btn = QPushButton(BUTTON_TEXT)
+        self._problem_btn.setStyleSheet(BUTTON_STYLE)
+        self._problem_btn.setToolTip(BUTTON_TIP)
+        self._problem_btn.clicked.connect(self._ask_problem)
+        self._problem_btn.setEnabled(False)
+        footer_row2.addWidget(self._problem_btn)
+
         self._escalate_btn = QPushButton("Escalate: bad segmentation -> re-segmentation")
         self._escalate_btn.setStyleSheet("background: #5a1616; color: white;")
         self._escalate_btn.setToolTip(
@@ -2780,7 +2788,52 @@ The notes box travels with the video.
                           f"re-segmentation.")
         return db, ""
 
-    def _escalate_to_deep_review(self):
+    def _ask_problem(self):
+        """A filming problem (filming_problem.py). Pellets that cannot be used
+        are answered here; a problem that changes the pellets' numbers goes to
+        re-segmentation, where the answer is waiting."""
+        from . import filming_problem as fp
+        from .causal_review_io import _get_username
+        from .filming_problem_dialog import ask, told
+        bundle, stem = getattr(self, "_bundle_dir", None), self._video_stem
+        if not stem or not bundle:
+            show_error("No bundle loaded -- this only works on a queue bundle.")
+            return
+        bundle = Path(bundle)
+        cuts = fp.persons_cuts(getattr(self, "_segments_data", None))
+        doc, _, others = ask(self, stem, cuts, _get_username(), fp.suggestion(bundle, stem),
+                             allow_note_only=False)
+        if doc is None:
+            return
+        db = None
+        if doc["kind"] == fp.UNUSABLE:
+            db, _ = self._watcher_db_for_move()
+            self._release_video_file()
+            try:
+                fp.set_aside(bundle, stem, doc["note"], doc["by"], db=db)
+            except fp.ProblemError as e:
+                show_error(str(e))
+                return
+        elif doc["placeholders"] or (self._segments_data or {}).get(fp.KEY):
+            fp.suggest(bundle, stem, doc, stem)
+            self._escalate_to_deep_review(fp.words(doc))
+        else:
+            for seg in self._segment_list:
+                if seg["segment_num"] in doc["unusable_pellets"]:
+                    self._review_records[seg["segment_num"]] = fp.answer_for(
+                        seg, doc["kind"], doc["note"])
+            if self._save_review() is False:
+                return
+        if others:
+            show_info(told(fp.apply_to_recording(stem, doc, others, db=db)))
+        if doc["kind"] == fp.UNUSABLE:
+            self._load_next_video()
+        elif self._video_stem == stem and bundle.is_dir():
+            # Again from the saved answers: the walk goes on at the next open pellet.
+            self.load_from_manifest(json.loads(
+                bundle_manifest_path(bundle).read_text(encoding="utf-8")), bundle)
+
+    def _escalate_to_deep_review(self, why: str = ""):
         """The reviewer says the SEGMENTATION is wrong: move the whole video to
         the deep-review queue for manual re-segmentation, right now.
 
@@ -2807,8 +2860,8 @@ The notes box travels with the video.
             self._status_label.setText(
                 f"[NOT MOVED] {self._video_stem}: the review did not save")
             return
-        note = (self._notes_edit.toPlainText().strip()
-                if hasattr(self, "_notes_edit") else "")
+        note = (why if isinstance(why, str) else "") or (
+            self._notes_edit.toPlainText().strip() if hasattr(self, "_notes_edit") else "")
         from mousereach.watcher.review_gate import ESCALATED_FOR_SEGMENTATION
         reason = (ESCALATED_FOR_SEGMENTATION
                   + (f" -- {note}" if note else ""))
@@ -3471,6 +3524,12 @@ The notes box travels with the video.
         self._save_advance_btn.setEnabled(enabled)
         self._save_next_video_btn.setEnabled(enabled)
         self._flag_session_btn.setEnabled(enabled)
+        self._problem_btn.setEnabled(enabled)
+        from . import filming_problem as fp
+        from .filming_problem_dialog import BUTTON_TEXT
+        said = (fp.suggestion(self._bundle_dir, self._video_stem)
+                if enabled and getattr(self, "_bundle_dir", None) else None)
+        self._problem_btn.setText(BUTTON_TEXT + (": check the suggestion" if said else ""))
         self._escalate_btn.setEnabled(enabled and not self._deep_review)
         self._clear_deep_btn.setEnabled(enabled and self._deep_review)
 
