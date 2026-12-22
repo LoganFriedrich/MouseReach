@@ -19,10 +19,13 @@ WHAT THEY WRITE
     record, never a person's answer: an answered record reads downstream as human_review whoever wrote it. A pellet a person answered is not open and is
     never written; a pellet the chain is unsure of stays exactly as the earlier steps left it, for a person. The files replaced are kept first.
 
-THEY NEVER STALL THE PIPELINE
+THEY NEVER SEND A VIDEO ON WITHOUT HAVING RUN
     The chain is not in this package: it lies where the lab keeps it and is called by path (runner.py), every file of its hash list verified before each
-    run. When it cannot run -- not set up on this machine, the drive not there, a hash that differs, a stage that fails, the time limit -- nothing is
-    written, the reason is logged, and the video goes on to the checks exactly as it would without these steps. It is tried again at the video's next pass.
+    run. When it cannot run -- the drive not there, a hash that differs, a stage that fails, the time limit -- nothing is written, the cause is
+    recorded, and the watcher HOLDS the video where it is and tries the steps again on a timer (orchestrator._hold_for_added_steps: listed for a person,
+    counted in the node's status report, never counted as a failure of the video). The video does not go on to a person without them: a failure of the
+    machinery is not a judgement about the video. Two causes no later try changes are not held: a machine whose settings name no chain, and a video the
+    chain holds in its own cache; such a video goes on to the checks exactly as it would without these steps.
 
 A LATER PASS OF THE ASSIGNMENT STEP KEEPS THE REACHES THEY NAMED
     A video back from triage resumes at reach assignment, which writes the assignments file again from the outcomes file. The decisions are recorded in the
@@ -107,8 +110,13 @@ def run_step(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) 
 
 def run_step_status(folder, video_id: str, cfg: Optional[dict] = None, run_chain=None) -> dict:
     """The pipeline step, called by the orchestrator after reach assignment. Returns ``{"said": one sentence for the log or None, "could_not_run": the
-    cause or None, "decided": n, "not_sure": {rule: n}}``. Never raises, and never fails the video: steps that cannot run leave the files as the earlier
-    steps wrote them (but for the recorded cause) and the video goes on to the checks.
+    cause or None, "decided": n, "not_sure": {rule: n}, "open_pellets": n or None, "wait": bool}``. Never raises, and never fails the video: steps that
+    cannot run leave the files as the earlier steps wrote them (but for the recorded cause).
+
+    ``open_pellets`` is how many pellets were open for a person when the steps were asked (None: not counted, or it could not be counted). ``wait`` is
+    True when the video has open pellets and the steps could not run because the machinery failed, so a later try can pass: the watcher then holds the video and tries again
+    (orchestrator._hold_for_added_steps) instead of sending it to a person without them. It is False for the two causes no later try changes: the
+    settings name no chain (runner.NotSetUp) and the chain holds the video in its own cache (runner.NamedInChainLists); the video then goes on as before.
 
     TWO KINDS OF "NO CALL", NEVER MIXED. NOT SURE: the chain judged the pellet and a rule held it back -- recorded per pellet with the rule
     (``added_steps_run.left_with_a_person``), the video is done. COULD NOT RUN: nothing was judged -- the cause is recorded
@@ -123,13 +131,13 @@ def run_step_status(folder, video_id: str, cfg: Optional[dict] = None, run_chain
     ``run_chain`` is the test seam for the chain call."""
     from . import apply
     folder = Path(folder)
-    out = {"said": None, "could_not_run": None, "decided": 0, "not_sure": {}}
+    out = {"said": None, "could_not_run": None, "decided": 0, "not_sure": {}, "open_pellets": None, "wait": False}
 
-    def _could_not(cause, pellets=None, record=True):
+    def _could_not(cause, pellets=None, record=True, wait=True):
         if record:
             apply.note_could_not_run(folder, video_id, cause, pellets)
-        out.update(could_not_run=cause, said="added outcome / reach steps COULD NOT RUN, the video goes on as without them and is tried again at "
-                                             "its next pass (%s)" % cause)
+        out.update(could_not_run=cause, wait=bool(wait) and bool(out["open_pellets"]),
+                   said="added outcome / reach steps COULD NOT RUN (%s)" % cause)
         return out
 
     try:
@@ -144,7 +152,7 @@ def run_step_status(folder, video_id: str, cfg: Optional[dict] = None, run_chain
         cfg = settings() if cfg is None else cfg
         if not enabled_for(folder, video_id, cfg):
             return out
-        n_open = open_pellets(folder, video_id)
+        n_open = out["open_pellets"] = open_pellets(folder, video_id)
         if n_open == 0:
             apply.note_run(folder, video_id, {"calls": {"source": "none needed"}, "open_pellets": 0, "decided": 0, "left_with_a_person": []})
             return out
@@ -161,6 +169,8 @@ def run_step_status(folder, video_id: str, cfg: Optional[dict] = None, run_chain
         if result is None:
             try:
                 result = (run_chain or runner.run_chain)(folder, video_id, cfg)
+            except (runner.NotSetUp, runner.NamedInChainLists) as e:
+                return _could_not(str(e), wait=False)       # not a fault of the machinery: no later try changes it
             except runner.StepsUnavailable as e:
                 return _could_not(str(e))
         summary = apply.write_decisions(folder, video_id, result)

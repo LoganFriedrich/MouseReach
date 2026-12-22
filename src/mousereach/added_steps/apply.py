@@ -201,8 +201,13 @@ def note_could_not_run(folder, video_id: str, cause: str, pellets=None) -> None:
         logger.warning("%s: could not record in the outcomes file that the added steps could not run (%s)", video_id, e)
 
 
-def _run_note(note: dict, chain_sha256: str) -> dict:
-    return dict({"chain": CHAIN_NAME, "chain_sha256": chain_sha256 or "", "ran_at": datetime.now().isoformat(timespec="seconds")}, **note)
+def _run_note(note: dict, chain_sha256: str, env_fingerprint: str = "") -> dict:
+    """The ``added_steps_run`` record: which chain (name and hash list), in which environment (runner.env_fingerprint; left out when it is not known),
+    when, and the note."""
+    rec = {"chain": CHAIN_NAME, "chain_sha256": chain_sha256 or "", "ran_at": datetime.now().isoformat(timespec="seconds")}
+    if env_fingerprint:
+        rec["env_fingerprint"] = env_fingerprint
+    return dict(rec, **note)
 
 
 def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> dict:
@@ -282,7 +287,7 @@ def write_decisions(folder, video_id: str, result: dict, archive_dir=None) -> di
         seg[STEPS_KEY] = {"outcome_decided_by": {"algorithm": OUTCOME_ALGORITHM, "steps": d["outcome_by"]},
                           "reach_decided_by": ({"algorithm": REACH_ALGORITHM, "steps": d["reach_by"]} if d["reach"] else None),
                           "reach": d["reach"], "before": before}
-    out_doc[RUN_KEY] = _run_note(note, result.get("chain_sha256") or "")
+    out_doc[RUN_KEY] = _run_note(note, result.get("chain_sha256") or "", result.get("env_fingerprint") or "")
     out_doc.pop(COULD_NOT_RUN_KEY, None)
     asg_before = json.dumps(asg_doc, sort_keys=True)
     _stamp_versions(out_doc, asg_doc)

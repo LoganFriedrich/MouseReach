@@ -466,8 +466,10 @@ the `added_steps` step in the processing log; the take-back's lot report counts 
 
 **Where the chain lives.** Not in the package: the lab settings' section `added_steps` names its folder (`chain_dir`), its hash list (`hash_file`) and
 further hash lists for the inputs it reads elsewhere (`extra_hash_files`); every listed file is verified before each run. **The switch**:
-`added_steps.run_in_normal_processing` (on unless false). **The fallback**: when the chain cannot run nothing is written, the reason is logged as the
-`added_steps` step, and the file is exactly the cascade's; the steps are tried again at the video's next pass. The previous algorithm is the tagged
+`added_steps.run_in_normal_processing` (on unless false). **When the chain cannot run** nothing is written, the cause is recorded as the
+`added_steps` step, and the file is exactly the cascade's. For a machinery fault on a video with open pellets the watcher holds the video and tries the
+steps again on a timer (`added_steps.retry_wait_minutes`, default 30) instead of sending it to a person without them; a machine with no chain in
+its settings and a video the chain's own lists name go on as before (docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps). The previous algorithm is the tagged
 commit before this version; filed videos are not re-run by the version change.
 
 **Record of the previous version against this one** (unknown = sent to a person; counted by the lab on its own videos, figures and counts archived

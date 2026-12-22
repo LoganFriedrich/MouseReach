@@ -1175,6 +1175,16 @@ class WatcherConfig:
         # every video it holds is one no other node can take. A node takes in
         # only what it is about to start.
         self.max_local_pending: int = cfg.get('max_local_pending', 2)
+        # The free space, in GB, this node keeps on the drive of its local
+        # processing folder: with less, it takes no new posed video in and
+        # brings no re-run down, says so in its log and its status report,
+        # and goes on as soon as there is room (watcher/node_facts.py:
+        # too_little_room). 0 = no check. WHY: nothing looked at free space,
+        # so a filling drive was first seen as copies that failed half-way.
+        try:
+            self.min_free_gb: float = float(cfg.get('min_free_gb', 50))
+        except (TypeError, ValueError):
+            self.min_free_gb = 50.0
         # How long the processing node keeps working through ready work items
         # after one scan, before it scans again (seconds; 0 = one item per
         # scan, the loop as it was). WHY: the scan phase (new posed videos,
@@ -1363,6 +1373,10 @@ class WatcherConfig:
         }
         # Only when more than one: a file that never set it keeps saying
         # nothing about lanes, and 1 is the default.
+        # Written only when it is not the default, so a save does not add a
+        # key to every machine's file.
+        if getattr(self, 'min_free_gb', 50.0) != 50.0:
+            d['min_free_gb'] = self.min_free_gb
         if getattr(self, 'pipeline_lanes', DEFAULT_PIPELINE_LANES) != DEFAULT_PIPELINE_LANES:
             d['pipeline_lanes'] = self.pipeline_lanes
         # Written only when set, so a node that never configured it keeps a

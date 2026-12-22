@@ -25,6 +25,8 @@ THE CHAIN IS CALLED WHERE IT LIES. It is a folder of scripts, models and thresho
     attempts               how often a run is tried when a stage fails or runs out of time (default 2: a locked file or a share hiccup passes)
     time_limit_s           the most one video may take (default 5400)
     keep_run_folder        true: keep the whole run folder (default: only its logs and result tables are kept)
+    keep_run_days          how many days a run folder's logs and tables are kept under run_root (default 14; sweep_run_root)
+    retry_wait_minutes     how long a video whose steps could not run waits before the watcher tries them again (default 30; read by the watcher)
 
 WHAT A RUN DOES
     0. a file of ``restore_missing_inputs`` that is missing is put back from its permanent copy, verified by hash;
@@ -66,6 +68,16 @@ class StepsUnavailable(Exception):
 
 class StageFailed(StepsUnavailable):
     """A stage of the chain ended with an error or ran out of time: the kind of failure a second attempt can pass (a locked file, the share)."""
+
+
+class NotSetUp(StepsUnavailable):
+    """The settings name no chain at all: the steps are not part of this machine's pipeline. Not a fault of the machinery, so the watcher does not hold
+    the video for it (a lab without the chain would otherwise hold every video with an open pellet for ever)."""
+
+
+class NamedInChainLists(StepsUnavailable):
+    """The chain holds this video in its own per-video cache (``cached_video_lists``). A fact about the video that no later try changes, so the watcher
+    does not hold the video for it: it goes on to a person as it did before these steps."""
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ the frozen order
@@ -114,7 +126,7 @@ STAGES = (
 def _chain_dir(cfg: dict) -> Path:
     d = cfg.get("chain_dir")
     if not d:
-        raise StepsUnavailable("the settings name no frozen chain (added_steps.chain_dir)")
+        raise NotSetUp("the settings name no frozen chain (added_steps.chain_dir)")
     d = Path(d)
     if not d.is_dir():
         raise StepsUnavailable("the frozen chain's folder cannot be reached (%s)" % d)
@@ -531,6 +543,51 @@ def read_rows(rows_csv: Path) -> Dict[str, dict]:
     return out
 
 
+# ------------------------------------------------------------------------------------------------------------------------------ the chain's environment
+_FINGERPRINTS: Dict[str, str] = {}
+
+
+def chain_interpreter(cfg: dict) -> Optional[str]:
+    """The interpreter that runs the chain's scripts: the first word of ``score_python`` (the chain's interpreter with no wrapper), else the first word
+    of ``python`` whose file name starts with "python". None when the settings name none."""
+    for key in ("score_python", "python"):
+        cmd = cfg.get(key)
+        if isinstance(cmd, str):
+            cmd = [cmd]
+        for word in cmd or []:
+            if Path(str(word)).name.lower().startswith("python"):
+                return str(word)
+    return None
+
+
+def _freeze(interpreter: str) -> str:
+    """The interpreter's installed packages, one "name==version" per line (pip's own listing). Raises OSError / CalledProcessError / TimeoutExpired."""
+    return subprocess.run([interpreter, "-I", "-m", "pip", "list", "--format=freeze", "--disable-pip-version-check"], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300, check=True, text=True).stdout
+
+
+def env_fingerprint(cfg: dict, freeze=None) -> str:
+    """The sha256 of the sorted "name==version" list of the packages in the chain's environment, or "" when it cannot be read. Read once per interpreter
+    per process (a watcher reads it once per start) and kept.
+
+    WHY: the hash lists say the chain's FILES are the frozen ones; they say nothing of the packages the chain's interpreter imports (torch, scikit-learn,
+    numpy). Two machines, or one machine before and after an upgrade, whose fingerprints differ are not known to give the same calls. The fingerprint is
+    written with each video's calls and into the node's status report, so a difference is seen. ``freeze`` is the test seam for the package listing."""
+    interpreter = chain_interpreter(cfg)
+    if not interpreter:
+        return ""
+    if interpreter in _FINGERPRINTS:
+        return _FINGERPRINTS[interpreter]
+    try:
+        lines = sorted({l.strip().lower() for l in (freeze or _freeze)(interpreter).splitlines() if l.strip() and not l.startswith("#")})
+        value = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest() if lines else ""
+    except Exception as e:
+        logger.warning("the package list of the chain's environment (%s) could not be read (%s); no environment fingerprint", interpreter, e)
+        return ""                   # not kept: asked again at the next run
+    _FINGERPRINTS[interpreter] = value
+    return value
+
+
 def preflight(cfg: dict) -> Optional[str]:
     """None when the chain is set up and verified on this machine (its folder, its hash lists, a command to start it), else why not. What a lot asks
     once before it sends any video."""
@@ -566,8 +623,8 @@ def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
     restore_missing_inputs(cfg)         # before the lists are read: one of them is among the files that can go missing
     cached = cached_elsewhere(video_id, cfg)
     if cached:
-        raise StepsUnavailable("the chain holds %s in its own per-video cache (%s names it) and would read parts of it from there, not from the "
-                               "bundle's own files" % (video_id, Path(cached).name))
+        raise NamedInChainLists("the chain holds %s in its own per-video cache (%s names it) and would read parts of it from there, not from the "
+                                "bundle's own files" % (video_id, Path(cached).name))
     label = verify_chain(cfg)
     t0 = time.time()
     limit = float(cfg.get("time_limit_s") or DEFAULT_TIME_LIMIT_S)
@@ -594,7 +651,8 @@ def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
                 n_open = _open_pellets(ep)
                 env["PROD_PELLETS"] = str(ep / "open_pellets.txt")
                 if n_open == 0:
-                    return {"rows": {}, "chain_sha256": label, "run_folder": str(run), "seconds": time.time() - t0}
+                    return {"rows": {}, "chain_sha256": label, "env_fingerprint": env_fingerprint(cfg), "run_folder": str(run),
+                            "seconds": time.time() - t0}
                 continue
             if how == "recover":
                 _recover(ep)
@@ -629,13 +687,59 @@ def _run_once(folder, video_id: str, cfg: dict, stages) -> dict:
         if len(found) != 1:
             raise StepsUnavailable("the chain's last stage left %d result table(s) in %s" % (len(found), outd))
         rows = read_rows(found[0])
-        return {"rows": rows, "chain_sha256": label, "run_folder": str(run), "seconds": time.time() - t0, "lists_replaced": sorted(replaced)}
+        return {"rows": rows, "chain_sha256": label, "env_fingerprint": env_fingerprint(cfg), "run_folder": str(run), "seconds": time.time() - t0,
+                "lists_replaced": sorted(replaced)}
     finally:
         if not cfg.get("keep_run_folder"):
             _trim(run, ep)
+        sweep_run_root(cfg, every_s=SWEEP_EVERY_S)
 
 
 def _trim(run: Path, ep: Path) -> None:
     """Keep the run's logs and result tables, remove the copies of the video's files and the picture stores."""
     for d in [run / "q"] + [p for p in (ep.iterdir() if ep.is_dir() else []) if p.is_dir() and p.name != "logs"]:
         shutil.rmtree(d, ignore_errors=True)
+
+
+RUN_FOLDER_PREFIX = "added_steps_"
+DEFAULT_KEEP_RUN_DAYS = 14
+SWEEP_EVERY_S = 6 * 3600.0
+_last_sweep: Dict[str, float] = {}
+
+
+def sweep_run_root(cfg: dict, every_s: float = 0.0, now: Optional[float] = None) -> int:
+    """Remove the run folders under ``run_root`` that are older than ``keep_run_days`` (default 14). Returns how many were removed; never raises.
+
+    Only when the settings name a run_root (the system's temporary folder is never swept), only folders this module made (their name starts with
+    "added_steps_"), judged by the folder's own modified time. ``every_s``: do nothing when this run_root was swept less than that long ago in this
+    process (a run sweeps at most every SWEEP_EVERY_S; the watcher sweeps once at its start).
+
+    WHY: every video leaves a folder of logs and result tables there, kept so a could-not-run can be looked into; nothing removed them, so the folder grew
+    for as long as the watcher ran."""
+    try:
+        root = cfg.get("run_root")
+        if not root:
+            return 0
+        root = Path(root)
+        now = time.time() if now is None else now
+        key = _same_path(root)
+        if every_s and now - _last_sweep.get(key, 0.0) < every_s:
+            return 0
+        _last_sweep[key] = now
+        days = float(cfg.get("keep_run_days") or DEFAULT_KEEP_RUN_DAYS)
+        if days <= 0 or not root.is_dir():
+            return 0
+        removed = 0
+        for d in root.iterdir():
+            try:
+                if d.name.startswith(RUN_FOLDER_PREFIX) and d.is_dir() and now - d.stat().st_mtime > days * 86400.0:
+                    shutil.rmtree(d, ignore_errors=True)
+                    removed += 0 if d.exists() else 1
+            except OSError:
+                continue
+        if removed:
+            logger.info("added outcome / reach steps: %d run folder(s) older than %g days removed from %s", removed, days, root)
+        return removed
+    except Exception as e:
+        logger.warning("the added steps' run folders could not be trimmed (%s)", e)
+        return 0

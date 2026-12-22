@@ -1408,6 +1408,188 @@ class BaseOrchestrator:
         until = getattr(self, "_route_refusals", {}).get(video_id)
         return until is not None and time.time() < until
 
+    # ---- a video held because the added outcome / reach steps could not run ----
+    # The default of the lab setting added_steps.retry_wait_minutes.
+    ADDED_STEPS_RETRY_MINUTES = 30.0
+    # From this many tries on, the hold is listed as needing a person (red):
+    # a cause that clears by itself (a locked file, the share away for a
+    # moment) is gone by then; one that lasts (a changed file of the chain, a
+    # missing environment) will not go without somebody.
+    ADDED_STEPS_NEEDS_PERSON_AFTER = 3
+
+    def _added_steps_retry_s(self) -> float:
+        """How long a video waits before the added steps are tried on it again
+        (lab setting added_steps.retry_wait_minutes, default 30; at least one
+        minute). Never raises."""
+        minutes = self.ADDED_STEPS_RETRY_MINUTES
+        try:
+            from mousereach import added_steps
+            minutes = float(added_steps.settings().get("retry_wait_minutes") or minutes)
+        except Exception:
+            pass
+        return max(60.0, minutes * 60.0)
+
+    def _hold_for_added_steps(self, video_id: str, cause: str) -> None:
+        """The added outcome and reach steps COULD NOT RUN on a video that has
+        pellets open for a person (added_steps.run_step_status says "wait").
+        The video stays 'processing' with its files where they are, this run
+        stops before the manifest, the checks and the gate, and the pipeline
+        runs it again after _added_steps_retry_s, reusing every step output
+        it has. Never raises.
+
+        WHY hold and not go on: gone on, the video went to triage without the
+        steps -- a person was asked about pellets the algorithms would have
+        decided -- and nothing ever tried the steps on it again before a
+        person answered. A machinery fault is not a judgement about the video
+        (the lab's rule: a broken step retries, only an undecidable one goes
+        to a person).
+        WHY not mark_failed: that counts towards watcher.max_retries, and the
+        usual causes (a file of the chain moved, the share away, the chain's
+        environment being changed) last until somebody acts; three tries
+        would park every video of the day as failed. There is no cap here:
+        the video is listed for a person (the attention list
+        <host>_added_steps.json), counted in this node's status report
+        (_added_steps_report) and tried again for as long as it takes.
+        WHY it does not use an intake slot: it is analysed already and waits
+        for something other than the pipeline (_counts_against_intake).
+        The list is in memory: after a watcher restart the video simply runs
+        once in full, and is held again if the steps still cannot run."""
+        try:
+            waits = self.__dict__.setdefault("_added_steps_waits", {})
+            prev = waits.get(video_id) or {}
+            wait_s = self._added_steps_retry_s()
+            waits[video_id] = {
+                "cause": str(cause)[:500],
+                "since": prev.get("since") or datetime.now().isoformat(timespec="seconds"),
+                "tries": int(prev.get("tries") or 0) + 1,
+                "retry_at": time.time() + wait_s,
+            }
+            self.__dict__.setdefault("_added_steps_faults", []).append(time.monotonic())
+            reason = f"waiting for the added outcome and reach steps ({cause})"
+            logger.warning(f"{video_id}: held in Processing, not sent on without them -- "
+                           f"{reason}; tried again in {wait_s / 60.0:.0f} minutes "
+                           f"(try {waits[video_id]['tries']})")
+            if not prev:
+                try:
+                    self.db.log_step(video_id, 'added_steps', 'waiting', message=reason[:500])
+                except Exception as e:
+                    logger.debug(f"{video_id}: could not log the hold: {e}")
+            self._write_added_steps_attention()
+        except Exception as e:
+            logger.warning(f"{video_id}: could not record the hold for the added steps ({e})")
+
+    def _added_steps_waiting(self, video_id: str) -> bool:
+        """True while a video held for the added steps waits for its next try."""
+        w = getattr(self, "_added_steps_waits", {}).get(video_id)
+        return bool(w) and time.time() < w.get("retry_at", 0)
+
+    def _held_for_added_steps(self, video_id: str) -> bool:
+        """True for a video this watcher holds because the added steps could
+        not run on it, whether or not its next try is due."""
+        return video_id in getattr(self, "_added_steps_waits", {})
+
+    def _added_steps_passed(self, video_id: str) -> None:
+        """The added steps ran (or no longer apply): the video is not held."""
+        if getattr(self, "_added_steps_waits", {}).pop(video_id, None) is not None:
+            self._write_added_steps_attention()
+
+    def _write_added_steps_attention(self) -> None:
+        """Rewrite this machine's list of videos held for the added steps
+        (<NAS root>/attention/<host>_added_steps.json; empty when none is
+        held), for the panels that show what needs a person. Never raises."""
+        try:
+            if not Paths.NAS_ROOT:
+                return
+            from mousereach.pipeline.fsutil import write_json_atomic
+            items = []
+            for vid, w in sorted(getattr(self, "_added_steps_waits", {}).items()):
+                tries = int(w.get("tries") or 0)
+                items.append({
+                    "kind": "added_steps_waiting",
+                    "needs_person": tries >= self.ADDED_STEPS_NEEDS_PERSON_AFTER,
+                    "video_id": vid, "cohort_id": None,
+                    "since": w.get("since"), "tries": tries,
+                    "says": ("%s is analysed but held before triage: the added outcome and "
+                             "reach steps could not run on it (%s). Tried %d time(s) since "
+                             "%s; the watcher tries again by itself and the video goes on "
+                             "once they run. If this stays: the cause names the file or "
+                             "stage; the stage's log is in the run folder the cause names."
+                             % (vid, w.get("cause"), tries, w.get("since"))),
+                })
+            d = Path(Paths.NAS_ROOT) / "attention"
+            d.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(d / f"{self.hostname}_added_steps.json",
+                              {"written_by": self.hostname, "items": items}, indent=1)
+        except Exception as e:
+            logger.warning(f"Could not write the added-steps attention list: {e}")
+
+    _ADDED_STEPS_PRUNE_EVERY_S = 300.0
+
+    def _added_steps_report(self) -> dict:
+        """For the status report: how many times the added steps could not
+        run in the past hour on this node (machinery faults only: a video
+        the chain's own lists name is not one), and which videos are held
+        for them now (at most 50 ids). A held video whose row has left
+        'processing' by another way (a person's reset, a failure in a later
+        run) is dropped from the list, at most every few minutes. Never
+        raises."""
+        try:
+            now = time.monotonic()
+            faults = [t for t in getattr(self, "_added_steps_faults", []) if now - t <= 3600]
+            self._added_steps_faults = faults
+            waits = getattr(self, "_added_steps_waits", {})
+            if waits and now - getattr(self, "_added_steps_pruned_at", 0.0) >= self._ADDED_STEPS_PRUNE_EVERY_S:
+                self._added_steps_pruned_at = now
+                gone = []
+                for vid in list(waits):
+                    row = self.db.get_video(vid)
+                    if not row or row.get("state") != "processing":
+                        gone.append(vid)
+                for vid in gone:
+                    waits.pop(vid, None)
+                if gone:
+                    self._write_added_steps_attention()
+            return {"added_steps_could_not_run_last_hour": len(faults),
+                    "added_steps_waiting": sorted(waits)[:50]}
+        except Exception:
+            return {}
+
+    _ROOM_CHECK_EVERY_S = 60.0
+
+    def _room_for_new_work(self) -> bool:
+        """Whether the drive of this node's processing folder has the room it
+        keeps free (watcher.min_free_gb; node_facts.too_little_room). Asked
+        before a posed video is taken in and before a re-run's files are
+        brought down; read at most once a minute. Logged once when room runs
+        out and once when it is back, and written into the status report
+        ("low_space"), never every cycle. Never raises; a space that cannot
+        be read is not a refusal.
+
+        WHY only new work is refused: a video already on this disk is
+        finished and filed whatever the free space, which is also what frees
+        the room."""
+        now = time.monotonic()
+        cached = getattr(self, "_room_cache", None)
+        if cached is not None and now - cached[0] < self._ROOM_CHECK_EVERY_S:
+            return cached[1]
+        why = None
+        try:
+            from mousereach.watcher.node_facts import too_little_room
+            folder = getattr(self, "processing_dir", None)
+            if folder:
+                why = too_little_room(folder, getattr(self.config, "min_free_gb", 0))
+        except Exception as e:
+            logger.debug(f"could not check free space: {e}")
+        was = getattr(self, "_low_space", None)
+        if why and not was:
+            logger.warning(f"No new work is brought onto this machine: {why}. Videos "
+                           f"already here are still finished and filed.")
+        elif was and not why:
+            logger.info("Enough free space again; taking in new work resumes")
+        self._low_space = why
+        self._room_cache = (now, not why)
+        return not why
+
     def _held_for_refused_route(self, video_id: str) -> bool:
         """True for a video left in 'processing' because its route into a
         review queue was refused (_note_route_refused), from the refusal until
@@ -2260,6 +2442,21 @@ class BaseOrchestrator:
         report = {"doing": getattr(self, "_doing", None),
                   "last_done": getattr(self, "_last_done", None),
                   "done_last_hour": len(done)}
+        # The added outcome / reach steps: how often they could not run in
+        # the past hour, and which videos are held for them
+        # (_added_steps_report). WHY in the report: a could-not-run was one
+        # WARNING in a log nobody reads; the lab's watchdog reads this.
+        report.update(BaseOrchestrator._added_steps_report(self))
+        # Which code, chain and environment this node runs, how much room its
+        # local drives have and until when it is paused (node_facts.py says
+        # why each is here). "low_space" is the sentence of the free-space
+        # refusal while new work is refused for it (_room_for_new_work).
+        try:
+            from mousereach.watcher import node_facts
+            report.update(node_facts.report(getattr(self, "config", None)))
+            report["low_space"] = getattr(self, "_low_space", None)
+        except Exception as e:
+            logger.debug(f"could not add the node facts to the status report: {e}")
         # How many of this machine's videos are stopped (failed /
         # unresolvable). WHY on the shared drive: a graphics-card PC's
         # stopped videos were visible only from a terminal on that PC; the
@@ -7314,6 +7511,18 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # the first pick, reusing the analysis it has when that is current.
         self._score_waits = self._restore_score_waits()
         self._write_score_attention()
+        # The list of videos held for the added steps is in memory, so it is
+        # empty at a start (each such video runs once in full and is held
+        # again if the steps still cannot run): the list on the share is
+        # rewritten to say so. And the steps' run folders older than the lab
+        # keeps them are removed (added_steps.runner.sweep_run_root).
+        self._write_added_steps_attention()
+        try:
+            from mousereach import added_steps
+            from mousereach.added_steps import runner as _steps_runner
+            _steps_runner.sweep_run_root(added_steps.settings())
+        except Exception as e:
+            logger.warning(f"Could not trim the added steps' run folders: {e}")
         # Copies left in Processing after the video was filed into Analyzed.
         self._set_aside_finished_copies()
         return reclaimed
@@ -8563,7 +8772,9 @@ class ProcessingOrchestrator(BaseOrchestrator):
         videos = [v for v in self.db.get_videos_in_state('dlc_complete')
                   if not self._held_elsewhere_active(v['video_id'])
                   and v['video_id'] not in held]
-        if videos:
+        # With too little free space nothing new is copied here
+        # (_room_for_new_work); the videos keep their state and wait.
+        if videos and self._room_for_new_work():
             # The limit counts only what intake itself put here
             # (_counts_against_intake says which rows those are).
             processing_count = sum(
@@ -8602,6 +8813,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
         videos = [v for v in self.db.get_videos_in_state('processing')
                   if not self._waiting_for_hand_scores(v['video_id'])
                   and not self._route_refused_waiting(v['video_id'])
+                  and not self._added_steps_waiting(v['video_id'])
                   and v['video_id'] not in held]
         if videos:
             pick = self._pick_from_pool(videos, priority_animal, 'animal_id')
@@ -8653,7 +8865,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     ', '.join(v['video_id'] for v in needs_pose[:5]),
                     '' if len(needs_pose) <= 5 else ' and %d more' % (len(needs_pose) - 5))
 
-            if actionable and self._archive_reachable():
+            if actionable and self._archive_reachable() and self._room_for_new_work():
                 # post_dlc: re-run seg/reach/outcomes from existing DLC output
                 # ADMIT: reprocessing pulls a finished video back onto this
                 # node and re-opens work that was already done. It waits.
@@ -8707,6 +8919,10 @@ class ProcessingOrchestrator(BaseOrchestrator):
         node with none of these rows the count is exactly what it was."""
         vid = row['video_id']
         if self._held_for_hand_scores(vid) or self._held_for_refused_route(vid):
+            return False
+        # Held because the added steps could not run: analysed, and waiting
+        # for the chain, not for the pipeline (_hold_for_added_steps).
+        if self._held_for_added_steps(vid):
             return False
         if row.get('resume_stage') or row.get('reprocess_scope'):
             return False
@@ -10176,6 +10392,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # Running again: work, not a wait. True when a route refused after the
         # analysis left this video's stage outputs to reuse (_note_route_refused).
         reuse_after_refusal = self._forget_route_refusal(video_id)
+        # The same for a video held because the added steps could not run
+        # (_hold_for_added_steps): it is picked again only to try them again,
+        # so every step output it has is reused. It stays on the held list
+        # until they have run (_added_steps_passed).
+        if self._held_for_added_steps(video_id):
+            reuse_after_refusal = True
 
         # dlc_output_path has bitten this pipeline twice, in opposite directions:
         # Path(None) raised and failed nearly every video on a GPU node, and the
@@ -10512,11 +10734,18 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # algorithm output into the outcome and assignment files; on a pass that
         # reuses an outcomes file they only put the reaches they named back on
         # the assignments file the step above may just have written anew. When
-        # they cannot run the video goes on exactly as without them. The
-        # manifest, the quality check, the hand-score check and the gate below
-        # read the files as they read any other.
+        # they could not run on a video with open pellets, the video is HELD
+        # here -- before the manifest, the checks and the gate -- and tried
+        # again later (_hold_for_added_steps says why it is never sent to a
+        # person without them). The manifest, the quality check, the
+        # hand-score check and the gate below read the files as they read any
+        # other.
         if not skip_outcomes:
-            self._added_steps(video_id, video_data.get('current_path'))
+            waiting_for = self._added_steps(video_id, video_data.get('current_path'))
+            if waiting_for:
+                self._hold_for_added_steps(video_id, waiting_for)
+                return
+            self._added_steps_passed(video_id)
 
         # --- Provenance manifest (travels with the bundle if the video is held) ---
         pipeline_duration = time.time() - pipeline_start
@@ -10575,13 +10804,18 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                           pipeline_duration,
                                           keep_filed_decisions=_reuses_analysis)
 
-    def _added_steps(self, video_id: str, raw=None) -> None:
+    def _added_steps(self, video_id: str, raw=None) -> Optional[str]:
         """The turn of the added outcome and reach steps (added_steps.run_step
-        says what they do and when). Never raises and never fails or parks the
-        video: steps that cannot run leave the files as the steps before them
-        wrote them and say why in the log, and the checks and the gate decide
-        as they always do."""
+        says what they do and when). Never raises and never fails the video:
+        steps that cannot run leave the files as the steps before them wrote
+        them and say why in the log.
+
+        Returns None when the run goes on to the checks and the gate, or the
+        cause when the steps could not run on a video with open pellets for a
+        reason a later try can pass (run_step_status's "wait"): the caller
+        then holds the video (_hold_for_added_steps)."""
         step_start = time.time()
+        wait = False
         try:
             from mousereach import added_steps
             folder = self.processing_dir
@@ -10595,6 +10829,10 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 self.db.log_step(video_id, 'added_steps', 'started')
             status = added_steps.run_step_status(folder, video_id)
             said, could_not = status["said"], status["could_not_run"]
+            wait = bool(could_not) and bool(status.get("wait"))
+            if could_not:
+                said += ("; the video is held and the steps are tried again" if wait
+                         else "; the video goes on as without them")
         except Exception as e:
             could_not = str(e)
             said = f"added outcome / reach steps COULD NOT RUN ({e}); the video goes on"
@@ -10608,6 +10846,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                  message=said, duration=time.time() - step_start)
             except Exception:
                 pass
+        return could_not if wait else None
 
     def _park_for_missing_video(self, video_id: str, why: str, step: str) -> None:
         """A step needs the video and this node has none: the row is
