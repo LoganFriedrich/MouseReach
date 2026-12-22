@@ -27,8 +27,12 @@ WHERE IT RUNS
 
 WHAT IS NEVER WRITTEN (apply.py lists every rule and its reason; each refusal is recorded per segment as NOT WRITTEN: reason)
     A control row, a row of a batch that failed a test pellet, a "cannot tell"; a segment that is no longer open by the tool's own rule
-    (review/triage_status); a segment a person answered, marked or asks "are you sure?" about; a bench / hand-score question; anything for a video one
+    (review/triage_status); a segment a person answered, marked or asks "are you sure?" about; anything for a video one
     of whose answers does not fit its files (frames that are not exactly a segment's, a reach that is not exactly one detected reach of the segment).
+
+A BENCH / HAND-SCORE QUESTION IS WRITTEN (a segment open because the hand-scored sheet disagrees with the algorithm): the checkers' agreed answer
+    settles it, the sheet and the score kept with the video are not changed, and the hand-score check does not ask again about a segment the checkers
+    decided (watcher/hand_scores.check).
 
 ASCII-only text (it is printed on Windows consoles).
 """

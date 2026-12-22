@@ -27,11 +27,16 @@ THE RULES (plan), each with its reason. A row is written only when all hold:
        triage windows share). A segment a person answered since, or the pipeline decided since, is not open and is never written;
     6. no person's word is on it: no mark saved in the files (human_verified / human_corrected / triage_cleared), no open "are you sure?", and no
        answer, recheck or note of a person in any copy of the video's review on any of its frames (also one a re-cut could not place);
-    7. it is not a bench / hand-score question (the hand-scored sheet disagrees: that is a question for a person, and stays as it is);
-    8. the segment is not too short to be a presentation, and the video's cuts are not in doubt (a question about the cuts).
+    7. the segment is not too short to be a presentation, and the video's cuts are not in doubt (a question about the cuts).
+
+    A BENCH / HAND-SCORE QUESTION IS WRITTEN LIKE ANY OTHER (a segment open because the hand-scored sheet disagrees with the algorithm). The lab's rule:
+    the checkers looked at the footage, the sheet is a look at the tray after the run, so the checkers' agreed answer settles the question and the
+    pellet leaves the person's queue. The sheet is not changed and neither is the score kept with the video (``hand_scores``); the question that was
+    open is kept under ``before`` (its flag reason), and the block says ``hand_score_question``: true. The hand-score check then leaves a segment the
+    checkers decided alone, as it leaves a person's answer (watcher/hand_scores.check): otherwise it would ask the same question again.
 
     NOTHING IS WRITTEN FOR A VIDEO ONE OF WHOSE ANSWERS DOES NOT FIT ITS FILES (rules 3 and 4, or two different answers for one segment): then the
-    table and the files disagree about what the video is, and every answer of the video is recorded as NOT WRITTEN with the reason. Rules 5 to 8
+    table and the files disagree about what the video is, and every answer of the video is recorded as NOT WRITTEN with the reason. Rules 5 to 7
     hold back their own segment only: a person answering one pellet says nothing about the others.
 
     A video open in a review window (a claim), a copy of its review that cannot be read, or a file that cannot be read is COULD NOT RUN: nothing is
@@ -71,7 +76,6 @@ WHY_VIDEO_MISFIT = "another answer of this video does not fit its files"
 WHY_NOT_OPEN = "the segment is no longer open"
 WHY_PERSON = "a person answered or marked it"
 WHY_RECHECK = "a person's \"are you sure?\" on it is still open"
-WHY_BENCH = "a bench / hand-score question"
 WHY_SHORT = "the segment is too short to be a presentation"
 WHY_CUTS = "the video's cuts are in doubt"
 
@@ -297,16 +301,14 @@ def plan(folder, video_id: str, rows: List[dict], starts_at: str = STARTS_AT_STE
             out["not_written"].append(_entry(r, WHY_PERSON, "a person's check is saved on it in the files (%s)" % ", ".join(sorted(set(marked))), n))
         elif n in said:
             out["not_written"].append(_entry(r, WHY_PERSON, "the video's review holds %s" % said[n], n))
-        elif is_bench_mismatch(seg.get("flag_reason")) or r.get("bench_held"):
-            out["not_written"].append(_entry(r, WHY_BENCH, "it is open because the hand-scored sheet disagrees with the algorithm; that question stays "
-                                                           "as it is, for a person", n))
         elif n in (getattr(st, "too_short", None) or {}):
             out["not_written"].append(_entry(r, WHY_SHORT, "segment %d is too short to be a pellet presentation (a question about the cuts)" % n, n))
         elif n not in open_now:
             out["not_written"].append(_entry(r, WHY_NOT_OPEN, "segment %d is no longer open by the tool's rule (a person or ground truth answered it, "
                                                               "or the pipeline decided it since)" % n, n))
         else:
-            out["write"].append({"segment_num": n, "outcome": A.OUTCOME_WRITTEN[r["outcome"]], "reach": reach, "row": r})
+            out["write"].append({"segment_num": n, "outcome": A.OUTCOME_WRITTEN[r["outcome"]], "reach": reach, "row": r,
+                                 "hand_score_question": bool(is_bench_mismatch(seg.get("flag_reason")) or r.get("bench_held"))})
     return out
 
 
@@ -386,6 +388,8 @@ def write_answers(folder, video_id: str, marker: dict, archive_dir=None) -> dict
                           "reach": reach, "reach_label": (row.get("reach") or None) if reach else None,
                           "segment_frames": [row["seg_start"], row["seg_end"]], "before": before, "written_at": now,
                           "writer_version": WRITER_VERSION}
+        if w.get("hand_score_question"):
+            seg[BLOCK_KEY]["hand_score_question"] = True    # it was open because the hand-scored sheet disagrees; the sheet is not changed
         summary["written"].append({"segment_num": n, "outcome": w["outcome"], "reach": reach, "batch": row.get("batch"), "stage": row["stage"]})
     files = marker.get("answers_files")
     if not files:

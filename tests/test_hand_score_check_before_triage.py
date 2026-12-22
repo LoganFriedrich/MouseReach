@@ -166,6 +166,26 @@ def test_a_pellet_a_person_answered_is_never_flagged(tmp_path, monkeypatch):
     assert doc["hand_scores"]["verdict"] == "agrees"
 
 
+def test_a_pellet_the_checkers_decided_is_not_asked_again_and_the_score_is_kept(tmp_path, monkeypatch):
+    # WHY: the checkers' agreed answer is the look at the footage a bench disagreement asks for; compared again, the pellet would be flagged with
+    # the same question in the same pass and never leave the queue. A segment that only LOOKS like theirs (reopened, or no block) is still compared.
+    folder = _setup(tmp_path, monkeypatch, scores={1: 2, 2: 2, 3: 2},
+                    outcomes={1: "displaced_sa", 2: "displaced_sa", 3: "displaced_sa"})
+    p = folder / f"{VID}_pellet_outcomes.json"
+    doc = json.loads(p.read_text())
+    doc["segments"][0].update(stage="checkers:three_agreed", flagged_for_review=False, checkers={"stage": "three agreed"})
+    doc["segments"][1].update(stage="checkers:three_agreed", flagged_for_review=True, checkers={"stage": "three agreed"})   # reopened since
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    v = hs.check(VID, folder)
+    assert v.status == hs.DISAGREES and sorted(v.disagreements) == [2, 3]
+    orch = _orch(tmp_path, monkeypatch)
+    assert orch._hand_score_precheck(VID, folder) is True
+    doc = json.loads(p.read_text())
+    assert [bool(s.get("flagged_for_review")) for s in doc["segments"]] == [False, True, True]
+    assert doc["hand_scores"]["pellets"] == {"1": 2, "2": 2, "3": 2}                       # the sheet's score stays with the video, unchanged
+    assert doc["segments"][0]["outcome"] == "displaced_sa" and "flag_reason" not in doc["segments"][0]
+
+
 def test_agreeing_and_unchecked_videos_go_on_and_their_scores_are_kept(tmp_path, monkeypatch):
     folder = _setup(tmp_path, monkeypatch, scores={1: 2}, outcomes={1: "retrieved"})
     orch = _orch(tmp_path, monkeypatch)

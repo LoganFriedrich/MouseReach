@@ -13,7 +13,7 @@ THE TABLE (``answers_all.csv``, written by the checkers' scoring script; one row
     answered        True for a case of a passed batch on which the checkers agreed
     unanimous       (first stage) True when all three checkers gave the same outcome and reach
     agreed          (second stage) True when the two stronger checkers gave the same outcome and reach
-    bench_held      True when the segment was open because the hand-scored sheet disagrees (never written)
+    bench_held      True when the segment was open because the hand-scored sheet disagrees (written like any other answer; recorded in the block)
 A ``stage`` column, when the table has one, names the stage itself ("1" / "three agreed", "2" / "two stronger agreed"); otherwise the stage is told
 from which of ``unanimous`` / ``agreed`` the table carries.
 

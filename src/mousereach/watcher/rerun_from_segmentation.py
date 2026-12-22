@@ -1029,7 +1029,7 @@ def main(argv=None) -> int:
                           "is written, as DECIDED BY CHECKERS (its own source: never a person's answer, never a review record, no algorithm version raised), "
                           "only when its row is a case of a batch that passed every test pellet on which the checkers agreed; its frames are exactly a "
                           "segment of the video's files; its reach is exactly one detected reach of that segment (none for untouched); the segment is still "
-                          "open; no person answered, marked or asks about it; and it is not a bench / hand-score question. Nothing is written for a video "
+                          "open; and no person answered, marked or asks about it. A bench / hand-score question is written like any other (the sheet is not changed). Nothing is written for a video "
                           "one of whose answers does not fit its files. Every row not written is recorded with its reason (NOT WRITTEN: reason). A video "
                           "the version 3 segmenter or a person cut keeps its cuts, reaches, outcomes and assignments (entry NEW STEPS ONLY); any other video "
                           "is re-run from segmentation as without this flag and gets NO checker answer, because its segments change. --preview says, per "

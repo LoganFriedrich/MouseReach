@@ -8466,9 +8466,14 @@ The frozen chain reads three small files by a fixed path in a folder that is not
 `mousereach-rerun-from-segmentation --checker-answers <answers_all.csv> --list <videos>` sends waiting triage videos back with the answers the blind AI
 checkers gave for their open pellets (`mousereach/checker_answers`). The writer runs after reach assignment and before the added steps, the checks and the
 gate (`watcher/orchestrator.py: _checker_answers`), only for a video that carries the command's run marker. A row counts only when its batch passed every
-hidden test pellet and the checkers agreed. It is written only when its frames and reach match the video's files exactly, the pellet is still open, no person
-answered or marked it, and it is not a hand-score question; `checker_answers/apply.py` lists the rules and every row not written keeps its reason in
-`checker_answers_run.not_written`.
+hidden test pellet and the checkers agreed. It is written only when its frames and reach match the video's files exactly, the pellet is still open and no
+person answered or marked it; `checker_answers/apply.py` lists the rules and every row not written keeps its reason in `checker_answers_run.not_written`.
+
+**A hand-score question is written like any other.** A pellet open because the hand-scored sheet disagrees with the algorithm gets the checkers' agreed
+answer and leaves the person's queue: the checkers looked at the footage, the sheet is a look at the tray after the run. The `checkers` block then carries
+`hand_score_question` true and, under `before`, the flag reason that was open. The sheet is not changed, and the score kept with the video (`hand_scores`)
+stays as it was. The hand-score check (`watcher/hand_scores.py: check`) does not compare a segment the checkers decided
+(`checker_answers.decided_by_checkers`), as it does not compare a person's answer; without that the same question would be flagged again in the same pass.
 
 **What is written.** Outcomes file: `outcome`, `stage` `checkers:three_agreed` (or `checkers:two_stronger_agreed`), `flagged_for_review` false and a `checkers`
 block with the batch, the answers file and its hash, and what the segment said `before`. Assignments file: the named reach is causal, the segment's other

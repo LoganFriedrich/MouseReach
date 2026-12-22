@@ -4,7 +4,8 @@ What is pinned:
   * an answer is written only when its row is a case of a passed batch on which the checkers agreed, its frames are exactly a segment of the video's
     files, its reach is exactly one detected reach of that segment (none for untouched), its outcome is one the pipeline writes, and the segment is
     still open by the tool's own rule (review/triage_status: the real one runs here);
-  * a segment a person answered, marked or asks "are you sure?" about, and a bench / hand-score question, are never touched;
+  * a segment a person answered, marked or asks "are you sure?" about is never touched;
+  * a bench / hand-score question is written like any other, its block says so, and the hand-score check leaves it alone afterwards;
   * a control row, a row of a failed batch and a "cannot tell" are never written; nothing is written for a video one of whose answers does not fit
     its files; a video open in a review window could not run; every refusal is recorded per segment (NOT WRITTEN: reason);
   * what is written is its own source: a ``checkers`` block with the stage, the batch, the answers file's sha256, the previous call, the date and
@@ -310,16 +311,24 @@ def test_a_segment_the_pipeline_decided_since_is_no_longer_open_and_is_not_writt
 
 
 @pytest.mark.parametrize("how", ["flag", "row"])
-def test_a_bench_or_hand_score_question_stays_as_it_is(video, tmp_path, how):
+def test_a_bench_or_hand_score_question_is_written_as_decided_by_checkers(video, tmp_path, how):
     p = video / ("%s_pellet_outcomes.json" % S)
     doc = json.loads(p.read_text(encoding="utf-8"))
+    reason = "bench disagreement: the sheet says retrieved; fell_through_all_committing_stages"
+    doc["hand_scores"] = {"pellets": {"1": 2}, "verdict": "disagrees"}
     if how == "flag":
-        doc["segments"][0]["flag_reason"] = "bench disagreement: the sheet says retrieved; fell_through_all_committing_stages"
-        p.write_text(json.dumps(doc), encoding="utf-8")
+        doc["segments"][0]["flag_reason"] = reason
+    p.write_text(json.dumps(doc), encoding="utf-8")
     out0, _a = docs(video)
     summary, _t = _write(video, tmp_path, [answer(1, "displaced", (400, 412), bench=(how == "row")), answer(3, "untouched")])
-    assert [w["segment_num"] for w in summary["written"]] == [3] and _why(summary) == {(100, apply.WHY_BENCH)}
-    assert segment(video, 1) == out0["segments"][0]
+    assert [w["segment_num"] for w in summary["written"]] == [1, 3] and not summary["not_written"]
+    seg = segment(video, 1)
+    assert (seg["outcome"], seg["flagged_for_review"], seg["stage"]) == ("displaced_sa", False, "checkers:three_agreed") and "flag_reason" not in seg
+    assert seg["checkers"]["hand_score_question"] is True and checker_answers.decided_by_checkers(seg)
+    assert seg["checkers"]["before"]["flag_reason"] == out0["segments"][0].get("flag_reason")   # the question that was open is kept
+    assert not any(seg.get(k) for k in ("human_verified", "human_corrected", "triage_cleared"))    # never a person's answer
+    assert "hand_score_question" not in segment(video, 3)["checkers"]
+    assert docs(video)[0]["hand_scores"] == {"pellets": {"1": 2}, "verdict": "disagrees"}         # the sheet's score is not changed
 
 
 def test_a_video_open_in_a_review_window_could_not_run_and_nothing_is_written(video, tmp_path, monkeypatch):
