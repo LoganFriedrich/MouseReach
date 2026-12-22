@@ -1101,6 +1101,17 @@ done` and exits with code 2. Run `mousereach-watch` once on the machine first.
 `--ids`, `--label` and `--reason` are required for a re-pose; `--clear-finished`
 needs none of them.
 
+**A re-pose that stopped part way.** A held video's bundle is moved to
+`Processing/Repose_Queue/_parked/<video>/` first. If the run stops after that
+(or its request is lost), run the command again for the same video with the
+same `--label`: it finishes from the parked folder and the line says
+`[parked (resumed)]`. This also works when the row has meanwhile become
+`failed` with "re-run impossible: no pose and no video found" -- the old pose
+is archived and the video is parked, so the server's own re-run found neither
+and no reset can restart it. A failed row is taken ONLY in that case (its
+video is in the parked folder, no request is out, and it has no bundle in a
+review queue); any other failed row is refused as before.
+
 **The parked folder after the round trip.** A held video's bundle waits in
 `Processing/Repose_Queue/_parked/<video>/` while it is posed again. When the
 re-run has ended (the video is filed, or held in a review queue with a new

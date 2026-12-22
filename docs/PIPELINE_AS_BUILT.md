@@ -3932,6 +3932,14 @@ analysis on the very pose that was to be replaced, with no graphics card involve
 4. It writes the re-pose request into `Processing/Repose_Queue/`, naming the video file a
    graphics-card machine should copy.
 
+A run that stopped after a held bundle was parked is finished by running the command again: it
+works from `Processing/Repose_Queue/_parked/<video>/`. The row may by then be 'failed' ("re-run
+impossible: no pose and no video found": the server's re-run looked for a pose and a filed video
+and the video is in the parked folder). Such a row -- failed, video in the parked folder, no
+request out, no bundle in a review queue -- is taken too: it is forced from 'failed' to 'outdated'
+with scope 'full' (logged as a bypass with its reason, failure count set back to 0) and the
+request is written. Any other failed row is refused.
+
 **The video file is never archived or deleted.** A filed video's mp4 stays in its results folder
 beside any human review, and the request names it. A held video's bundle is renamed, as one folder,
 to `Processing/Repose_Queue/_parked/<video>/` (the video and the queue's notes are what is left in
