@@ -97,13 +97,14 @@ class ReachFeatures:
     flag_reason: Optional[str] = None
 
     # Review provenance -- distinguishes a human-corrected reach from raw algo.
-    outcome_source: Optional[str] = None        # 'human_review'/'ground_truth' when a human resolved this segment
+    outcome_source: Optional[str] = None        # 'human_review'/'ground_truth' when a human resolved this segment; 'checkers' when the blind AI checkers did (mousereach/checker_answers); else 'algo'
     reach_source: Optional[str] = None          # 'ground_truth' when this reach's boundaries came from GT, else 'algo'
     reviewed_by: Optional[str] = None           # reviewer username (when human_review)
     algo_outcome: Optional[str] = None          # the algo's original outcome, preserved on override
     algo_causal_reach_id: Optional[int] = None  # the algo's original causal reach id, preserved on override
     # Who named this segment's causal reach: 'ground_truth' (the reach holding
     # the ground truth's interaction frame), 'human_review', 'reach_assignment',
+    # 'checkers' (the blind AI checkers named it: mousereach/checker_answers),
     # or None (no causal reach, or one from an old outcome file).
     causal_reach_source: Optional[str] = None
 
@@ -114,7 +115,9 @@ class ReachFeatures:
     # who settled it: 'human_review' / 'ground_truth' (a person named the
     # causal reach, said untouched, or listed the reach as a miss),
     # 'reach_assignment' (the algorithm named the causal reach), 'algo' (the
-    # algorithm's untouched call).
+    # algorithm's untouched call), 'checkers' (the blind AI checkers decided
+    # the pellet: their causal reach, their untouched, and the misses that
+    # follow from either).
     reach_outcome: Optional[str] = None
     reach_outcome_source: Optional[str] = None
 
@@ -324,6 +327,9 @@ def reach_outcome_of(reach: dict, outcome_data: dict) -> Tuple[Optional[str], Op
     rid = reach.get('reach_id')
     if cid is not None and rid == cid and outcome in _TOUCHED:
         return outcome, (crs or 'algo')
+    # Who a miss is owed to when no person said it: the blind AI checkers on a
+    # segment they decided (mousereach/checker_answers), else the algorithms.
+    by_checkers = osrc == 'checkers' or crs == 'checkers'
     try:
         rs, re_ = int(reach.get('start_frame')), int(reach.get('end_frame'))
         listed = any(rs <= int(e) and int(s) <= re_
@@ -333,11 +339,11 @@ def reach_outcome_of(reach: dict, outcome_data: dict) -> Tuple[Optional[str], Op
     if outcome == 'untouched' or (outcome == 'abnormal_exception' and osrc in _PERSON):
         # No reach moved the pellet. A person's "abnormal_exception" (a
         # non-reach event marked, no reach named) says the same.
-        return 'missed', (osrc if osrc in _PERSON else ('human_review' if listed else 'algo'))
+        return 'missed', (osrc if osrc in _PERSON else ('human_review' if listed else ('checkers' if by_checkers else 'algo')))
     if outcome in _TOUCHED and cid is not None:
         if listed or crs in _PERSON:
             return 'missed', (crs if crs in _PERSON else 'human_review')
-        return 'missed', 'reach_assignment'
+        return 'missed', ('checkers' if by_checkers else 'reach_assignment')
     if listed:
         return 'missed', 'human_review'
     return None, None
@@ -663,6 +669,10 @@ class FeatureExtractor:
                         assignment_by_segment[int(_r['segment_num'])] = {
                             'reach_id': _r.get('reach_id'),
                             'segment_ifr': _r.get('segment_ifr'),
+                            # named by the blind AI checkers, not by the
+                            # assignment algorithm (mousereach/checker_answers
+                            # marks every reach of a segment it decided)
+                            'checkers': bool(_r.get('checkers')),
                         }
             except Exception as _e:
                 self.problems.append(
@@ -801,7 +811,10 @@ class FeatureExtractor:
                     _seg['algo_causal_reach_id'] = _asn['reach_id']
                 continue
             _seg['causal_reach_id'] = _asn['reach_id']
-            _seg['causal_reach_source'] = 'reach_assignment'
+            # Who named it: the assignment algorithm, or -- on a segment the
+            # blind AI checkers decided -- the checkers (their own source, so
+            # no reader takes it for the algorithm's pick or for a person's).
+            _seg['causal_reach_source'] = 'checkers' if _asn.get('checkers') else 'reach_assignment'
             if _seg.get('interaction_frame') is None:
                 _seg['interaction_frame'] = _asn.get('segment_ifr')
         if _unmerged_touched:

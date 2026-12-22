@@ -145,7 +145,7 @@ def test_a_window_that_opens_the_video_right_after_the_check_stops_the_take_back
     before = _files(b)
     real_refusal = rr.refusal
 
-    def _then_a_window_opens(video_id, db, from_resegmentation=False):
+    def _then_a_window_opens(video_id, db, from_resegmentation=False, **kw):
         why = real_refusal(video_id, db, from_resegmentation=from_resegmentation)
         assert why is None
         assert _other_window_claims(b, video_id)            # another reviewer's window picks the video right after the eligibility check

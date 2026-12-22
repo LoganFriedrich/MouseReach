@@ -39,7 +39,12 @@ outcomes):
        segments it determined; non-exhaustive leaves undetermined segments algo).
 
 Provenance is stamped on every element:
-    outcome_source in {"algo","human_review","ground_truth"}                (per segment)
+    outcome_source in {"algo","checkers","human_review","ground_truth"}     (per segment)
+        "checkers": no person and no algorithm step decided the segment; the
+        blind AI checkers did (mousereach/checker_answers wrote their answer
+        into the outcomes file with a ``checkers`` block). It is its own
+        source: never "human_review", and any person's answer or ground truth
+        on the segment replaces it, as it replaces an algorithm's call.
     reach_source   in {"algo","ground_truth","human_review"}                (per reach)
 
 A reviewer's typed causal reach (the review window's "Undetected reach (enter
@@ -385,8 +390,15 @@ def _apply_outcome_layers(outcomes_data: dict, layers: List[Dict[int, dict]],
             reach_lists[int(rseg.get("segment_num"))] = rseg.get("reaches") or []
         except (TypeError, ValueError):
             continue
+    from mousereach.checker_answers import decided_by_checkers, SOURCE as _CHECKERS
     for seg in out.get("segments", []):
-        if "outcome_source" not in seg:
+        if decided_by_checkers(seg):
+            # Decided by the blind AI checkers (mousereach/checker_answers): its
+            # own source, below every person's answer (a layer below replaces
+            # it) and apart from the algorithms' own calls. Derived from the
+            # block the writer left, whatever the file says in this field.
+            seg["outcome_source"] = _CHECKERS
+        elif seg.get("outcome_source") == _CHECKERS or "outcome_source" not in seg:
             seg["outcome_source"] = "algo"
         sn = seg.get("segment_num")
         if sn is None:

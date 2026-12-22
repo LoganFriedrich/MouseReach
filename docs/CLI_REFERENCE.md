@@ -2026,7 +2026,9 @@ It runs on the processing machine or on a single machine (`watcher.mode`
 usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
                                           [--project GROUP] [--preview]
                                           [--added-steps]
-                                          [--calls-from FOLDER] [--lot-report]
+                                          [--calls-from FOLDER]
+                                          [--checker-answers FILE_OR_FOLDER]
+                                          [--lot-report]
                                           [--from-resegmentation]
                                           [videos ...]
 
@@ -2060,13 +2062,13 @@ options:
   --added-steps         send the videos through the ADDED STEPS of the pellet
                         outcome algorithm and the causal reach assignment
                         algorithm (videos waiting in triage do not pass them
-                        by themselves): a video the version 3 segmenter already
-                        cut keeps its cuts, reaches, outcomes and assignments
-                        and runs only those steps, the checks and the gate;
-                        any other video is first re-run from segmentation as
-                        without this flag, then passes them. --preview says
-                        which of the two each video would be. The refusals are
-                        unchanged
+                        by themselves): a video the version 3 segmenter
+                        already cut keeps its cuts, reaches, outcomes and
+                        assignments and runs only those steps, the checks and
+                        the gate; any other video is first re-run from
+                        segmentation as without this flag, then passes them.
+                        --preview says which of the two each video would be.
+                        The refusals are unchanged
   --calls-from FOLDER   with --added-steps: a folder of calls the frozen chain
                         already made in a bulk run (DECIDED_all.csv,
                         LEFT_WITH_PERSON_all.csv). For a video that is not cut
@@ -2078,13 +2080,45 @@ options:
                         reaches, and no input file changed after the stored
                         run scored the video. Otherwise the chain is run.
                         --preview says which
+  --checker-answers FILE_OR_FOLDER
+                        write the answers of the BLIND AI CHECKERS for the
+                        named triage videos (use with --list or video names,
+                        and --preview first): the checkers' answers table
+                        (answers_all.csv) or a folder holding it (also one
+                        answers_all.csv per folder directly inside). A segment
+                        is written, as DECIDED BY CHECKERS (its own source:
+                        never a person's answer, never a review record, no
+                        algorithm version raised), only when its row is a case
+                        of a batch that passed every test pellet on which the
+                        checkers agreed; its frames are exactly a segment of
+                        the video's files; its reach is exactly one detected
+                        reach of that segment (none for untouched); the
+                        segment is still open; no person answered, marked or
+                        asks about it; and it is not a bench / hand-score
+                        question. Nothing is written for a video one of whose
+                        answers does not fit its files. Every row not written
+                        is recorded with its reason (NOT WRITTEN: reason). A
+                        video the version 3 segmenter or a person cut keeps
+                        its cuts, reaches, outcomes and assignments (entry NEW
+                        STEPS ONLY); any other video is re-run from
+                        segmentation as without this flag and gets NO checker
+                        answer, because its segments change. --preview says,
+                        per video, the entry and what would be written. A
+                        video none of whose rows can be written is not taken
+                        back. With --lot-report: the checker answers' report
+                        for the named videos
   --lot-report          send nothing: say what the added outcome and reach
                         steps did for the named videos, read from their own
                         files wherever they are now (videos run, pellets
                         decided, pellets NOT SURE by rule, videos that COULD
                         NOT RUN by cause, videos not run yet); with --list the
                         report is also written beside the list file. Exit code
-                        1 when a video could not run or has not been run yet
+                        1 when a video could not run or has not been run yet.
+                        With --checker-answers it is the checker answers'
+                        report instead (videos run, segments written by stage,
+                        rows NOT WRITTEN by reason, videos for which the
+                        answers could not be written, videos not run yet),
+                        with the same exit code
   --from-resegmentation
                         also take NAMED videos that wait in the re-
                         segmentation queue, when no person set or confirmed
@@ -2097,6 +2131,14 @@ options:
                         frame); the reason they were there is kept in a file
                         beside the video. --project still takes triage videos
                         only
+```
+
+To write the saved answers of the blind AI checkers into waiting triage videos: preview, send, then ask for the result once the watcher has passed.
+
+```
+mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt --preview
+mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt
+mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt --lot-report
 ```
 
 One line is printed per video (`[OK]` or `[NOT DONE]`, then what was done or why not); the exit code is 1 when any video was refused. The take-back is the

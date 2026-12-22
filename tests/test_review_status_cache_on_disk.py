@@ -831,6 +831,7 @@ def test_the_code_stamp_covers_every_part_of_the_package_a_status_reaches():
         "archive.core": "filed_folder's answer is the filed copy's path, in the fingerprint",
         "review.staging": "used by resolve_review_path, which a status does not call",
         "pipeline.fsutil": "writing and lock helpers; a status writes nothing",
+        "checker_answers": "names the source of a decided pellet; open or decided is read from the outcomes file",
         "pipeline.manifest": "select_pose_file, used by provenance, not by a status",
     }
     root = Path(rr.__file__).resolve().parents[1]
