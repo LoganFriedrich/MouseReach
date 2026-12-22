@@ -78,7 +78,14 @@ from .keyboard import keep_typing_in_panel, review_keys_on_layer
 # How close a proposed boundary has to be to an existing one to count as "the
 # same boundary". The segmenter merges candidates within 30 frames, so anything
 # inside that is the same tray advance seen twice.
+# It only marks proposals: a person may set two cuts this close (the tray can be
+# moved twice in a row), so it never refuses a person's cut.
 SAME_BOUNDARY_FRAMES = 30
+
+# Two cuts this close or closer are nearly always one tray move marked twice,
+# and the extra one hides a missing cut elsewhere in the count of 21. Saving
+# asks about them; it does not refuse.
+DOUBLED_CUT_FRAMES = 5
 
 
 def read_segmentation(path: Path) -> dict:
@@ -181,6 +188,17 @@ def _say(window, short: str, full: str = "") -> None:
     set_tip = getattr(window.status, "setToolTip", None)
     if set_tip is not None:
         set_tip(full)
+
+
+def _say_edit(window, text: str) -> None:
+    """Say what a cut edit did, beside the answer buttons and on the status
+    line. The line belongs to the video being edited: _load_bundle clears it, so
+    it is never read as being about the next video."""
+    _say(window, text)
+    window._edit_line = text
+    line = getattr(window, "gw_status", None)
+    if line is not None:
+        line.setText(text)
 
 
 def _refresh_queue_line(window) -> None:
@@ -853,6 +871,10 @@ after a save that releases).
                 self.header.setText("Queue finished (the rest is open in other "
                                     "review windows).")
             return
+        # What an edit said about the last video is not about this one.
+        if getattr(self, "_edit_line", "") and self.status.text() == self._edit_line:
+            _say(self, "")
+        self._edit_line = ""
         self.video_stem = stem
         self.seg_path = bundle / ("%s_segments.json" % stem)
         # No segments file (the segmenter could not run): start from no cuts;
@@ -1609,15 +1631,7 @@ after a save that releases).
         c = self._selected_candidate()
         if not c:
             return
-        f = int(c["frame"])
-        if self._is_cut(f):
-            _say(self, "Frame %d is already a cut." % f)
-            return
-        self.boundaries = sorted(self.boundaries + [f])
-        self._call(f, "added")
-        _say(self, "Added a cut at frame %d." % f)
-        self._refresh_candidates(); self._refresh_segments()
-        self._gw_repoint()
+        self._add_cut(int(c["frame"]))
 
     def _drop_selected(self):
         c = self._selected_candidate()
@@ -1626,14 +1640,15 @@ after a save that releases).
         f = int(c["frame"])
         near = [b for b in self.boundaries if abs(b - f) <= SAME_BOUNDARY_FRAMES]
         if not near:
-            _say(self, "Frame %d is not a cut." % f)
+            _say_edit(self, "Frame %d is not a cut." % f)
             return
-        for b in near:
-            self.boundaries.remove(b)
-            self._uncall(b)
-        _say(self, "Removed the cut near frame %d." % f)
+        # Only the nearest: another cut close by is a cut of its own.
+        b = min(near, key=lambda x: abs(x - f))
+        self.boundaries.remove(b)
+        self._uncall(b)
         self._refresh_candidates(); self._refresh_segments()
         self._gw_repoint()
+        _say_edit(self, "Removed the cut at frame %d." % b)
 
     def _add_here(self):
         if not self._has_video():
@@ -1646,15 +1661,24 @@ after a save that releases).
             self.gw_status.setText("Could not read the current frame -- "
                                    "nothing was changed.")
             return
-        if self._is_cut(f):
-            _say(self, "There is already a cut at frame %d." % f)
+        self._add_cut(f)
+
+    def _add_cut(self, f: int) -> None:
+        """Add a person's cut at frame ``f``. Only the very same frame is
+        refused: how close two cuts may be is the person's call."""
+        if f in self.boundaries:
+            _say_edit(self, "There is already a cut at frame %d." % f)
             return
+        near = [b for b in self.boundaries if abs(b - f) <= SAME_BOUNDARY_FRAMES]
         self.boundaries = sorted(self.boundaries + [f])
         self._call(f, "added")
-        _say(self, "Added a cut at frame %d (not one the algorithm "
-                            "proposed)." % f)
         self._refresh_candidates(); self._refresh_segments()
         self._gw_repoint()                  # the question follows its cut / counts the cuts set
+        text = "Added a cut at frame %d." % f
+        if near:
+            b = min(near, key=lambda x: abs(x - f))
+            text = "Added a cut at frame %d (%d from the cut at %d)." % (f, abs(b - f), b)
+        _say_edit(self, text)
 
     def _reset(self):
         self.boundaries = list(self.original_boundaries)
@@ -1698,6 +1722,22 @@ after a save that releases).
             self._gw_idx = self._first_uncalled_idx()
             self._gw_load()
             return
+
+        cuts = sorted(self.boundaries)
+        doubled = [(a, b) for a, b in zip(cuts, cuts[1:]) if b - a <= DOUBLED_CUT_FRAMES]
+        if doubled:
+            gap, a, b = max((b - a, a, b) for a, b in zip(cuts, cuts[1:]))
+            answer = QMessageBox.question(
+                self, "Two cuts almost on the same frame",
+                "These cuts are almost on the same frame: %s.\n\n"
+                "That is usually one tray move marked twice, with a cut missing "
+                "somewhere else. The longest stretch without a cut is %d to %d "
+                "(%d frames).\n\nSave anyway?"
+                % ("; ".join("%d and %d" % d for d in doubled), a, b, gap),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                _say_edit(self, "Not saved: check cuts %d and %d." % doubled[0])
+                return
 
         uncut = not Path(self.seg_path).is_file()
         # A first segments file takes the video's length from its pose file,

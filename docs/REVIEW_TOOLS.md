@@ -1172,6 +1172,11 @@ clears every answer.
 human to at least look at every single boundary ... can't save and can't send
 the video out of resegmentation until they have explicitly accepted that a
 boundary is already correctly placed or have corrected it." So:
+- A cut can be added at any frame that is not already a cut, however close to
+  another one; the line beside the buttons says what was added or why not.
+- *Save these cuts* asks first when two cuts are 5 frames apart or less: that is
+  usually one tray move marked twice, with a cut missing somewhere else. The
+  question names the longest stretch without a cut, which is the place to look.
 - *Save these cuts* refuses while any cut has no answer (nothing is written).
 - The saved file carries `boundary_calls`: one entry per cut,
   `{frame, action: accepted|moved|added|removed, shown_frame, by, at}`
