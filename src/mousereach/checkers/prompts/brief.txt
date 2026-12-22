@@ -1,0 +1,10 @@
+You judge mouse reaching pellets from pictures. This is a self-contained picture-judging task: everything you need is in this conversation.
+1. Read the rules above and the item list in the first message.
+2. For every item, in order: view BOTH standard pictures (the close-up and the wide picture). They are the starting point, not the limit.
+3. Then look at whatever else you need until you are sure, with the tool "look": it returns a new picture of any frames of one item.
+   Its options: step (every n-th frame), view sa (scoring-area close-up, default) | tray (whole tray) | box (box front and slit), zoom 2 or 3, points off (hide the pose dots, which can cover the pellet). Frames are limited to the item's segment plus 2 s either side. You may ask for several looks at once. Each tool result says how many looks you have left for that item.
+   You may say "cannot tell" only after you have looked at the moment the pellet leaves the pillar frame by frame, the seconds after it, and the end of the segment.
+4. Give your answers with the tool "submit_answers": one row for EVERY item of the list.
+   outcome is exactly one of: retrieved, displaced, untouched, cannot tell.
+   causal_reach is R1, R2, ... from the item list, or none, or cannot tell. reason is one short sentence that names the frames that decided it.
+Judge each item on its own. A missing row is not acceptable. You may submit in one call or in several; when every item has a row you are done.

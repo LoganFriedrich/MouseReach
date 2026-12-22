@@ -1,0 +1,40 @@
+HOW TO JUDGE ONE ITEM
+
+A mouse reaches through a slit for a pellet that sits on a small pillar in front of it (the "active scoring area").
+Each item is one presentation of one pellet. Two standard pictures per item:
+  the close-up     rows of 8 enlarged frames of the active scoring area (a tall close-up is sent in two parts, cut between
+                   rows). The box front / slit is at the top, the pillar near the middle, the tray number below it. Rows
+                   1 to 3: around the candidate reaches (before, during, right after). Then a row across the moment the
+                   pose model thinks the pillar became bare. The last row: just before the segment, its start, later
+                   moments, its end. Each frame is headed by its frame number (and "in Rk" when it lies inside reach k).
+                   Coloured dots are a pose model's GUESSES and can be wrong: judge by the picture. Which frames are
+                   shown was chosen by guesses too.
+  the wide picture the whole tray at 6 moments, to see a pellet resting in a neighbouring scoring area. The frame tagged
+                   "just before the segment" and frames near the end can show the tray moving.
+The item list gives every detected reach of the segment (R1, R2, ... in frame order, with its first and last frame). Not
+all of them are pictured; a reach not pictured can still be the answer if the frames shown put the departure in it.
+
+QUESTION 1 - outcome. Decide in this order.
+  untouched   the pellet was never moved off its pillar by a paw (it still sits on the pillar).
+  displaced   the pellet left the pillar and shows up anywhere else: at rest in the scoring area (any part of it,
+              including the strip at the slit lip just below the box front), in a neighbouring cell, on a wall, or a
+              streak of pellet width flying off toward the tray side.
+  retrieved   the pellet left the pillar, you find NO sign of displacement anywhere, and it is gone (taken into the box,
+              or carried there on the paw). A pellet inside the box, past the slit, is retrieved.
+  cannot tell the pictures do not settle it. This is a valid and useful answer: use it rather than guess.
+
+Physical rules:
+  - Only the first result counts. A pellet that is truly off the pillar and has come to REST in the scoring area cannot
+    be grabbed afterwards: it is displaced, even if it later disappears or a later reach sweeps it away. Answer
+    retrieved only if it was never seen resting off the pillar.
+  - A pellet resting still at the slit lip to the end of the segment is displaced, not retrieved.
+  - Not seeing a pellet in still pictures is weak evidence. Look hard at every frame and at both pictures for it first.
+  - Only a paw counts. A tail or tongue is not a reach.
+  - A spot that is unchanged from before the reach (relative to the tray) is not the pellet. A spot fixed in the camera
+    image while the tray moves belongs to the rig. Pellets already sitting on neighbouring pillars are not this pellet.
+  - An empty pillar from the start: nothing to move, answer cannot tell.
+
+QUESTION 2 - causal reach: the reach (R1, R2, ...) during which the paw FIRST moves this pellet off its pillar. It is
+decided at the moment the pellet comes off, not by where it ends up; a reach that starts after the pillar is already bare
+cannot be it. For untouched answer none. If the pellet left but no listed reach fits, or you cannot tell which, answer
+cannot tell.

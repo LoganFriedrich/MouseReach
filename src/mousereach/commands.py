@@ -224,6 +224,9 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
                                            "Run triage-queue videos again from the "
                                            "segmentation step, or through the added "
                                            "outcome and reach steps only"),
+    "mousereach-checkers": ("Watcher and pipeline runs",
+                            "Blind AI checkers for the triage queue under the lab's own "
+                            "API key: plan, estimate, run, qualify, report"),
     "mousereach-repose-videos": ("Watcher and pipeline runs",
                                  "Send named videos back to a GPU machine for a new pose"),
     "mousereach-send-recordings": ("Watcher and pipeline runs",
