@@ -173,7 +173,10 @@ same `dashboard_counts.json` tab 1 reads, through `summary.load_counts`), so
 it is instant, and says when that count was made. "Refresh counts" runs the
 dashboard's own count (`summary.recount`: the folder scan, the sheets, the
 focus list and its open pellets, saved to the same file, which tab 1 then
-also shows) on a background thread; triage stays usable meanwhile.
+also shows) on a background thread; triage stays usable meanwhile. Where the
+processing machine runs `mousereach-dashboard-recount` on a schedule
+(docs/REVIEW_TOOLS.md, "The last count is kept"), the saved count is at most
+as old as that schedule's interval without anyone pressing the button.
 
 ---
 

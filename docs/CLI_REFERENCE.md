@@ -63,7 +63,7 @@ walkthroughs of the review tools themselves.
 - [Data Explorer (pre-computed statistics database)](#data-explorer-pre-computed-statistics-database) -- `mousereach-build-explorer`, `mousereach-explore`
 - [Database Sync - optional sync to a central database](#database-sync-optional-sync-to-a-central-database) -- `mousereach-sync`, `mousereach-sync-watch`, `mousereach-sync-status`
 - [Watcher - Automated pipeline orchestration](#watcher-automated-pipeline-orchestration) -- `mousereach-watch`, `mousereach-run-videos`, `mousereach-rerun-from-segmentation`, `mousereach-watch-status`, `mousereach-watch-reprocess`, `mousereach-watch-quarantine`, `mousereach-watch-unresolvable`, `mousereach-watch-prioritize`, `mousereach-watch-process-animal`, `mousereach-watch-info`, `mousereach-watch-toggle`, `mousereach-watch-recorders`, `mousereach-send-recordings`, `mousereach-recording-issue`
-- [Version tracking and reprocessing](#version-tracking-and-reprocessing) -- `mousereach-version-check`, `mousereach-reconcile`, `mousereach-aspa-import-collages`, `mousereach-backfill-kinematic-versions`, `mousereach-version-index-build`, `mousereach-version-index-status`, `mousereach-crystallize`, `mousereach-uncrystallize`
+- [Version tracking and reprocessing](#version-tracking-and-reprocessing) -- `mousereach-version-check`, `mousereach-reconcile`, `mousereach-aspa-import-collages`, `mousereach-backfill-kinematic-versions`, `mousereach-version-index-build`, `mousereach-version-index-status`, `mousereach-dashboard-recount`, `mousereach-crystallize`, `mousereach-uncrystallize`
 - [Backup watcher](#backup-watcher) -- `mousereach-backup`
 - [Archive migration - One-time Sort/ -> project/cohort restructure](#archive-migration-one-time-sort-project-cohort-restructure) -- `mousereach-migrate-archive`
 - [ASPA reprocessing tools](#aspa-reprocessing-tools) -- `mousereach-aspa-import`, `mousereach-aspa-feed`, `mousereach-aspa-name-audit`, `mousereach-aspa-sync`, `mousereach-aspa-compare`, `mousereach-session-coverage`, `mousereach-legacy-inventory`
@@ -2775,6 +2775,29 @@ options:
   --db DB     Index location (default: the NAS root).
 
 Example: mousereach-version-index-status
+```
+
+### `mousereach-dashboard-recount`
+
+*Make and save the count the dashboard's tab 1 and the phone Progress tab open with, with no window (what "Refresh counts" does). A processing server runs it on a schedule so the saved count is never old; docs/REVIEW_TOOLS.md, "The last count is kept", says how. It reads the pipeline folders and writes one file, `dashboard_counts.json` in the processing root; about half a minute. Exit code 0: saved; 1: the count failed and the saved count is as it was; 2: not counted (this machine's role does not count by itself, or no processing root). `python -m mousereach.dashboard.summary` is the same command without its Scripts shim. Written by hand; a regenerated file must keep it.*
+
+```
+usage: mousereach-dashboard-recount [-h] [--out OUT] [--force] [--quiet]
+
+Count where the videos are (the pipeline dashboard's tab 1) without opening
+the dashboard, and save the count the dashboard and the phone Progress tab
+open with.
+
+options:
+  -h, --help  show this help message and exit
+  --out OUT   save to this file instead of dashboard_counts.json in the
+              processing root (to look at a count without replacing the saved
+              one)
+  --force     count even on a machine whose role does not count by itself (a
+              graphics-card PC: the walk of the shared drive slows that PC's
+              watcher)
+  --quiet     print one line for a finished count instead of the steps and the
+              table (a scheduled run's log stays short)
 ```
 
 ### `mousereach-crystallize`

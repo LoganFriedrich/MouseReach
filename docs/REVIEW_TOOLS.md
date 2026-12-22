@@ -2073,6 +2073,30 @@ next launch, another login); the save then tries again, up to
 save leaves the earlier file as it was, and no temporary file, and the count
 on screen is not affected; it is one line in the log.
 
+**How long a count takes, and who makes it when nobody presses the button.**
+A count lists every pipeline folder once and takes each video's modified time
+from that listing; only a review bundle is looked into (is it a leftover kept
+for a person, and the folder's own time), several bundles at a time. On a
+processing server with many thousands of videos on a shared drive that is about
+half a minute, nearly all of it the walk of the final output tree. (Asking
+each file for its own time, as the scan once did, was one network round trip
+per video: minutes.) The saved count is also made with no window open, by the
+command `mousereach-dashboard-recount` (the same `summary.recount` that
+"Refresh counts" runs, saved to the same file; it counts only on a processing
+server or a single machine unless `--force` is given, for the reason above).
+A lab runs it from a scheduled task so that the dashboard and the phone
+Progress tab never open on numbers older than the task's interval. With
+Windows Task Scheduler, every 30 minutes at Idle priority:
+
+    <env>\python.exe -I -m mousereach.dashboard.summary --quiet
+
+(`-m` with the module, not the Scripts shim, so the task does not depend on a
+shim an interrupted reinstall can remove; `--quiet` prints one line per run.)
+The task shows a failed count as a failed run (exit code 1) and the saved
+count stays as it was, with its older time on the dashboard's status line, so
+an old count is always visible as old. Tests:
+`tests/test_dashboard_count_is_fast_and_scheduled.py`.
+
 **The focus box: what is left to do for the lab's focus list.** A lab may name
 the animals, or the sessions, that matter most in its shared settings file
 (`dashboard_focus`: `label`, and `subjects_file` and/or `sessions_file`; a

@@ -250,6 +250,9 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
                                        "dashboard reads"),
     "mousereach-version-index-status": ("Versions and checks",
                                         "Show what the per-video version index holds"),
+    "mousereach-dashboard-recount": ("Versions and checks",
+                                     "Count where the videos are and save the count the "
+                                     "dashboard opens with (no window)"),
     "mousereach-backfill-manifest-versions": ("Versions and checks",
                                               "Fill in step versions a processing manifest "
                                               "never recorded"),

@@ -241,6 +241,7 @@ mousereach-aspa-import-collages = "mousereach.aspa.import_collages:main"
 mousereach-backfill-kinematic-versions = "mousereach.pipeline.manifest:main_backfill_kinematic_versions"
 mousereach-version-index-build = "mousereach.pipeline.version_index:cli_build"
 mousereach-version-index-status = "mousereach.pipeline.version_index:cli_status"
+mousereach-dashboard-recount = "mousereach.dashboard.summary:main_recount"
 mousereach-crystallize = "mousereach.watcher.cli:main_crystallize"
 mousereach-uncrystallize = "mousereach.watcher.cli:main_uncrystallize"
 

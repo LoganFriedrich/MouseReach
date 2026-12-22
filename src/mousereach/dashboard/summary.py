@@ -843,11 +843,15 @@ REMAINING_TOOLTIP = (
 # --------------------------------------------------------------------------
 # The last count, kept on disk
 # --------------------------------------------------------------------------
-# Counting walks the whole pipeline tree, which takes a minute or more over the
+# Counting walks the whole pipeline tree, which takes most of a minute over the
 # network. So that the dashboard never opens on an empty "Counting..." table once
 # a count has been made on this machine, every finished count is saved here, and
 # the next launch shows it at once (with the time it was made) while the new count
-# runs. What is saved is what the summary table and its status line show: the
+# runs. The saved count is also made with no window open: a processing server
+# runs ``mousereach-dashboard-recount`` (main_recount, below) on a schedule, so
+# the file is never more than an hour or so old even when nobody presses
+# "Refresh counts" (the phone Progress tab shows only the saved count).
+# What is saved is what the summary table and its status line show: the
 # summary for every project / cohort choice (computed from that count, so
 # choosing a project needs no new count), the choices themselves, and when the
 # count was made. The per-video table is not saved.
@@ -992,7 +996,7 @@ def recount(path, progress=None) -> Optional["SavedCounts"]:
     """The dashboard's count, without its window: read the pipeline folders
     (folder_scan.scan_pipeline_folders), the tracking sheets, the lab's focus
     list and the triage pellets still open, exactly as tab 1's Refresh counts
-    does, save it to ``path`` and return it as loaded back. Slow (about a
+    does, save it to ``path`` and return it as loaded back. Slow (most of a
     minute): run it off the screen's thread. Raises when the count fails."""
     from .folder_scan import scan_pipeline_folders
     files = scan_pipeline_folders(progress=progress)
@@ -1001,6 +1005,99 @@ def recount(path, progress=None) -> Optional["SavedCounts"]:
     open_pellets = read_open_pellets() if focus.usable else {}
     save_count(path, files, sheet, focus, open_pellets)
     return load_counts(path)
+
+
+# The machine roles (watcher mode) that count the pipeline folders by
+# themselves: the dashboard when it opens, and the scheduled count below. A
+# graphics-card PC (mode dlc_pc) shares one network session between its watcher
+# and everything else on it, and a walk of the whole pipeline tree from there
+# starves the watcher: it counts only when a person presses "Count". An unknown
+# role is treated as that one.
+AUTO_COUNT_ROLES = ("processing_server", "standalone")
+
+
+def auto_count_allowed() -> bool:
+    """True when this machine's role is one that counts the pipeline folders by
+    itself (the role is read the way the watcher reads it: WatcherConfig.load();
+    unset reads as a graphics-card PC, and so does anything that cannot be read)."""
+    try:
+        from mousereach.config import WatcherConfig
+        return WatcherConfig.load().mode in AUTO_COUNT_ROLES
+    except Exception:
+        return False
+
+
+def main_recount(argv=None) -> int:
+    """``mousereach-dashboard-recount``: make the dashboard's count with no
+    window open and save it where tab 1 and the phone Progress tab read it.
+
+    WHY: the saved count was only as new as the last time a person pressed
+    "Refresh counts", so the numbers a reviewer opened on could be days old. A
+    processing server runs this on a schedule (docs/REVIEW_TOOLS.md, "The last
+    count is kept", gives the task). It is ``recount`` and nothing else: the
+    same folders, the same rules, the same file.
+
+    Exit code 0: counted and saved. 1: the count or the save failed (the
+    saved count is left as it was, and the reason is printed). 2: this
+    machine's role does not count by itself and ``--force`` was not given, or
+    there is no processing root to save in.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="mousereach-dashboard-recount",
+        description=("Count where the videos are (the pipeline dashboard's tab 1) "
+                     "without opening the dashboard, and save the count the "
+                     "dashboard and the phone Progress tab open with."))
+    parser.add_argument("--out", default=None,
+                        help="save to this file instead of dashboard_counts.json in "
+                             "the processing root (to look at a count without "
+                             "replacing the saved one)")
+    parser.add_argument("--force", action="store_true",
+                        help="count even on a machine whose role does not count by "
+                             "itself (a graphics-card PC: the walk of the shared "
+                             "drive slows that PC's watcher)")
+    parser.add_argument("--quiet", action="store_true",
+                        help="print one line for a finished count instead of the "
+                             "steps and the table (a scheduled run's log stays short)")
+    args = parser.parse_args(argv)
+
+    if not args.force and not auto_count_allowed():
+        print("[--] not counted: this machine's role does not count the pipeline "
+              "folders by itself (use --force to count anyway)")
+        return 2
+    if args.out:
+        path = args.out
+    else:
+        from mousereach.config import Paths
+        path = counts_path(getattr(Paths, "PROCESSING_ROOT", None))
+        if path is None:
+            print("[!!] not counted: no processing root is set up to save the count in")
+            return 2
+
+    started = _time.time()
+
+    def say(message):
+        print("%6.1f s  %s" % (_time.time() - started, message), flush=True)
+
+    try:
+        saved = recount(path, progress=None if args.quiet else say)
+        if saved is None:
+            raise RuntimeError("the saved count could not be read back from %s" % path)
+    except Exception as e:
+        print("[!!] count failed after %.0f s: %s: %s"
+              % (_time.time() - started, type(e).__name__, e))
+        return 1
+    everything = saved.summary_for(None, None)
+    say("[OK] saved %s: %s videos" % (path, format(everything.total, ",")))
+    if args.quiet:
+        return 0
+    for row in everything.shown_rows():
+        print("    %-48s %7s" % (row.label, format(int(row.count or 0), ",")))
+    box = saved.remaining_text()
+    if box:
+        print("    " + box.replace("\n", "\n    "))
+    return 0
 
 
 @dataclass
@@ -1081,3 +1178,13 @@ def format_when(stamp: float, now: Optional[float] = None) -> str:
     if day == _time.strftime("%Y-%m-%d", _time.localtime(now)):
         return _time.strftime("%H:%M", _time.localtime(stamp))
     return "%s %s" % (day, _time.strftime("%H:%M", _time.localtime(stamp)))
+
+
+if __name__ == "__main__":
+    # ``python -m mousereach.dashboard.summary``: the same command without its
+    # Scripts shim (a scheduled task must not depend on a shim an interrupted
+    # reinstall can remove). Run through the imported module, so the count is
+    # saved and read back by one copy of these classes.
+    import sys as _sys
+    from mousereach.dashboard.summary import main_recount as _main
+    _sys.exit(_main())

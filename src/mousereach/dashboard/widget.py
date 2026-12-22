@@ -193,23 +193,10 @@ class _BackfillWorker(QObject):
     done = Signal(dict)
 
 
-# The machine roles (watcher mode) whose dashboard counts the pipeline folders by
-# itself when it opens. A graphics-card PC (mode dlc_pc) shares one network
-# session between its watcher and everything else on it, and a walk of the
-# whole pipeline tree from there starves the watcher: it counts only when a
-# person presses "Count". An unknown role is treated as that one.
-AUTO_COUNT_ROLES = ("processing_server", "standalone")
-
-
-def auto_count_allowed() -> bool:
-    """True when this machine's role is one that counts the pipeline folders at
-    launch (the role is read the way the watcher reads it: WatcherConfig.load();
-    unset reads as a graphics-card PC, and so does anything that cannot be read)."""
-    try:
-        from mousereach.config import WatcherConfig
-        return WatcherConfig.load().mode in AUTO_COUNT_ROLES
-    except Exception:
-        return False
+# Which machines count the pipeline folders by themselves: defined with the
+# count (dashboard/summary.py), because the scheduled count asks the same
+# question without this window.
+from mousereach.dashboard.summary import AUTO_COUNT_ROLES, auto_count_allowed  # noqa: E402
 
 
 class _FolderScanWorker(QObject):
