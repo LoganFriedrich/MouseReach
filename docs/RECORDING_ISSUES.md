@@ -111,6 +111,47 @@ anything:
 mousereach-recording-issue "<recording file name>" --check
 ```
 
+## The frame size of a recording
+
+The recording program (for example OBS) must record at **1920 x 1080**: both its
+base (canvas) size and its output size (in OBS: **Settings > Video**). The cut
+step takes each mouse's video from a fixed place in that picture, so a recording
+of any other size would be cut in the wrong places.
+
+The watcher reads the size of every multi-animal recording just before it cuts
+it. Only the size is checked, not what the picture shows.
+
+**What happens to a recording of the wrong size**
+
+* It is **not cut, not moved and not deleted**. It stays in
+  `Unanalyzed/Multi-Animal`.
+* Its recording row on that machine is marked failed with
+  `wrong recording size: <size>, expected 1920x1080 -- the recording program's
+  canvas/output size is wrong. Not cut.`
+* The Pipeline Dashboard lists it at the top of the red panel, and
+  `mousereach-watch-status` lists it under "Listed by the watchers for a person".
+* The watcher log has a warning with the same words.
+* The watcher tries a failed recording a few times (`max_retries`). Each try
+  reads the size again and again does not cut. After that it is also listed with
+  the recordings that used up their retries.
+
+If the size cannot be read at all, the recording is not cut at that moment; it
+is tried again ten minutes later, and after three tries it is listed for a
+person.
+
+**What to do.** Set the recording program back to 1920 x 1080 so that new
+recordings are right. The wrong recording itself stays where it is for a person
+to decide about.
+
+**To have one cut anyway** (only when the eight pictures really are where the
+cut step looks for them, because the places it cuts do not change with this
+setting): on the machine that cuts, add
+`"collage_expected_size": "<width>x<height>"` to the `watcher` section of
+`~/.mousereach/config.json`, restart its watcher, and, if the recording has used
+up its retries, press **Retry a collage...** in Watcher Control (or run
+`mousereach-watch-reprocess --collage "<recording file name>"`). Take the setting
+out again afterwards: while it is there, recordings of the normal size are held.
+
 ## Recordings sent from a recording PC
 
 A recording PC that sends recordings to the shared drive (see

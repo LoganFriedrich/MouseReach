@@ -1022,6 +1022,12 @@ again, while any pipeline work can be done later. There are two ways to keep
 this PC from working while you film. On a PC that records, set up the first
 one.
 
+**The size the recording program records at.** A recording of several cameras
+must be **1920 x 1080**: set both the base (canvas) size and the output size of
+your recording program to that (in OBS: **Settings > Video**). A recording of any
+other size is not cut; see [docs/RECORDING_ISSUES.md](docs/RECORDING_ISSUES.md),
+"The frame size of a recording".
+
 **A. Let the PC pause itself whenever the recording program is open (set up once)**
 
 1. Open your recording program. Then open Task Manager (press

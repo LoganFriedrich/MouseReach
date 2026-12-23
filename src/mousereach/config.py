@@ -1311,6 +1311,9 @@ class WatcherConfig:
         self.recording_min_frames: int = int(_num(cfg.get('recording_min_frames'), 3000, 0))
         self.recording_min_kb_per_second: float = _num(
             cfg.get('recording_min_kb_per_second'), 5.0, 0.0)
+        # The frame size a multi-animal recording must have to be cut, as
+        # "WIDTHxHEIGHT"; unset = CropSettings (watcher/recording_size.py).
+        self.collage_expected_size = cfg.get('collage_expected_size')
         # The longest the processing node's review return goes without looking
         # at a bundle in full (seconds; 0 = every bundle on every return scan,
         # as before). WHY: looking at every bundle of a queue of thousands on
@@ -1393,6 +1396,8 @@ class WatcherConfig:
                              ('recording_min_kb_per_second', 5.0)):
             if getattr(self, key) != default:
                 d[key] = getattr(self, key)
+        if self.collage_expected_size:
+            d['collage_expected_size'] = self.collage_expected_size
         # Only when changed from the default, like the sender's settings.
         if self.review_return_sweep_seconds != DEFAULT_REVIEW_RETURN_SWEEP_SECONDS:
             d['review_return_sweep_seconds'] = self.review_return_sweep_seconds

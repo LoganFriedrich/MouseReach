@@ -5816,6 +5816,13 @@ class DLCOrchestrator(BaseOrchestrator):
         if self._set_aside_if_recording_issue(collage_filename, collage_data):
             return True
 
+        # A recording of the wrong frame size would be cut in the wrong places:
+        # not cut, not moved (watcher/recording_size.py).
+        from mousereach.watcher import recording_size
+        held = recording_size.intake_check(self, collage_filename, collage_data)
+        if held is not None:
+            return held
+
         # A collage whose children are ALL finished or held needs no crop.
         # Asked before cropping because the children's ids follow from the
         # collage name; a node with a fresh or partial database would otherwise
