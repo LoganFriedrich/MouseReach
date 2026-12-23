@@ -353,8 +353,9 @@ def test_a_view_the_camera_does_not_have_leaves_an_empty_strip():
     assert (new["top"], new["left"], new["right"]) == (0, 650, 417)
     assert (new["scale_x"], new["scale_y"]) == (0.5628, 0.5630)
     assert new["bottom"] in (159, 160)           # 120 + 22 / 0.5630, a whole pixel
-    # Drawn from pos_y down to exactly the tile's lower edge.
-    assert abs(new["pos_y"] + (1080 - new["bottom"]) * new["scale_y"] - 540) < 0.01
+    # Drawn from pos_y down to the tile's lower edge; positions go by half pixels.
+    assert abs(new["pos_y"] + (1080 - new["bottom"]) * new["scale_y"] - 540) <= 0.25
+    assert new["pos_y"] * 2 == int(new["pos_y"] * 2)
     assert abs(new["pos_y"] - 22) <= 0.5 and new["pos_x"] == 0
 
     said = ba.describe([result], {1: source})[0].says

@@ -774,7 +774,8 @@ def propose(result: BoxResult, source: Source, box_rect: Tuple[int, int, int, in
         "keep": False,
         "new": {"left": left, "top": top, "right": right, "bottom": bottom,
                 "scale_x": round(new_sx, 5), "scale_y": round(new_sy, 5),
-                "pos_x": round(bx + off_x, 2), "pos_y": round(by + off_y, 2)},
+                # The recording program keeps positions to half a pixel.
+                "pos_x": round(2 * (bx + off_x)) / 2.0, "pos_y": round(2 * (by + off_y)) / 2.0},
         # The empty strips the new values leave in the tile, in tile pixels.
         "empty": pads,
         # The same, as what a move of the camera would have to do instead
