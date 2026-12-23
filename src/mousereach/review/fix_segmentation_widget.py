@@ -55,7 +55,9 @@ import numpy as np
 from .hand_cuts import (invalidate_stale_downstream, mark_as_hand_cuts,  # noqa: E402
                         commit_hand_cuts, HandCutsNotSaved, BOUNDARY_CALLS_KEY,
                         finished_cuts,
-                        release_after_hand_cuts, asked_again_note)
+                        release_after_hand_cuts, asked_again_note,
+                        save_fixer_cuts, AnswersNotMarked, is_uncut_bundle,
+                        find_pose_file, DOUBLED_CUT_FRAMES)
 
 
 from qtpy.QtCore import Qt
@@ -83,11 +85,6 @@ from .keyboard import keep_typing_in_panel, review_keys_on_layer
 # It only marks proposals: a person may set two cuts this close (the tray can be
 # moved twice in a row), so it never refuses a person's cut.
 SAME_BOUNDARY_FRAMES = 30
-
-# Two cuts this close or closer are nearly always one tray move marked twice,
-# and the extra one hides a missing cut elsewhere in the count of 21. Saving
-# asks about them; it does not refuse.
-DOUBLED_CUT_FRAMES = 5
 
 
 def read_segmentation(path: Path) -> dict:
@@ -796,19 +793,8 @@ after a save that releases).
 
     @staticmethod
     def _uncut_bundle(bundle: Path) -> bool:
-        """A queue folder that is a video sent here with no segments file: a
-        Pillar tray (Easy and Flat are never segmented; Clear releases them),
-        with a routing record or review manifest saying a route put it here,
-        and not a hidden folder or a leftover kept for a person."""
-        from mousereach.config import is_outcome_free_tray
-        from mousereach.watcher.review_routing import LEFT_NOTE
-        stem = bundle.name
-        if stem.startswith(".") or is_outcome_free_tray(stem):
-            return False
-        if (bundle / LEFT_NOTE).exists():
-            return False
-        return any((bundle / n).is_file() for n in (
-            "%s_routing.json" % stem, "%s_manifest.json" % stem, "manifest.json"))
+        """hand_cuts.is_uncut_bundle: sent here with no segments file."""
+        return is_uncut_bundle(bundle)
 
     def _load_queue(self):
         """Videos that cannot leave the queue until a person sets or confirms
@@ -1457,18 +1443,7 @@ after a save that releases).
         import numpy as np
         try:
             import pandas as pd
-            pose = next(iter(bundle.glob("%sDLC*.h5" % stem)), None)
-            if pose is None:
-                try:
-                    man = json.loads(
-                        (bundle / ("%s_manifest.json" % stem)).read_text())
-                    cand = man.get("canonical_dlc_h5_path")
-                    if cand and Path(cand).is_file():
-                        pose = Path(cand)
-                except Exception:
-                    pass
-            if pose is None:
-                pose = next(iter(mp4.parent.glob("%sDLC*.h5" % stem)), None)
+            pose = find_pose_file(bundle, stem, mp4.parent)
             if pose is None:
                 _say(self, "No pose file found: no tracking points.",
                      "No DLC pose file found -- video loads without tracking "
@@ -1886,9 +1861,6 @@ after a save that releases).
                                 "%s\n\nNothing was saved." % e)
             _say_edit(self, "Not saved: %d of %d boundaries." % (len(cuts), FULL_BOUNDARIES))
             return
-        placed = bool((problem or {}).get("pellets"))
-        unusable = list(problem.get("unusable_pellets") or []) if placed else []
-        placeholders = list(problem.get("placeholders") or []) if placed else []
 
         uncut = not Path(self.seg_path).is_file()
         # A first segments file takes the video's length from its pose file,
@@ -1904,73 +1876,26 @@ after a save that releases).
                                 "known. Nothing was saved.")
             return
 
-        archive = (Path(self.seg_path).parents[3] / "_archived"
-                   / ("segmentation_before_human_fix_%s"
-                      % datetime.now().strftime("%Y%m%d_%H%M%S")))
-
-        # The fields every later step reads; boundary_source "human" keeps
-        # the segmenter from replacing the cuts on the re-run (hand_cuts says
-        # why each is there).
-        seg = mark_as_hand_cuts(
-            self.seg, to_write,
-            self.original_boundaries,
-            os.environ.get("USERNAME", os.environ.get("USER", "unknown")))
-        if uncut:
-            # The first segments file of a video the segmenter could not cut.
-            # fps: the segmenter's own default (it never reads the video's).
-            seg.update({"video_name": self.video_stem,
-                        "total_frames": length,
-                        "fps": 60.0,
-                        "candidates": [],
-                        "note": "No segmenter output: every cut set by hand."})
-            try:
-                from .release_cli import _routing_reason
-                why = _routing_reason(Path(self.seg_path).parent, self.video_stem)
-            except Exception:
-                why = ""
-            seg["needs_human_resolved"] = [why or "no segments file"]
-        # What the person did with every cut, keyed by frame
-        # (hand_cuts.BOUNDARY_CALLS_KEY): the proof, read by
-        # resegmented_since_entry and release_after_hand_cuts, that every
-        # boundary was explicitly accepted, moved or added. The older
-        # position-keyed "guided_walk" record of an earlier save describes
-        # other cuts; the archived copy keeps it.
-        seg[BOUNDARY_CALLS_KEY] = ([self._calls[f] for f in sorted(self._calls)
-                                    if f in self.boundaries]
-                                   + list(self._removed_calls))
-        seg.pop("guided_walk", None)
-        seg.pop(filming_problem.KEY, None)
-        if problem:
-            seg[filming_problem.KEY] = problem
-        seg[BOUNDARY_CALLS_KEY] += [
-            {"frame": b, "action": "added", "by": problem["by"], "at": problem["at"],
-             "note": "keeps the place of a pellet that was not filmed"}
-            for b in placeholders]
-
-        # Archive the original, then archive and remove every output computed
-        # from the old cuts (a boundary change makes them stale; a person's
-        # answers are not among them: they follow their frames), then replace the
-        # segments file in one step. Nothing is written when either of the
-        # first two cannot be done.
+        # The save itself is hand_cuts.save_fixer_cuts, which a save from a
+        # table (review/save_from_table.py) calls too.
+        calls = ([self._calls[f] for f in sorted(self._calls) if f in self.boundaries]
+                 + list(self._removed_calls))
         try:
-            removed = commit_hand_cuts(self.seg_path, self.video_stem, seg, archive)
+            removed, release_words = save_fixer_cuts(
+                self.seg_path, self.video_stem, self.seg, to_write,
+                self.original_boundaries, calls,
+                os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
+                problem=problem, length=length)
         except HandCutsNotSaved as e:
             QMessageBox.critical(self, ("Could not archive" if e.stage == "archive"
                                         else "Could not invalidate stale outputs"),
                                  str(e))
             return
-
-        if unusable:
-            # Before the release below: the re-run must find these answers.
-            try:
-                filming_problem.save_answers(
-                    Path(self.seg_path).parent, self.video_stem, seg, problem["kind"],
-                    unusable, problem.get("note", ""))
-            except Exception as e:
-                QMessageBox.critical(self, "Not released",
-                                     "The cuts are saved, but the pellets that cannot be used "
-                                     "could not be marked (%s). Press Save again." % e)
-                return
+        except AnswersNotMarked as e:
+            QMessageBox.critical(self, "Not released",
+                                 "The cuts are saved, but the pellets that cannot be used "
+                                 "could not be marked (%s). Press Save again." % e)
+            return
 
         n_added = len([b for b in self.boundaries if b not in self.original_boundaries])
         n_removed = len([b for b in self.original_boundaries if b not in self.boundaries])
@@ -1981,10 +1906,9 @@ after a save that releases).
                     "is next run."
                     % len(removed) if removed else ""))
 
-        # Release the bundle if this fix answers why it was queued
-        # (hand_cuts.release_after_hand_cuts gates it on the routing reason).
-        saved += release_after_hand_cuts(Path(self.seg_path).parent,
-                                         self.video_stem)
+        # Whether the video was released (hand_cuts.release_after_hand_cuts
+        # gates it on the routing reason).
+        saved += release_words
         # One short line on the panel -- did the video leave the queue (the
         # clear marker is there) or not; what the save did, and how the video
         # gets back into the pipeline, is its tooltip and sits behind the "?".

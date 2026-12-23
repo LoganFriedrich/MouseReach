@@ -805,6 +805,64 @@ options:
               (every segment answered). Without this flag, list only.
 ```
 
+## Save review work (segment cuts) for many videos from a table
+
+### `mousereach-save-from-table`
+
+```
+usage: mousereach-save-from-table cuts [-h] --answered-by LABEL
+                                       [--video VIDEO [VIDEO ...]] [--dry-run]
+                                       [--replace-own] [--queue-dir QUEUE_DIR]
+                                       table
+
+Save segment cuts for many videos from a table, as the segmentation fixer
+(mousereach-fix-segmentation) saves them one video at a time.
+
+TABLE (CSV; in Excel use Save As "CSV"), one row per boundary:
+    video,boundary,frame
+    20250101_ABC0101_P1,1,212
+    20250101_ABC0101_P1,2,2015
+    ...  (boundaries 1 to 21 for each video)
+or one row per video:  video,frame1,frame2,...,frame21
+A boundary is the frame where the wall is on the slit middle.
+
+A video is refused, with the reason, and the others are still saved, when:
+it is not in the re-segmentation queue; it does not have 21 boundaries; the
+frames are not in increasing order, are (almost) doubled or lie outside the
+video; a person has saved its cuts since it was sent there; it moves a
+boundary a person has already answered; a review window has it open; or it has
+a filming problem (use the fixer for that).
+
+SAVING CHANGES, for each video, exactly what the fixer changes: the segments
+file is replaced (the old one is archived), reaches, outcomes, assignments and
+features computed from the old cuts are archived and removed, and the video is
+released from the queue when it was sent there for its cuts. People's review
+answers are kept. Videos not named, and refused videos, are left alone.
+
+example:
+    mousereach-save-from-table cuts cuts.csv --answered-by "my name" --dry-run
+    mousereach-save-from-table cuts cuts.csv --answered-by "my name"
+
+positional arguments:
+  table                 the CSV table (see above)
+
+options:
+  -h, --help            show this help message and exit
+  --answered-by LABEL   who these answers are from; stored with them
+                        (required)
+  --video VIDEO [VIDEO ...]
+                        only these videos of the table (default: every video
+                        in it)
+  --dry-run             check and print per video and segment what would be
+                        saved; write nothing
+  --replace-own         also replace cuts or boundary answers that were saved
+                        under this same --answered-by label, on a video still
+                        waiting in the queue. Another person's are never
+                        replaced.
+  --queue-dir QUEUE_DIR
+                        the queue folder (default: the re-segmentation queue)
+```
+
 ## Pipeline census: total workload, per-stage breakdown, pace and ETA (headless JSON)
 
 ### `mousereach-census`

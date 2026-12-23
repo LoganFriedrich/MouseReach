@@ -88,6 +88,9 @@ or "Run chosen videos..." there (just the one you pick).
   segment-by-segment. Use for boundary/numbering problems. Saving now
   releases the video by itself IF it was routed here for segmentation;
   otherwise the status bar says why it stays.
+* Save cuts from a table... -- the same save as Open Re-segmentation, for
+  many videos at once: choose the CSV table of boundary frames, check it
+  (nothing is written), then save the ticked videos.
 * Release finished videos -- one button that removes every FINISHED
   video from the re-segmentation queue and sends it back through the
   pipeline: a video whose cuts were set or confirmed since it arrived AND
@@ -164,6 +167,12 @@ Each tool opens in its own window and has its own ? guide.
         )
         sbtn.clicked.connect(self._open_reseg)
         dl.addWidget(sbtn)
+        cbtn = QPushButton("Save cuts from a table...")
+        cbtn.setToolTip(
+            "Save the boundary frames of many re-segmentation videos from a CSV "
+            "table, checked first, through the same save as Re-segmentation.")
+        cbtn.clicked.connect(self._save_cuts_table)
+        dl.addWidget(cbtn)
 
         # Release panel. The target user has no computing background -- the
         # GUI is the product, and a button's label must state its effect
@@ -478,6 +487,10 @@ Each tool opens in its own window and has its own ? guide.
             show_error(f"Could not open Re-segmentation: {e}")
             logger.exception("open re-segmentation failed")
         self._refresh_counts()
+
+    def _save_cuts_table(self):
+        from mousereach.review.save_from_table_dialog import cuts_dialog
+        cuts_dialog(self, on_saved=self._refresh_counts).exec_()
 
     def _open_queue(self, queue_root, triage_only, deep_review, title):
         if not queue_root or not Path(queue_root).exists():

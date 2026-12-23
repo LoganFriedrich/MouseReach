@@ -1279,6 +1279,34 @@ Nothing routes videos here on the strength of `needs_human` alone. That routing 
 
 A video the tray-chain segmenter left to a person arrives with the cuts it placed (the guided walk's proposals) and a record of each (`boundary_decisions`): the question's tooltip says for each cut whether the segmenter decided it (and how) or left it to the person, a small line under the answer buttons says `The segmenter left this cut to you` where it did, the segment table (under **More**) marks the segments whose first cut it left to the person, and the full reason (the tooltip of the "Here because" line, and the **?** help) says how many cuts are marked, which pellets have no cut and that the tray stopped early (`review/resegmented.py: boundary_marks, boundary_note, segmenter_summary`). Every cut is still walked; the save refuses until each one is accepted, moved or removed.
 
+## Saving cuts for many videos from a table
+
+For cuts that are already written down: the Review Queues tab's **Save cuts
+from a table...** button, or `mousereach-save-from-table cuts`. Both call the
+same function, which saves each video through the Segmentation Fixer's own save,
+so the result is what the fixer would have written.
+
+The table is a CSV file (in Excel: Save As "CSV"), one row per boundary with the
+columns `video`, `boundary` (1 to 21) and `frame`; or one row per video, the
+video followed by its 21 frames. A boundary is the frame where the wall is on
+the slit middle.
+
+In the window: choose the table, type who the answers are from (required), press
+**Check the table**. Nothing is written; each video and segment is listed, with
+what would be refused and why. Untick any video you want left out, then press
+**Save the ticked videos**. On the command line, `--dry-run` is the check and
+`--video` picks videos.
+
+A video is refused, and the others still saved, when it is not in the
+re-segmentation queue, does not have 21 boundaries, has frames out of order,
+doubled or outside the video, has cuts a person saved since it arrived, would
+move a boundary a person already answered, is open in a review window, or has a
+filming problem (use the fixer). "Replace own" (`--replace-own`) allows
+replacing what was saved under the same name, while the video is still in the
+queue.
+
+---
+
 ## Ground Truth Tool
 
 `GroundTruthWidget(review_mode=False)` — `mousereach-gt` and `mousereach-unified-review`, both to `ground_truth_widget.py:3018`.
