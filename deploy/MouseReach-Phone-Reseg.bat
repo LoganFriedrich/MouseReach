@@ -16,6 +16,9 @@ REM ============================================================
 
 title MouseReach Phone Re-seg
 
+REM An environment kept in the envs folder two levels above the tool's folder is
+REM used by its full path: conda does not find such a folder by name.
+if not defined MOUSEREACH_ENV if exist "%~dp0..\..\..\envs\mousereach\python.exe" for %%E in ("%~dp0..\..\..\envs\mousereach") do set "MOUSEREACH_ENV=%%~fE"
 if not defined MOUSEREACH_ENV set "MOUSEREACH_ENV=mousereach"
 
 REM --- Find conda: on PATH, else a usual install folder ---
