@@ -2,15 +2,19 @@
 picture zoomed and aimed alike?
 
 The window way of ``mousereach-check-box-alignment``: both call
-video_prep/box_alignment.check and show its report. It only reads; the new
-crop and scale it shows are typed into the recording program by a person.
-Opened from the cropping window.
+video_prep/box_alignment.check_all and show its report: the alignment of each
+box and whether each box shows its own camera (box_identity.py). It changes
+nothing in the recording program; the new crop and scale it shows are typed in
+there by a person. Its one writing button saves the reference marks of the box
+identity check in this user's MouseReach settings folder. Opened from the
+cropping window.
 """
 from __future__ import annotations
 
 from qtpy.QtGui import QFont
 from qtpy.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
+    QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
+    QVBoxLayout,
 )
 
 from mousereach.video_prep import box_alignment
@@ -21,7 +25,9 @@ INTRO = (
     "recording program at full size (OBS: right-click the preview, Screenshot), with "
     "the trays in and nothing covering the coloured squares. A screenshot of the "
     "program's window does not work. Add the program's scene file to also get the new "
-    "crop and scale for each box that is off. Nothing is changed.")
+    "crop and scale for each box that is off. Nothing is changed. It also says whether "
+    "each box shows its own camera, by comparing the mark above each square with "
+    "reference marks saved on a day the boxes were known to be in order.")
 
 
 class AlignmentDialog(QDialog):
@@ -51,6 +57,14 @@ class AlignmentDialog(QDialog):
         self.check_btn.setEnabled(False)
         self.check_btn.clicked.connect(self.run_check)
         row.addWidget(self.check_btn)
+        self.save_btn = QPushButton("Save marks as reference...")
+        self.save_btn.setToolTip(
+            "Only with the boxes known to be in order: saves the mark above each square "
+            "of the first still as that box's reference. Boxes that are off target are "
+            "not saved. Older references are kept.")
+        self.save_btn.setEnabled(False)
+        self.save_btn.clicked.connect(self._ask_save)
+        row.addWidget(self.save_btn)
 
         self.chosen = QLabel("No still chosen")
         self.chosen.setWordWrap(True)
@@ -67,6 +81,7 @@ class AlignmentDialog(QDialog):
         self.pictures = [str(p) for p in pictures]
         self.scene = str(scene) if scene else None
         self.check_btn.setEnabled(bool(self.pictures))
+        self.save_btn.setEnabled(bool(self.pictures))
         self.chosen.setText("%d still(s); scene file: %s" % (
             len(self.pictures), self.scene or "none (no new values will be shown)")
             if self.pictures else "No still chosen")
@@ -86,8 +101,28 @@ class AlignmentDialog(QDialog):
 
     def run_check(self):
         try:
-            pc, results = box_alignment.check(self.pictures, "auto", self.scene)
+            pc, results, identity = box_alignment.check_all(
+                self.pictures, "auto", self.scene)
         except box_alignment.InputError as e:
             self.report.setPlainText("Cannot check: %s" % e)
             return
-        self.report.setPlainText(box_alignment.table(pc, results))
+        self.report.setPlainText(box_alignment.full_report(pc, results, identity))
+
+    def _ask_save(self):
+        answer = QMessageBox.question(
+            self, "Save marks as reference",
+            "Is every camera in its own box right now?\n\nThe mark above each square of "
+            "the first still becomes that box's reference: later checks say \"wrong "
+            "camera\" when a box no longer looks like it.")
+        if answer == QMessageBox.Yes:
+            self.save_references()
+
+    def save_references(self):
+        try:
+            pc, results, lines = box_alignment.save_references(self.pictures, "auto")
+        except box_alignment.InputError as e:
+            self.report.setPlainText("Cannot save: %s" % e)
+            return
+        self.report.setPlainText(
+            box_alignment.table(pc, results)
+            + "\n\nReference marks for the box identity check:\n" + "\n".join(lines))

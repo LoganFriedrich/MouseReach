@@ -399,28 +399,43 @@ examples:
 ```
 usage: mousereach-check-box-alignment [-h] [--pc PC] [--scene JSON]
                                       [--targets JSON] [--json]
+                                      [--no-identity] [--save-references]
+                                      [--force] [--references FOLDER]
                                       PICTURE [PICTURE ...]
 
-Check that each of the eight cameras of the recording picture is zoomed and aimed alike, from the coloured reference square and the tray in each box, and say what to change in the recording program or on the camera.
+Check that each of the eight cameras of the recording picture is zoomed and aimed alike, from the coloured reference square and the tray in each box, and say what to change in the recording program or on the camera. Also check that each box shows its own camera, by comparing the mark above each square with saved reference marks.
 
 positional arguments:
-  PICTURE         one or more full-size frames of the recording picture (or
-                  exactly eight 480x540 box pictures, in box order)
+  PICTURE              one or more full-size frames of the recording picture
+                       (or exactly eight 480x540 box pictures, in box order)
 
 options:
-  -h, --help      show this help message and exit
-  --pc PC         which recording PC the picture is from. Only matters when
-                  the targets file has targets of their own for some PC (the
-                  shipped one has a single target for every box). Default
-                  'auto': from this computer's name, through the lab setting
-                  "box_alignment": {"hosts": {"<computer name>": "<PC name>"}}
-  --scene JSON    the recording program's scene collection file (OBS:
-                  <settings folder>/basic/scenes/<name>.json). Read only. With
-                  it, the new scale and crop of each box that is off are
-                  printed
-  --targets JSON  a targets file to use instead of the lab's or the one
-                  shipped with MouseReach
-  --json          print the result as JSON instead of the table
+  -h, --help           show this help message and exit
+  --pc PC              which recording PC the picture is from. Only matters
+                       when the targets file has targets of their own for some
+                       PC (the shipped one has a single target for every box).
+                       Default 'auto': from this computer's name, through the
+                       lab setting "box_alignment": {"hosts": {"<computer
+                       name>": "<PC name>"}}
+  --scene JSON         the recording program's scene collection file (OBS:
+                       <settings folder>/basic/scenes/<name>.json). Read only.
+                       With it, the crop, scale and position to set are
+                       printed for every box. The program writes this file
+                       when a setting changes or it closes: use the file as it
+                       is now
+  --targets JSON       a targets file to use instead of the lab's or the one
+                       shipped with MouseReach
+  --json               print the result as JSON instead of the table
+  --no-identity        leave out the box identity part (is each camera in its
+                       own box)
+  --save-references    save the mark above each square of the (first) picture
+                       as that box's reference for the box identity part,
+                       instead of checking it. Only with the boxes known to be
+                       in order. A box that is off target is not saved
+  --force              with --save-references: also save boxes that are off
+                       target
+  --references FOLDER  keep or look for the reference marks in this folder
+                       instead of this user's MouseReach settings folder
 
 what it needs:
   A picture of the whole recording picture at its full size (1920x1080). On the recording
@@ -434,24 +449,42 @@ what it needs:
   key: that is scaled, and is refused when its size differs.
 
 what it says per box:
-  on target | fix in the recording program (with --scene: the new crop and scale) |
-  CAMERA MUST BE MOVED (the camera's own picture ends before the wanted view, so no
-  crop can do it; it says how far the apparatus must come in which direction; tilt
-  the camera, take a new still, run again until it says "fix in the recording
-  program") | square not found (covered, washed out, out of view).
+  on target | fix in the recording program (with --scene: the crop, scale and
+  position to set, listed for all eight boxes, "keep" where nothing changes) |
+  fix in the recording program, leaving N px at the top EMPTY (the camera's own
+  picture ends before the wanted view: the picture is drawn N px lower in its box
+  and cropped so that it still ends at the box's lower edge; the strip above stays
+  black, the crosshair is on target, the scale is not touched) |
+  CAMERA MUST BE MOVED (only when that strip would be wider than 60 px) |
+  square not found (covered, washed out, out of view).
+
+box identity (the second part of the report; --no-identity leaves it out):
+  Is each camera in its own box? Cameras of one make can be handed to the wrong
+  source after a restart or a re-plug. The handwritten mark on the strip above each
+  square is too blurred to read, so the strip is compared with a saved picture of
+  it. Save those ONCE, on a day the boxes are known to be in order and on target:
+      mousereach-check-box-alignment still.png --save-references
+  (again after a mark is redrawn or a camera is set anew; older ones are kept).
+  Per box it then says: is box N (margin M) | LOOKS LIKE BOX K - WRONG CAMERA? |
+  cannot confirm. It never guesses: without a clear margin it says "cannot confirm",
+  which is not a wrong camera, only no proof of the right one.
 
 what it changes:
-  Nothing. It reads the picture(s), the targets file and, when given, the recording
-  program's scene collection (the OBS .json), and prints. The new scale and crop are
-  for a person to type into the recording program.
+  Nothing in the recording program. It reads the picture(s), the targets file and,
+  when given, the recording program's scene collection (the OBS .json), and prints.
+  The new scale and crop are for a person to type into the recording program. Only
+  --save-references writes: small pictures of the strips, in a dated folder under
+  this user's MouseReach settings folder (box_identity/<PC>/), or under --references.
 
-exit code: 0 when every box is on target, 1 when any is off or not found, 2 when the
-input cannot be used.
+exit code: 0 when every box is on target and no box shows a wrong camera, 1 when any
+box is off or not found or shows a WRONG CAMERA ("cannot confirm" alone does not make
+it 1), 2 when the input cannot be used.
 
 examples:
   mousereach-check-box-alignment still.png
   mousereach-check-box-alignment still1.png still2.png --scene "Multi.json"
   mousereach-check-box-alignment still.png --pc PC2 --json
+  mousereach-check-box-alignment still.png --save-references
 ```
 
 ### `mousereach-convert`

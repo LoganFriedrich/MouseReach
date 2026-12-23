@@ -11,6 +11,7 @@ import pytest
 cv2 = pytest.importorskip("cv2")
 
 from mousereach.video_prep import box_alignment as ba
+from mousereach.video_prep import box_identity
 
 PINK = (150, 60, 235)        # BGR
 RED = (70, 70, 225)
@@ -23,9 +24,11 @@ TARGETS = {"target": {"x": 84, "y": 452, "pitch": 39.5, "pitch_mm": 10.0, "width
 
 
 @pytest.fixture(autouse=True)
-def no_lab_settings(monkeypatch):
-    """No test reads this machine's or the lab's settings."""
+def no_lab_settings(monkeypatch, tmp_path):
+    """No test reads this machine's or the lab's settings, or this user's saved
+    reference marks."""
     monkeypatch.setattr(ba, "_lab", lambda: {})
+    monkeypatch.setattr(box_identity, "store_root", lambda: tmp_path / "no_marks")
 
 
 def draw(shape=(540, 480), x=84.0, y=452.0, width=49.0, pitch=39.5, colour=PINK,
@@ -336,25 +339,65 @@ def test_the_new_values_put_the_box_on_target(scale, crop, cam_width):
     assert abs(after.dx) <= 3 and abs(after.dy) <= 3 and abs(after.d_pitch) <= 0.6
 
 
-def test_a_view_the_camera_does_not_have_means_the_camera_must_be_moved():
+def test_a_view_the_camera_does_not_have_leaves_an_empty_strip():
     """The top crop is already 0 and the apparatus sits too high: no crop can
-    bring it down. The line says so, and the numbers keep the tile filled."""
+    bring it down. The picture is drawn lower in its tile instead, cropped so
+    that it still ends at the tile's lower edge; the scale is not touched."""
     square = ba.Square(True, 49, 45, 84.0, 430.0, True, pitch=39.5)
     result = ba.compare([square], TARGETS, "any")[0]
     source = ba.Source("cam", 0.5628, 0.5630, 0.0, 0.0, 650, 0, 418, 120)
     proposal = ba.propose(result, source, ba.tile_boxes()[0])
-    assert "22 px lower" in proposal["camera_must_move"]
     new = proposal["new"]
-    assert new["top"] == 0 and new["bottom"] >= 0
-    assert round(new["scale_y"] * (1080 - new["top"] - new["bottom"]), 1) == 540
+    assert proposal["empty"] == {"top": 22} and not proposal["camera_must_move"]
+    assert "22 px lower" in proposal["camera_move"]
+    assert (new["top"], new["left"], new["right"]) == (0, 650, 417)
+    assert (new["scale_x"], new["scale_y"]) == (0.5628, 0.5630)
+    assert new["bottom"] in (159, 160)           # 120 + 22 / 0.5630, a whole pixel
+    # Drawn from pos_y down to exactly the tile's lower edge.
+    assert abs(new["pos_y"] + (1080 - new["bottom"]) * new["scale_y"] - 540) < 0.01
+    assert abs(new["pos_y"] - 22) <= 0.5 and new["pos_x"] == 0
 
     said = ba.describe([result], {1: source})[0].says
-    assert "CAMERA MUST BE MOVED" in said and "22 px lower" in said and "6 mm" in said
-    # Reachable by crop: said as a fix in the recording program.
+    assert said.startswith("Box 1: fix in the recording program, leaving 22 px at the top "
+                           "EMPTY")
+    assert "22 px lower" in said and "6 mm" in said and "CAMERA MUST" not in said
+    assert "(empty: 22 px at the top)" in ba.table("any", [result])
+    # Reachable by crop: said as a plain fix in the recording program.
     square = ba.Square(True, 49, 45, 84.0, 470.0, True, pitch=39.5)
     result = ba.compare([square], TARGETS, "any")[0]
     said = ba.describe([result], {1: source})[0].says
-    assert said.startswith("Box 1: fix in the recording program") and "18 px up" in said
+    assert said.startswith("Box 1: fix in the recording program (new") and "18 px up" in said
+    # Too far for a strip to be an answer.
+    square = ba.Square(True, 49, 45, 84.0, 350.0, True, pitch=39.5)
+    result = ba.compare([square], TARGETS, "any")[0]
+    said = ba.describe([result], {1: source})[0].says
+    assert "CAMERA MUST BE MOVED" in said and "102 px lower" in said
+
+
+@pytest.mark.parametrize("cam_y,side", [(700, "top"), (1010, "bottom")])
+def test_the_values_with_an_empty_strip_put_the_box_on_target(cam_y, side):
+    """End to end on a drawn camera whose picture ends before the wanted view."""
+    scale, cam_width = 0.57, 49 / 0.57
+    camera = draw(shape=(1080, 1920), x=820, y=cam_y, width=cam_width,
+                  pitch=39.5 / 0.57, label=False)
+    box = ba.tile_boxes()[5]
+    crop = (673, 0, 405, 133) if side == "top" else (673, 133, 405, 0)
+    now = dict(zip(("left", "top", "right", "bottom"), crop), scale_x=scale, scale_y=scale,
+               pos_x=float(box[0]), pos_y=float(box[1]))
+    source = ba.Source("cam", scale, scale, now["pos_x"], now["pos_y"], *crop)
+    first = ba.compare([ba.measure_tile(shown(camera, now, box))], TARGETS, "any")[0]
+    assert first.status == ba.OFF_TARGET and first.zoom_ok
+    proposal = ba.propose(first, source, box)
+    new = proposal["new"]
+    assert list(proposal["empty"]) == [side] and 20 < proposal["empty"][side] <= ba.MAX_EMPTY
+    assert (new["scale_x"], new["scale_y"]) == (scale, scale)
+    tile = shown(camera, new, box)
+    strip = tile[:proposal["empty"][side] - 1] if side == "top" else \
+        tile[-(proposal["empty"][side] - 1):]
+    assert not strip.any()                       # the strip is empty (black)
+    after = ba.compare([ba.measure_tile(tile)], TARGETS, "any")[0]
+    assert after.status == ba.ON_TARGET, (after.dx, after.dy, after.d_pitch)
+    assert abs(after.dx) <= 3 and abs(after.dy) <= 3
 
 
 def test_a_source_the_tool_cannot_reason_about_gets_no_numbers():
@@ -432,7 +475,8 @@ def test_the_window_shows_the_same_report(tmp_path):
     dialog.run_check()
     app.processEvents()
     text = dialog.report.toPlainText()
-    assert text == ba.table(*ba.check([frame]))
+    assert text == ba.full_report(*ba.check_all([frame]))
+    assert text.startswith(ba.table(*ba.check([frame])))
     assert "Box 8: move view 36 px left" in text
     dialog.set_inputs([str(tmp_path / "none.png")])
     dialog.run_check()

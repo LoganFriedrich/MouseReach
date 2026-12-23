@@ -103,6 +103,9 @@ PITCH_RANGE = (0.55, 1.15)
 # The repeat must be this clear (autocorrelation at the pitch, 0-1): a tray
 # that is out, covered or moving gives no pitch, and the square's width is used.
 MIN_PITCH_CLEAR = 0.4
+# The widest empty strip, in pixels of the box's picture, still offered as the
+# answer when the camera's own picture ends before the wanted view.
+MAX_EMPTY = 60
 
 ON_TARGET = "on target"
 OFF_TARGET = "off target"
@@ -429,18 +432,27 @@ def read_pictures(paths: Sequence) -> list:
     return out
 
 
-def measure_paths(paths: Sequence) -> List[Square]:
-    """Box 1-8 from picture files: recording pictures (each the full size), or
-    exactly eight tile pictures in box order."""
+def read_frames(paths: Sequence) -> List[list]:
+    """The picture files as frames, each a list of the eight box pictures: from
+    recording pictures (each the full size), or from exactly eight box pictures
+    in box order (one frame)."""
     pictures = read_pictures(paths)
-    full = frame_size()
     tile = tile_boxes()[0][2:]
     sizes = {(p.shape[1], p.shape[0]) for p in pictures}
     if len(pictures) == len(tile_boxes()) and sizes == {tile}:
-        return [measure_tile(p) for p in pictures]
-    if sizes != {full}:
-        split_frame(next(p for p in pictures if (p.shape[1], p.shape[0]) != full))
-    return measure_frames(pictures)
+        return [list(pictures)]
+    return [split_frame(p) for p in pictures]
+
+
+def measure_tiles(frames: Sequence[Sequence]) -> List[Square]:
+    """Box 1-8 from frames already split into box pictures (read_frames)."""
+    per_frame = [[measure_tile(tile) for tile in tiles] for tiles in frames]
+    return [combine([one[box] for one in per_frame]) for box in range(len(tile_boxes()))]
+
+
+def measure_paths(paths: Sequence) -> List[Square]:
+    """Box 1-8 from picture files (see read_frames)."""
+    return measure_tiles(read_frames(paths))
 
 
 # =============================================================================
@@ -698,6 +710,12 @@ def _words(result: BoxResult) -> str:
     return ", ".join(parts)
 
 
+def _current(source: Source) -> dict:
+    return {"scale_x": round(source.scale_x, 5), "scale_y": round(source.scale_y, 5),
+            "left": source.left, "top": source.top, "right": source.right,
+            "bottom": source.bottom, "pos_x": source.pos_x, "pos_y": source.pos_y}
+
+
 def propose(result: BoxResult, source: Source, box_rect: Tuple[int, int, int, int]) -> dict:
     """The scale and crop that put the box on target, from the source's current
     ones. Zoom is corrected only when it is out of tolerance (chasing a
@@ -719,28 +737,51 @@ def propose(result: BoxResult, source: Source, box_rect: Tuple[int, int, int, in
     scale_x, scale_y = source.scale_x * zoom, source.scale_y * zoom
     view_w, view_h = bw / scale_x, bh / scale_y     # camera pixels the tile shows
     want_left, want_top = cam_x - t.x / scale_x, cam_y - t.y / scale_y
-    # The view cannot go past the camera's picture: it is pushed back inside
-    # (the tile stays filled, undistorted) and what is then missing is said.
-    left = min(max(want_left, 0.0), max(cam_w - view_w, 0.0))
-    top = min(max(want_top, 0.0), max(cam_h - view_h, 0.0))
-    new = {"left": int(round(left)), "top": int(round(top)),
-           "right": max(0, int(round(cam_w - left - view_w))),
-           "bottom": max(0, int(round(cam_h - top - view_h)))}
+    # Where the wanted view goes past the camera's picture there is nothing to
+    # show: that side is not cropped, the picture is drawn further inside the
+    # tile and the tile keeps an EMPTY STRIP there. The crosshair still lands
+    # on target and the scale is not touched.
+    def axis(want, view, cam, scale, size, target_at, cam_at):
+        low, high = int(round(max(want, 0.0))), int(round(max(cam - want - view, 0.0)))
+        pad_low = max(-want, 0.0) * scale
+        pad_high = max(want + view - cam, 0.0) * scale
+        drawn = (cam - low - high) * scale
+        if pad_low < 0.5 and pad_high < 0.5:
+            # Margins are whole pixels: the scale that then fills the tile exactly.
+            return low, high, size / float(cam - low - high), 0.0, 0.0, 0.0
+        if pad_low >= 0.5 and pad_high < 0.5:
+            offset = size - drawn               # ends exactly at the tile's far edge
+        elif pad_high >= 0.5 and pad_low < 0.5:
+            offset = 0.0
+        else:
+            offset = target_at - cam_at * scale  # smaller than the tile: by the crosshair
+        return low, high, scale, offset, pad_low, pad_high
+
+    left, right, new_sx, off_x, pad_left, pad_right = axis(
+        want_left, view_w, cam_w, scale_x, bw, t.x, cam_x)
+    top, bottom, new_sy, off_y, pad_top, pad_bottom = axis(
+        want_top, view_h, cam_h, scale_y, bh, t.y, cam_y)
+    pads = {"top": pad_top, "bottom": pad_bottom, "left": pad_left, "right": pad_right}
+    pads = {side: int(round(px)) for side, px in pads.items() if px >= 0.5}
+    if pads:
+        # With a strip the picture is not sized to the tile any more: the scale
+        # stays what it is on both axes, so the picture is not distorted.
+        new_sx = new_sx if (pad_left >= 0.5 or pad_right >= 0.5) else scale_x
+        new_sy = new_sy if (pad_top >= 0.5 or pad_bottom >= 0.5) else scale_y
     out = {
         "source": source.name,
-        "current": {"scale_x": round(source.scale_x, 5), "scale_y": round(source.scale_y, 5),
-                    "left": source.left, "top": source.top, "right": source.right,
-                    "bottom": source.bottom, "pos_x": source.pos_x, "pos_y": source.pos_y},
-        # Margins are whole pixels: the scale that then fills the tile exactly.
-        "new": dict(new, scale_x=round(bw / float(cam_w - new["left"] - new["right"]), 5),
-                    scale_y=round(bh / float(cam_h - new["top"] - new["bottom"]), 5),
-                    pos_x=float(bx), pos_y=float(by)),
-        # What the new values leave undone, in tile pixels (+ = crosshair still
-        # right of / below target).
-        "left_over_x": round((want_left - left) * scale_x, 1),
-        "left_over_y": round((want_top - top) * scale_y, 1),
+        "current": _current(source),
+        "keep": False,
+        "new": {"left": left, "top": top, "right": right, "bottom": bottom,
+                "scale_x": round(new_sx, 5), "scale_y": round(new_sy, 5),
+                "pos_x": round(bx + off_x, 2), "pos_y": round(by + off_y, 2)},
+        # The empty strips the new values leave in the tile, in tile pixels.
+        "empty": pads,
+        # The same, as what a move of the camera would have to do instead
+        # (+ = the apparatus would have to come higher / further left).
+        "left_over_x": round(pad_right - pad_left, 1),
+        "left_over_y": round(pad_bottom - pad_top, 1),
     }
-    # What crop and zoom cannot do: the camera itself has to be moved.
     over_x, over_y = out["left_over_x"], out["left_over_y"]
     moves = []
     if abs(over_y) >= 1:
@@ -748,14 +789,17 @@ def propose(result: BoxResult, source: Source, box_rect: Tuple[int, int, int, in
     if abs(over_x) >= 1:
         moves.append("%d px further %s" % (round(abs(over_x)),
                                            "left" if over_x > 0 else "right"))
-    notes = []
-    if view_w > cam_w + 0.5 or view_h > cam_h + 0.5:
-        notes.append("at this zoom the camera's picture is smaller than the box's picture: "
-                     "the camera must come closer or be zoomed itself")
-    if moves:
-        notes.append("the apparatus must come %s in the picture" % " and ".join(moves))
-    out["camera_must_move"] = "; ".join(notes)
+    # Only a move of the camera would fill the tile; it is a note, not the answer.
+    out["camera_move"] = ("the apparatus would have to come %s in the picture"
+                          % " and ".join(moves)) if moves else ""
+    # An empty strip wider than MAX_EMPTY is no answer any more.
+    out["camera_must_move"] = out["camera_move"] if (
+        pads and max(pads.values()) > MAX_EMPTY) else ""
     return out
+
+
+def _strips(empty: dict) -> str:
+    return " and ".join("%d px at the %s" % (px, side) for side, px in empty.items())
 
 
 def _mm(result: BoxResult, pixels: float) -> str:
@@ -777,6 +821,14 @@ def describe(results: Sequence[BoxResult], scene: Optional[Dict[int, Source]] = 
             r.says = "Box %d: no target for this box in the targets file" % r.box
         elif r.status == ON_TARGET:
             r.says = "Box %d: on target" % r.box
+            source = (scene or {}).get(r.box)
+            if source is not None and not source.cannot:
+                # Nothing to change: its values as they are, so that the list
+                # of values to set is complete for all boxes.
+                now = _current(source)
+                r.proposal = {"source": source.name, "current": now, "new": dict(now),
+                              "keep": True, "empty": {}, "left_over_x": 0.0,
+                              "left_over_y": 0.0, "camera_move": "", "camera_must_move": ""}
         else:
             r.says = "Box %d: %s" % (r.box, _words(r))
             source = (scene or {}).get(r.box)
@@ -787,15 +839,23 @@ def describe(results: Sequence[BoxResult], scene: Optional[Dict[int, Source]] = 
             elif source is not None:
                 r.proposal = propose(r, source, boxes[r.box - 1])
                 need = r.proposal["camera_must_move"]
+                empty = r.proposal["empty"]
+                mm = _mm(r, max(abs(r.proposal["left_over_x"]),
+                                abs(r.proposal["left_over_y"])))
                 if need:
-                    # The camera's own picture does not reach: no setting of
-                    # the recording program can do it.
-                    mm = _mm(r, max(abs(r.proposal["left_over_x"]),
-                                    abs(r.proposal["left_over_y"])))
-                    r.says = ("Box %d: CAMERA MUST BE MOVED (crop cannot reach): %s%s. Tilt "
-                              "or shift the camera, take a new still and check again; the "
-                              "new values below go only as far as the picture does. [%s]"
-                              % (r.box, need, mm, _words(r)))
+                    # Too far for an empty strip to be an answer.
+                    r.says = ("Box %d: CAMERA MUST BE MOVED (the camera's picture ends more "
+                              "than %d px short): %s%s. The new values below would leave "
+                              "the box's picture empty for %s. [%s]"
+                              % (r.box, MAX_EMPTY, need, mm, _strips(empty), _words(r)))
+                elif empty:
+                    # The camera's own picture ends before the wanted view: the
+                    # picture is drawn lower (or aside) and the rest stays empty.
+                    r.says = ("Box %d: fix in the recording program, leaving %s EMPTY (the "
+                              "camera's picture ends there; new values below): %s. [To fill "
+                              "it instead the camera would have to be moved: %s%s]"
+                              % (r.box, _strips(empty), _words(r),
+                                 r.proposal["camera_move"], mm))
                 else:
                     r.says = "Box %d: fix in the recording program (new values below): %s" \
                              % (r.box, _words(r))
@@ -813,6 +873,52 @@ def check(paths: Sequence, pc: str = "auto", scene_path=None, targets_path=None
     name = resolve_pc(pc, targets)
     scene = read_scene(scene_path) if scene_path else None
     return name, describe(compare(measure_paths(paths), targets, name), scene)
+
+
+def check_all(paths: Sequence, pc: str = "auto", scene_path=None, targets_path=None,
+              identity: bool = True, references=None):
+    """The alignment check and, with ``identity``, the box identity check
+    (box_identity.py) on the same pictures: (PC name, results, identity report
+    or None). ``references``: a folder of reference marks other than this
+    user's own."""
+    targets = load_targets(targets_path)
+    name = resolve_pc(pc, targets)
+    scene = read_scene(scene_path) if scene_path else None
+    frames = read_frames(paths)
+    results = describe(compare(measure_tiles(frames), targets, name), scene)
+    report = None
+    if identity:
+        from mousereach.video_prep import box_identity
+        report = box_identity.identify(frames, name, references)
+    return name, results, report
+
+
+def save_references(paths: Sequence, pc: str = "auto", targets_path=None, references=None,
+                    force: bool = False):
+    """Save the reference marks of the box identity check from the FIRST picture:
+    (PC name, results, lines to show). Boxes off target are refused unless
+    ``force``."""
+    from mousereach.video_prep import box_identity
+    targets = load_targets(targets_path)
+    name = resolve_pc(pc, targets)
+    frames = read_frames(paths)
+    results = describe(compare(measure_tiles(frames), targets, name))
+    first = describe(compare(measure_tiles(frames[:1]), targets, name))
+    for one, whole in zip(first, results):
+        # Place from the first picture, verdict from all of them.
+        one.status = whole.status if one.square.found else one.status
+    lines = box_identity.save_references(frames[0], first, name, references, force,
+                                         source=str(paths[0]))
+    return name, results, lines
+
+
+def full_report(pc: str, results, identity=None) -> str:
+    """The alignment table and, when it was made, the box identity part."""
+    text = table(pc, results)
+    if identity is not None:
+        from mousereach.video_prep import box_identity
+        text += "\n\n" + box_identity.table(identity)
+    return text
 
 
 # =============================================================================
@@ -846,19 +952,27 @@ def table(pc: str, results: Sequence[BoxResult]) -> str:
     lines.extend(_ascii(r.says) for r in results)
     proposals = [r for r in results if r.proposal]
     if proposals:
-        lines += ["", "New values for the recording program (type them in by hand; nothing "
-                      "was changed).",
+        size = tile_boxes()[0][2:]
+        lines += ["", "Values of every box for the recording program (type the 'new' ones in by "
+                      "hand; nothing was changed).",
                   "Crop first, then set the source's SIZE to exactly %dx%d (the scale shown "
-                  "is that size over the cropped picture)," % tile_boxes()[0][2:],
-                  "then its position:",
+                  "is that size over the cropped picture)," % size,
+                  "then its position. A box that keeps an EMPTY strip is not %dx%d: leave "
+                  "its scale as shown and" % size,
+                  "set only crop and position (the picture then ends at the tile's "
+                  "opposite edge):",
                   "box source       scale x   scale y   crop left  top  right bottom   position",
                   "--- ----------  --------  --------   ---------  ---  ----- ------   --------"]
         for r in proposals:
-            for label, v in (("now", r.proposal["current"]), ("new", r.proposal["new"])):
-                lines.append("%-3s %-10s  %8.5f  %8.5f   %9d  %3d  %5d %6d   %g,%g  %s" % (
-                    r.box if label == "now" else "", r.proposal["source"][:10] if
-                    label == "now" else "", v["scale_x"], v["scale_y"], v["left"], v["top"],
-                    v["right"], v["bottom"], v["pos_x"], v["pos_y"], label))
+            rows = (("keep", r.proposal["current"]),) if r.proposal.get("keep") else \
+                (("now", r.proposal["current"]), ("new", r.proposal["new"]))
+            for label, v in rows:
+                lines.append("%-3s %-10s  %8.5f  %8.5f   %9d  %3d  %5d %6d   %g,%g  %s%s" % (
+                    r.box if label != "new" else "", r.proposal["source"][:10] if
+                    label != "new" else "", v["scale_x"], v["scale_y"], v["left"], v["top"],
+                    v["right"], v["bottom"], v["pos_x"], v["pos_y"], label,
+                    "  (empty: %s)" % _strips(r.proposal["empty"])
+                    if label == "new" and r.proposal["empty"] else ""))
     bad = [r for r in results if r.status != ON_TARGET]
     lines += ["", "All %d boxes on target." % len(results) if not bad else
               "%d of %d boxes need attention: %s." % (
@@ -888,24 +1002,42 @@ what it needs:
   key: that is scaled, and is refused when its size differs.
 
 what it says per box:
-  on target | fix in the recording program (with --scene: the new crop and scale) |
-  CAMERA MUST BE MOVED (the camera's own picture ends before the wanted view, so no
-  crop can do it; it says how far the apparatus must come in which direction; tilt
-  the camera, take a new still, run again until it says "fix in the recording
-  program") | square not found (covered, washed out, out of view).
+  on target | fix in the recording program (with --scene: the crop, scale and
+  position to set, listed for all eight boxes, "keep" where nothing changes) |
+  fix in the recording program, leaving N px at the top EMPTY (the camera's own
+  picture ends before the wanted view: the picture is drawn N px lower in its box
+  and cropped so that it still ends at the box's lower edge; the strip above stays
+  black, the crosshair is on target, the scale is not touched) |
+  CAMERA MUST BE MOVED (only when that strip would be wider than %d px) |
+  square not found (covered, washed out, out of view).
+
+box identity (the second part of the report; --no-identity leaves it out):
+  Is each camera in its own box? Cameras of one make can be handed to the wrong
+  source after a restart or a re-plug. The handwritten mark on the strip above each
+  square is too blurred to read, so the strip is compared with a saved picture of
+  it. Save those ONCE, on a day the boxes are known to be in order and on target:
+      mousereach-check-box-alignment still.png --save-references
+  (again after a mark is redrawn or a camera is set anew; older ones are kept).
+  Per box it then says: is box N (margin M) | LOOKS LIKE BOX K - WRONG CAMERA? |
+  cannot confirm. It never guesses: without a clear margin it says "cannot confirm",
+  which is not a wrong camera, only no proof of the right one.
 
 what it changes:
-  Nothing. It reads the picture(s), the targets file and, when given, the recording
-  program's scene collection (the OBS .json), and prints. The new scale and crop are
-  for a person to type into the recording program.
+  Nothing in the recording program. It reads the picture(s), the targets file and,
+  when given, the recording program's scene collection (the OBS .json), and prints.
+  The new scale and crop are for a person to type into the recording program. Only
+  --save-references writes: small pictures of the strips, in a dated folder under
+  this user's MouseReach settings folder (box_identity/<PC>/), or under --references.
 
-exit code: 0 when every box is on target, 1 when any is off or not found, 2 when the
-input cannot be used.
+exit code: 0 when every box is on target and no box shows a wrong camera, 1 when any
+box is off or not found or shows a WRONG CAMERA ("cannot confirm" alone does not make
+it 1), 2 when the input cannot be used.
 
 examples:
   mousereach-check-box-alignment still.png
   mousereach-check-box-alignment still1.png still2.png --scene "Multi.json"
   mousereach-check-box-alignment still.png --pc PC2 --json
+  mousereach-check-box-alignment still.png --save-references
 """
 
 
@@ -915,8 +1047,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Check that each of the eight cameras of the recording picture is "
                     "zoomed and aimed alike, from the coloured reference square and "
                     "the tray in each box, and say what to change in the recording "
-                    "program or on the camera.",
-        epilog=HELP_END % frame_size(), formatter_class=argparse.RawDescriptionHelpFormatter)
+                    "program or on the camera. Also check that each box shows its own "
+                    "camera, by comparing the mark above each square with saved "
+                    "reference marks.",
+        epilog=HELP_END % (frame_size() + (MAX_EMPTY,)), formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pictures", nargs="+", metavar="PICTURE",
                         help="one or more full-size frames of the recording picture "
                              "(or exactly eight 480x540 box pictures, in box order)")
@@ -930,28 +1064,63 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scene", metavar="JSON",
                         help="the recording program's scene collection file (OBS: "
                              "<settings folder>/basic/scenes/<name>.json). Read only. "
-                             "With it, the new scale and crop of each box that is off "
-                             "are printed")
+                             "With it, the crop, scale and position to set are printed "
+                             "for every box. The program writes this file when a "
+                             "setting changes or it closes: use the file as it is now")
     parser.add_argument("--targets", metavar="JSON",
                         help="a targets file to use instead of the lab's or the one "
                              "shipped with MouseReach")
     parser.add_argument("--json", action="store_true",
                         help="print the result as JSON instead of the table")
+    parser.add_argument("--no-identity", action="store_true",
+                        help="leave out the box identity part (is each camera in its "
+                             "own box)")
+    parser.add_argument("--save-references", action="store_true",
+                        help="save the mark above each square of the (first) picture as "
+                             "that box's reference for the box identity part, instead "
+                             "of checking it. Only with the boxes known to be in order. "
+                             "A box that is off target is not saved")
+    parser.add_argument("--force", action="store_true",
+                        help="with --save-references: also save boxes that are off "
+                             "target")
+    parser.add_argument("--references", metavar="FOLDER",
+                        help="keep or look for the reference marks in this folder "
+                             "instead of this user's MouseReach settings folder")
     return parser
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.force and not args.save_references:
+        print("Cannot check: --force only goes with --save-references", file=sys.stderr)
+        return 2
+    identity, saved = None, None
     try:
-        pc, results = check(args.pictures, args.pc, args.scene, args.targets)
+        if args.save_references:
+            pc, results, saved = save_references(args.pictures, args.pc, args.targets,
+                                                 args.references, args.force)
+        else:
+            pc, results, identity = check_all(args.pictures, args.pc, args.scene,
+                                              args.targets, not args.no_identity,
+                                              args.references)
     except InputError as e:
         print("Cannot check: %s" % _ascii(e), file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(as_json(pc, results), indent=2))
+        out = as_json(pc, results)
+        if identity is not None:
+            from mousereach.video_prep import box_identity
+            out["identity"] = box_identity.as_json(identity)
+        if saved is not None:
+            out["references_saved"] = saved
+        print(json.dumps(out, indent=2))
     else:
-        print(table(pc, results))
-    return 0 if all(r.status == ON_TARGET for r in results) else 1
+        print(full_report(pc, results, identity))
+        if saved is not None:
+            print("\nReference marks for the box identity check:")
+            print("\n".join(_ascii(line) for line in saved))
+    wrong = identity is not None and identity.any_wrong
+    return 0 if all(r.status == ON_TARGET for r in results) and not wrong else 1
 
 
 if __name__ == "__main__":
