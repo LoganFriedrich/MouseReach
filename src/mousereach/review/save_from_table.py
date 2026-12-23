@@ -455,7 +455,7 @@ def _triage_one_video(bundle: Path, stem: str, answers: list, by: str,
     from . import triage_answers
     if not bundle.is_dir():
         raise Refused("not in the triage queue")
-    refusal = None if dry_run else hand_cuts_lock_refusal(stem)
+    refusal = hand_cuts_lock_refusal(stem)
     if refusal:
         raise Refused(refusal)
     got = triage_answers.save_answers(stem, bundle, answers, answerer=by,
