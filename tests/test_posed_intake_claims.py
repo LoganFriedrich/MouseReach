@@ -131,7 +131,7 @@ def test_a_declined_intake_is_no_work_and_the_video_waits_its_turn(share, tmp_pa
 
 def test_own_claims_are_let_go_once_the_video_has_left_the_posed_folder(share, tmp_path):
     posed, status = share
-    a = _node("NODE-A", posed, tmp_path, states={V1: "triage"})
+    a = _node("NODE-A", posed, tmp_path, states={V1: "processing"})
     b = _node("NODE-B", posed, tmp_path)
     _report(status, "NODE-A"), _report(status, "NODE-B")
     _stage(posed, V1)                       # V1 still there; V2 and V3 gone
@@ -201,10 +201,10 @@ def test_a_posed_file_that_cannot_be_removed_keeps_the_claim(share, tmp_path, mo
 
 def test_videos_in_hand_without_a_claim_are_claimed(share, tmp_path):
     # A marker deleted after 24 h would leave posed copies of
-    # videos in review with none, looking like waiting work.
+    # videos this node has in hand with none, looking like waiting work.
     posed, status = share
     a = _node("NODE-A", posed, tmp_path,
-              states={V1: "triage", V2: "dlc_complete", V3: "archived"})
+              states={V1: "processing", V2: "dlc_complete", V3: "archived"})
     b = _node("NODE-B", posed, tmp_path)
     _report(status, "NODE-A"), _report(status, "NODE-B")
     for vid in (V1, V2, V3):
@@ -222,7 +222,7 @@ def test_a_video_waiting_again_is_let_go(share, tmp_path):
     # A lifted review hold goes back to the posed folder as 'dlc_complete' for
     # a fresh run (review_return._release_to_posed): any node may take it.
     posed, status = share
-    a = _node("NODE-A", posed, tmp_path, states={V1: "deep_review"})
+    a = _node("NODE-A", posed, tmp_path, states={V1: "failed"})
     _report(status, "NODE-A")
     _stage(posed, V1)
     assert a._claim_video(V1)
@@ -264,3 +264,14 @@ def test_a_posed_file_that_was_not_filed_is_kept(share, tmp_path, monkeypatch):
     assert (posed / f"{V1}.mp4").exists(), "the only copy of the video was deleted"
     assert not (posed / f"{V1}DLC_model.h5").exists()
     assert claim_marker.holder(posed / ".claims", V1, ".claimed") == "NODE-A"
+
+
+def test_a_video_in_a_review_queue_is_claimed_by_no_machine(share, tmp_path):
+    posed, status = share
+    a = _node("NODE-A", posed, tmp_path, states={V1: "triage", V2: "deep_review"})
+    _report(status, "NODE-A")
+    _stage(posed, V1), _stage(posed, V2)
+    assert a._claim_video(V1)               # taken in, then routed to a queue
+    assert a._sweep_posed_claims() == (0, 1)
+    for vid in (V1, V2):
+        assert claim_marker.holder(posed / ".claims", vid, ".claimed") is None

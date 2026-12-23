@@ -1182,6 +1182,13 @@ class WatcherConfig:
         # every video it holds is one no other node can take. A node takes in
         # only what it is about to start.
         self.max_local_pending: int = cfg.get('max_local_pending', 2)
+        # A single machine's automatic watcher: how many new pipeline items it
+        # takes while there is nothing to pose, before it looks for pose work
+        # again (mousereach/watcher/pose_first.py).
+        try:
+            self.idle_pipeline_batch: int = max(1, int(cfg.get('idle_pipeline_batch', 4)))
+        except (TypeError, ValueError):
+            self.idle_pipeline_batch = 4
         # How long the processing node keeps working through ready work items
         # after one scan, before it scans again (seconds; 0 = one item per
         # scan, the loop as it was). WHY: the scan phase (new posed videos,
@@ -1379,6 +1386,7 @@ class WatcherConfig:
             'max_retries': self.max_retries,
             'mode': self.mode,
             'max_local_pending': self.max_local_pending,
+            'idle_pipeline_batch': self.idle_pipeline_batch,
             'drain_seconds': self.drain_seconds,
             'also_process': self.also_process,
             'repose_batch': self.repose_batch,

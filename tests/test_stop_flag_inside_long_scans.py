@@ -220,7 +220,7 @@ def test_the_claim_sweep_ends_between_two_claims(tmp_path, monkeypatch):
     node.staging_dir = posed
     node.processing_dir = tmp_path / "local"
     node.db = mock.Mock()
-    node.db.states_of.side_effect = lambda ids: {v: ("triage", "") for v in ids}
+    node.db.states_of.side_effect = lambda ids: {v: ("processing", "") for v in ids}
     (status / "NODE-A.json").write_text("{}", encoding="ascii")
     for v in vids:
         (posed / f"{v}.mp4").write_bytes(b"v")

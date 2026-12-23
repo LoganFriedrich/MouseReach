@@ -121,6 +121,7 @@ def test_a_restart_still_retries_a_failed_copy_it_holds(env):
     mine = single_claim.host_dir(HOST)
     mine.mkdir(parents=True)
     (mine / f"{VID}.mp4").write_bytes(b"video")
+    a.RETRY_FAILED_AFTER_S = 0          # the wait after a failed pose is over
     a._recover_local_dlc_queue()
     assert a.db.get_video(VID)["state"] == "dlc_queued"
 

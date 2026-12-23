@@ -90,6 +90,7 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.stability_wait_seconds - how long a new file's size must stay unchanged before it is used, default 60.
   - watcher.max_retries - how many times a failed video is tried again, default 3.
   - watcher.max_local_pending - (processing server) how many newly posed videos intake may hold in its local Processing folder, waiting for the pipeline, before it takes in no more, default 2. Videos that came in another way (taken back from a review queue, ordered re-run from a step, a filed video's re-run) and videos held for their hand scores or a refused route are not counted (`_counts_against_intake`; section "the intake limit counts only intake").
+  - watcher.idle_pipeline_batch - (a single machine's automatic watcher) how many new pipeline items it takes while there is nothing to pose, before it looks for pose work again, default 4.
   - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
   - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own, default 1 (one at a time, exactly as before), at most 16 (more counts as 16, with a warning). Text, a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
   - watcher.review_return_sweep_seconds - (processing server, and the processing half of a single machine) the longest the review return goes without looking at any one bundle of the review queues in full, default 3600 (an hour), at most 86400 (more, or infinity, counts as 86400, with one warning). Between two such looks a bundle is looked at on the first scan after anything the return can see about it changes. 0 or a negative number = every bundle on every return scan, exactly as the return ran before this setting existed. Text, NaN or true/false is refused: the default, with a warning. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "the scan steps look at what changed").
@@ -3391,6 +3392,12 @@ finds a video held elsewhere records that it did no work (counting the refusal a
 the next one in the work order is taken in. A claim folder that cannot be made means no intake, not
 intake without a claim. Tests:
 `tests/test_posed_intake_claims.py`.
+
+A video in a review queue (triage or deep review) is claimed by no machine: the sweep lets go of
+this machine's claim on it, and intake does not take it in while its bundle is in a queue. The
+machine that takes the finished review back takes the posed claim at that moment, whoever's marker
+is there, so any pipeline machine can do the next run. The record the routing machine keeps (state
+`triage` or `deep_review`) is picked by no work list. Tests: `tests/test_pose_first_loop.py`.
 
 ## setup finds the lab's own profiles, and a profile fills in the whole role
 

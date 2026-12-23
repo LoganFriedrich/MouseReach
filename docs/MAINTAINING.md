@@ -111,6 +111,15 @@ opening text of `src/mousereach/watcher/standalone.py` explains how. A running
 watcher keeps its old role until it is stopped by flag and started again.
 Walkthrough: STANDALONE_LAB.md, section 2.
 
+Order of work in its automatic watcher (`watcher/pose_first.py`): posing comes
+first. Only while there is nothing to pose does it take new pipeline work (a
+posed video, a finished review, a re-run), at most
+`watcher.idle_pipeline_batch` (4) before it looks for pose work again; videos
+already taken in are finished. With neither, it logs that it is idle (then every
+30 minutes) and `mousereach-watch-status` shows "idle since". A failed pose is
+offered again after 1 h, then 2 h, 4 h, at most 8 h apart, up to
+`watcher.max_retries`; this holds on pose-only PCs too.
+
 Which real machine has which role: the lab's own notes.
 
 ## 3. How do I install it on a new machine from nothing?

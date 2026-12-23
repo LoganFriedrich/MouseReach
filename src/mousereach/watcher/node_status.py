@@ -216,6 +216,9 @@ def describe(nas_root, color: bool = False) -> str:
             else:
                 now = "working on %s" % (", ".join(map(str, doing))
                                          if isinstance(doing, (list, tuple)) else doing)
+            if not doing and r.get("idle_since"):
+                now = ("idle since %s (nothing to pose, no pipeline work)"
+                       % r.get("idle_since"))
             lines.append("  %-20s %-13s %s; %s done in the last hour"
                          % (host, r.get("state", "?"), now, r.get("done_last_hour", "?")))
         stopped = stopped_text(r)
