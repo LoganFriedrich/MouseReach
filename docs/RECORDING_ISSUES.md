@@ -45,7 +45,11 @@ says in plain words what was wrong (for example
 `recording issue: 4 frames, 0.08 s -- the recording failed`), the
 measurements, who or what found it (the intake check on a named machine, or a
 person) and when, and which single-mouse sessions the recording was meant to
-hold.
+hold. Its `what_it_means` line is worded for the case: it names the fault the
+automatic check found, or, for a recording a person set aside although the
+check passes it (an over-long one, for example), says that a person set it
+aside and that the check found nothing wrong. Only the first kind is called
+`recording failed`; the second is listed as `recording set aside`.
 
 If a different file of the same name is already in _Problematic, nothing is
 moved or renamed: the recording stays in the intake, is not cut, and after a
@@ -76,8 +80,10 @@ scores, if the trays were scored, are kept as usual.
 
 ## Setting a recording aside by hand
 
-If you know a recording failed (or the automatic check let one through), on
-any machine with MouseReach:
+If you know a recording failed, or it must not be cut for a reason the automatic
+check does not look for (for example a camera left running, so the recording is
+far too long), on any machine with MouseReach. This has no button in a window;
+it is a command:
 
 ```
 conda activate mousereach

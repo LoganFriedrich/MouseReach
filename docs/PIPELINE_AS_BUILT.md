@@ -6769,7 +6769,10 @@ and held such files on the recording PC.
   and judged on that length, never called unreadable for the missing header.
 * **Set aside.** An issue's reason file
   (`Processing/Review/_Problematic/<collage>.recording_issue.json`: reason,
-  measurements, flagged_by, flagged_at, original_path, sessions) is written
+  what_it_means, measurements, flagged_by, flagged_at, original_path,
+  sessions; `what_it_means` and the start of `says` are worded from
+  `measurements.case`, and a recording a person set aside that the check
+  passed reads `recording set aside`, not `recording failed`) is written
   FIRST, then the collage is moved beside it. A reason file whose collage is
   still in the intake is an interrupted move, finished by the next scan. A
   different file of the same name already in `_Problematic` stops the move
@@ -8543,6 +8546,14 @@ gate (`watcher/orchestrator.py: _checker_answers`), only for a video that carrie
 hidden test pellet and the checkers agreed. It is written only when its frames and reach match the video's files exactly, the pellet is still open and no
 person answered or marked it; `checker_answers/apply.py` lists the rules and every row not written keeps its reason in `checker_answers_run.not_written`.
 
+**One answer that no longer fits does not hold back the video.** An answer whose frames are no segment's (a boundary was added or moved since), whose reach
+is not exactly one detected reach of the segment, or which the table gives twice with different results is set aside: that segment stays open for a person,
+the video's other answers are written, and the command's sentence for the video and `--lot-report` name the set-aside frames with the reason. An answer
+with both cuts and its reach still in the files is about the same footage, whatever happened to another segment. The whole video gets nothing when it was
+cut again on the way, its cuts are in doubt, a file or review copy cannot be read, a review window has it open, or its own files disagree about its
+segments (the reaches file stores a segment as other frames than the cuts give it, or the outcomes file has no record of it): then a segment number
+cannot be trusted to mean the same footage from one file to the next. A table for another video's cuts has no answer that fits, so none is written.
+
 **A hand-score question is written like any other.** A pellet open because the hand-scored sheet disagrees with the algorithm gets the checkers' agreed
 answer and leaves the person's queue: the checkers looked at the footage, the sheet is a look at the tray after the run. The `checkers` block then carries
 `hand_score_question` true and, under `before`, the flag reason that was open. The sheet is not changed, and the score kept with the video (`hand_scores`)
@@ -8572,3 +8583,8 @@ it runs while paused): at the first turn and every ten minutes it reads OBS's ac
 message box per episode (`watcher.recording_size_check`, default true).
 
 Operator's description: docs/RECORDING_ISSUES.md. Tests: `tests/test_recording_size.py`.
+
+## held-back videos in the re-segmentation queue can be released when a person chooses them
+
+A video whose cuts a person set after it arrived, sent there for something other than segmentation and with pellets open ("held back"), could be released only by the review window's Clear button, one at a time. `mousereach-review-release VIDEO ... --clear` (or `--clear --held`) and "Release held videos..." on the Review Queues tab now release them through the same function as the other releases (`review/release_cli.release_finished`), on Clear's condition (`resegmented_since_entry`: every cut set or confirmed since arrival). The plain `--clear` and "Release finished videos" still never do: the routing reason is a concern a person has to have seen, so it is listed with each video and the video must be chosen. One whose reason changed since the list was made, or that is open in a review window, is left.
+
