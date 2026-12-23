@@ -413,7 +413,7 @@ def test_no_window_starts_a_plain_worker_thread():
         if rel.startswith("review/phone_triage/"):
             continue
         if "widget" not in path.name and path.name != "launcher.py" \
-                and not rel.startswith("ui/"):
+                and "dialog" not in path.name and not rel.startswith("ui/"):
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             code = line.split("#", 1)[0]

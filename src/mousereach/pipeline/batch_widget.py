@@ -79,7 +79,6 @@ but this module prints nothing to the terminal.
 from __future__ import annotations
 
 import logging
-import threading
 
 from qtpy.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QGroupBox,
@@ -589,7 +588,9 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self.chosen_btn.setEnabled(False)
         self.rerun_btn.setEnabled(False)
         self.convert_btn.setEnabled(False)
-        self._chosen_thread = threading.Thread(target=_work, daemon=True, name="convert-checker-answers")
+        self._chosen_thread = BusyThread(target=_work, daemon=True,
+                                         name="convert-checker-answers",
+                                         reason="converting checker answers")
         self._chosen_thread.start()
 
     def _confirm_convert(self):
