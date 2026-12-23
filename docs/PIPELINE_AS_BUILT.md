@@ -8613,3 +8613,19 @@ Operator's description: docs/RECORDING_ISSUES.md. Tests: `tests/test_recording_s
 
 A video whose cuts a person set after it arrived, sent there for something other than segmentation and with pellets open ("held back"), could be released only by the review window's Clear button, one at a time. `mousereach-review-release VIDEO ... --clear` (or `--clear --held`) and "Release held videos..." on the Review Queues tab now release them through the same function as the other releases (`review/release_cli.release_finished`), on Clear's condition (`resegmented_since_entry`: every cut set or confirmed since arrival). The plain `--clear` and "Release finished videos" still never do: the routing reason is a concern a person has to have seen, so it is listed with each video and the video must be chosen. One whose reason changed since the list was made, or that is open in a review window, is left.
 
+
+## the pipeline stops for the recording window too
+
+A machine that records does no pipeline work while it records. The function that
+stops a crop or a pose part-way (`_recording_abort_reason`: a listed recording
+program, or the whole recording window) is also asked by the processing
+watcher's pipeline run before each step (segmentation, reach, outcomes,
+assignment, checker answers and added steps, the checks) and by a lane before it
+starts a video; the drain already asked before every item. The step in hand
+finishes. The video stays 'processing' and its row records the first step still
+to be done (`resume_stage`), so the next run goes on there under the rule of
+`watcher/resume_point.py`: a finished output is reused when its version and pose
+are current. The processing log gets a 'pipeline' / 'stopped' line. The checks
+and kinematics are one stage and are not stopped between. A machine with no
+recording settings is unchanged.
+Tests: `tests/test_pipeline_stops_in_recording_window.py`.

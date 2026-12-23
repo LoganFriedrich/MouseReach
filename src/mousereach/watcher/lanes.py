@@ -258,6 +258,10 @@ def _worker_class():
             self._last_shared_record_mono = time.monotonic()
             self._score_waits = {}
             self.dirty = set()
+            # The person at a recording machine is told by the watcher, once;
+            # lanes say nothing on screen.
+            from mousereach.watcher.record_notice import RecordNotices
+            self._notices = RecordNotices(enabled=False)
 
         def _pipeline_lanes(self) -> int:
             return 1                      # a lane never hands work on
@@ -289,7 +293,13 @@ def _worker_class():
             started = time.monotonic()
             accomplished, error = False, None
             try:
-                accomplished = self._run_work_item(work)
+                # No video is started inside the recording window (the parent
+                # asked before handing it over; this is the lane's own look).
+                why = self._recording_abort_reason()
+                if why:
+                    logger.info("%s: not started in the lane: %s", vid, why)
+                else:
+                    accomplished = self._run_work_item(work)
             except BaseException as e:            # noqa: BLE001 -- reported, not swallowed
                 error = "%s: %s\n%s" % (type(e).__name__, e, traceback.format_exc())
             finally:

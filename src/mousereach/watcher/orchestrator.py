@@ -268,6 +268,21 @@ def kept_rerun_start_stage(row, held_for_hand_scores: bool = False):
     return 'kinematics' if last_filed_at(row) else None
 
 
+def _first_step_due(point: str, seg: bool, reach: bool, outcome: bool, assignment: bool,
+                    tray_has_outcomes: bool = True) -> str:
+    """The first step, at or after ``point``, that a pipeline run still has to
+    compute (its flags say which); 'checks' when only the checks are left."""
+    due = [("segmentation", seg), ("reach", reach),
+           ("outcome", outcome and tray_has_outcomes),
+           ("assignment", assignment and tray_has_outcomes)]
+    names = [n for n, _ in due]
+    if point in names:
+        for name, needed in due[names.index(point):]:
+            if needed:
+                return name
+    return "checks"
+
+
 def scope_for_recomputed(recomputed_stages) -> str:
     """The re-run scope a filed video's row is narrowed to once a run has
     recomputed ``recomputed_stages`` (names as _run_pipeline records them):
@@ -10453,6 +10468,21 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # one runs. Read by filed_rerun_reuses_analysis before the checks.
         _recomputed = []
 
+        # THE RECORDING WINDOW. A recording machine does no work while it
+        # records, so the same function that stops a crop or a pose part-way
+        # (_recording_abort_reason) is asked between the steps here. A step in
+        # hand finishes; the next is not started.
+        def _stops_for_recording(point) -> bool:
+            why = self._recording_abort_reason()
+            if not why:
+                return False
+            self._leave_for_later(
+                video_id, why, dlc_path, pipeline_start, _recomputed,
+                _first_step_due(point, _run_seg, _run_reach, _run_outcome, _run_assign,
+                                tray_has_outcomes=not is_outcome_free_tray(video_id)),
+                kinematics_only=(_start_stage == 'kinematics' and not _recomputed))
+            return True
+
         # A kept 'kinematics' scope is read back on the next pick
         # (kept_rerun_start_stage). Once this run recomputes any algorithm
         # output, that output exists on disk and a later pick would REUSE it
@@ -10472,6 +10502,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                    f"scope to '{narrowed}' ({e})")
             _recomputed.append(stage)
 
+        if _stops_for_recording('segmentation'):
+            return False
         # --- Step 1: Segmentation ---
         # The segmenter reads the video as well as the pose
         # (segmentation/core/engine.py): a Pillar tray's video is beside the
@@ -10543,6 +10575,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
             raise
 
         # --- Step 2: Reach Detection ---
+        if _stops_for_recording('reach'):
+            return False
         seg_path = self.processing_dir / f"{video_id}_segments.json"
         if not seg_path.exists():
             self.db.mark_failed(video_id, "Segments file not created by segmentation")
@@ -10578,6 +10612,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         tray_type = tray_info.get('tray_type', 'P')
         skip_outcomes = tray_type in ('E', 'F')
 
+        if _stops_for_recording('outcome'):
+            return False
         if not skip_outcomes and _run_outcome:
             # The cascade's video checks (the CV-artifact gate, Stage 98) run
             # only with the video beside the pose; without it a displaced_sa
@@ -10624,6 +10660,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # --- Step 3.5: Reach Assignment (algo-4) -- causal-reach attribution ---
         # Runs BEFORE the gate: the gate treats a touched segment with no
         # committed causal reach as triaged, so the assignment must exist first.
+        if _stops_for_recording('assignment'):
+            return False
         if not skip_outcomes:
             self.db.log_step(video_id, 'assignment', 'started')
             step_start = time.time()
@@ -10660,6 +10698,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # steps see only the pellets still open. Otherwise this only puts the
         # reaches of answers written the old way back on an assignments file
         # written anew.
+        if _stops_for_recording('checks'):
+            return False
         if not skip_outcomes:
             self._checker_answers(video_id)
             self._added_steps(video_id, video_data.get('current_path'))
@@ -10712,6 +10752,10 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 video_id, 'triage', 'skipped',
                 message="filed video re-run for a downstream calculation only; "
                         "no algorithm output was recomputed")
+        # The last stop: the checks and kinematics are one stage
+        # (resume_point 'checks'), so none is asked between them.
+        if _stops_for_recording('checks'):
+            return False
         if self._run_checks_before_kinematics(
                 video_id, dlc_path, pipeline_duration, triage_video, run_gate,
                 DECISION_CLEAN, rerun_triage_and_hand_scores=not _reuses_analysis):
@@ -10720,6 +10764,41 @@ class ProcessingOrchestrator(BaseOrchestrator):
         self._extract_features_and_finish(video_id, dlc_path, skip_outcomes,
                                           pipeline_duration,
                                           keep_filed_decisions=_reuses_analysis)
+
+    def _leave_for_later(self, video_id: str, why: str, dlc_path, started,
+                         recomputed, due: str, kinematics_only: bool) -> None:
+        """Leave a video whose pipeline run stopped between two steps (the
+        recording window) so that the next run takes it up at ``due``, the
+        first step still to be done: the row stays 'processing' and gets
+        ``due`` as its resume_stage, which watcher/resume_point.py reads and
+        checks as it does for a review return (an earlier output is reused only
+        when its version and pose are current). The processing manifest is
+        written first when this run made any output: resume_point reuses
+        nothing without it.
+
+        Nothing is recorded when nothing is finished, or for a filed video's
+        kinematics-only re-run (its kept re-run scope already says it, and a
+        resume point would add checks that re-run never does). Never raises for
+        the manifest; a row that cannot be written raises, as any write does."""
+        if recomputed:
+            from mousereach.pipeline.manifest import create_processing_manifest
+            try:
+                create_processing_manifest(
+                    video_id=video_id, processing_dir=self.processing_dir,
+                    dlc_path=dlc_path,
+                    step_timestamps={
+                        'pipeline_started_at': datetime.fromtimestamp(started).isoformat(),
+                        'pipeline_completed_at': datetime.now().isoformat()})
+            except Exception as e:
+                self._set_aside_stale_manifest(self.processing_dir, video_id, e)
+        if not kinematics_only and (recomputed or due != 'segmentation'):
+            self.db.set_fields(video_id, resume_stage=due)
+        msg = f"stopped before '{due}': {why}; goes on from there when work may run"
+        logger.info(f"{video_id}: {msg}")
+        try:
+            self.db.log_step(video_id, 'pipeline', 'stopped', message=msg)
+        except Exception:
+            pass
 
     def _checker_answers(self, video_id: str) -> None:
         """The turn of the checkers' answers
