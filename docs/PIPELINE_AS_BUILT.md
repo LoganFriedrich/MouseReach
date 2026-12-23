@@ -8540,31 +8540,35 @@ The frozen chain reads three small files by a fixed path in a folder that is not
 
 ## checker answers: open pellets decided by the blind AI checkers
 
-`mousereach-rerun-from-segmentation --checker-answers <answers_all.csv> --list <videos>` sends waiting triage videos back with the answers the blind AI
-checkers gave for their open pellets (`mousereach/checker_answers`). The writer runs after reach assignment and before the added steps, the checks and the
-gate (`watcher/orchestrator.py: _checker_answers`), only for a video that carries the command's run marker. A row counts only when its batch passed every
-hidden test pellet and the checkers agreed. It is written only when its frames and reach match the video's files exactly, the pellet is still open and no
-person answered or marked it; `checker_answers/apply.py` lists the rules and every row not written keeps its reason in `checker_answers_run.not_written`.
+What the checkers decided is written down as a person's triage and re-segmentation result is, by the same code; the only difference is the name it is
+saved under, exactly `decided by the checkers`. `review/triage_answers.py: save_answers` is the triage windows' save without the window: review file,
+lasting copy, review index, and a call on every reach of the pellet (the chosen one `causal`, the others `miss`). It refuses per segment, with the reason,
+where a person answered, noted or asks about the pellet, where the frames are not exactly a pellet, where the reach is not exactly one detected reach and
+where the cuts are in doubt. An answer of the checkers may replace an earlier one of theirs, never a person's.
 
-**One answer that no longer fits does not hold back the video.** An answer whose frames are no segment's (a boundary was added or moved since), whose reach
-is not exactly one detected reach of the segment, or which the table gives twice with different results is set aside: that segment stays open for a person,
-the video's other answers are written, and the command's sentence for the video and `--lot-report` name the set-aside frames with the reason. An answer
-with both cuts and its reach still in the files is about the same footage, whatever happened to another segment. The whole video gets nothing when it was
-cut again on the way, its cuts are in doubt, a file or review copy cannot be read, a review window has it open, or its own files disagree about its
-segments (the reaches file stores a segment as other frames than the cuts give it, or the outcomes file has no record of it): then a segment number
-cannot be trusted to mean the same footage from one file to the next. A table for another video's cuts has no answer that fits, so none is written.
+So the answer reads downstream as `outcome_source` `human_review` with `reviewed_by` `decided by the checkers`, `human_corrected` true; it follows its
+frames across re-cuts and survives re-runs as a person's does, and it outranks a later algorithm. Exports are told apart by `reviewed_by` only. No
+interaction frame is stored or made up (a person's save stores none either).
 
-**A hand-score question is written like any other.** A pellet open because the hand-scored sheet disagrees with the algorithm gets the checkers' agreed
-answer and leaves the person's queue: the checkers looked at the footage, the sheet is a look at the tray after the run. The `checkers` block then carries
-`hand_score_question` true and, under `before`, the flag reason that was open. The sheet is not changed, and the score kept with the video (`hand_scores`)
-stays as it was. The hand-score check (`watcher/hand_scores.py: check`) does not compare a segment the checkers decided
-(`checker_answers.decided_by_checkers`), as it does not compare a person's answer; without that the same question would be flagged again in the same pass.
+**One answer that no longer fits does not hold back the video.** An answer whose frames are no segment's, whose reach is not exactly one detected reach of
+the segment, or which the table gives twice with different results is set aside: that segment stays open for a person, the video's other answers are saved,
+and the command's sentence for the video and `--lot-report` name the set-aside frames with the reason. The whole video gets nothing when a file or review
+copy cannot be read, a review window has it open, or its own files disagree about its segments (the reaches file stores a segment as other frames than the
+cuts give it, or the outcomes file has no record of it). A segment open because the hand-scored sheet disagrees is answered like any other.
 
-**What is written.** Outcomes file: `outcome`, `stage` `checkers:three_agreed` (or `checkers:two_stronger_agreed`), `flagged_for_review` false and a `checkers`
-block with the batch, the answers file and its hash, and what the segment said `before`. Assignments file: the named reach is causal, the segment's other
-reaches are misses, each marked `checkers`. No algorithm version is raised and no review record is written. Readers see the source `checkers`
-(`outcome_source`, `causal_reach_source`), never `human_review`; a person's answer or ground truth outranks it. The replaced files are kept in
-`_archived/outcomes_before_checker_answers_<time>`.
+`mousereach-rerun-from-segmentation --checker-answers <answers_all.csv> --list <videos>` saves the agreed answers of the batches that passed every hidden
+test pellet for waiting triage videos (`mousereach/checker_answers/apply.py: save_rows`), then takes the videos back; rows not saved are listed with
+their reason and do not hold up the video's other segments. A video none of whose rows can be saved is not taken back.
+
+**Answers written the old way.** An earlier writer put a `checkers` block into the outcomes file and `checkers` marks into the assignments file, without a
+review record (source `checkers`). Readers still understand those files, and the watcher puts the old reach marks back on an assignments file written anew.
+`mousereach-convert-checker-answers` (window: "Convert old checker answers...") turns them into the new form: it saves each answer through
+`save_answers`, then gives the two algorithm files back the algorithms' own call, keeping the replaced files in
+`_archived/outcomes_before_checker_conversion_<time>`. Segments a person answered or that no longer fit are set aside with the reason. A second run
+changes nothing. A filed video's results files follow when the watcher's version scan runs the results step again; the command lists those videos. An old
+answer that an earlier re-run already removed from the files cannot be converted: send the answers table again.
+
+Tests: `tests/test_save_answers.py`, `tests/test_checker_answers.py`, `tests/test_convert_checker_answers.py`.
 
 ## a recording of the wrong frame size is not cut as it is
 

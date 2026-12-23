@@ -1,4 +1,5 @@
-"""How a segment decided by the checkers reads downstream: its own source, "checkers" -- never a person's, never the algorithms'.
+"""How checker answers read downstream. Files written the OLD way keep their own source, "checkers"; an answer saved now reads as a saved
+triage answer does, under the name "decided by the checkers" (the last test).
 
 What is pinned, per reader:
   * review/truth_resolver.py (the truth layering the feature extractor calls): ``outcome_source`` "checkers";
@@ -11,7 +12,7 @@ What is pinned, per reader:
   * the added steps' calls still read "algo" / "reach_assignment" (the two are told apart), and a person's answer or a reopened segment outranks
     the checkers.
 
-The files are written by the writer itself (checker_answers/apply.write_answers) on an invented video under tmp_path; no real folder or configuration.
+Old-way files are made by tests/checker_answers_support.write_old_way on an invented video under tmp_path; no real folder or configuration.
 """
 import json
 import pickle
@@ -24,7 +25,7 @@ import mousereach.review.causal_review_io as crio
 from mousereach.checker_answers import apply
 from mousereach.kinematics.core.feature_extractor import FeatureExtractor
 
-from checker_answers_support import S, answer, make_video, marker_for, write_table
+from checker_answers_support import BOUNDS, S, answer, make_video, scratch_roots, write_old_way
 
 POINTS = ("Nose", "BOXL", "BOXR", "SABL", "SABR", "Pellet", "Pillar", "RightHand", "RHLeft", "RHOut", "RHRight")
 
@@ -65,8 +66,12 @@ def run_dir(tmp_path, monkeypatch):
 
 
 def _decide(folder, tmp_path, rows):
-    table = write_table(tmp_path / "run" / "answers_all.csv", rows)
-    return apply.write_answers(folder, S, marker_for(table))
+    """files written the old way (they stay understood until converted)"""
+    for r in rows:
+        n = BOUNDS.index(r["seg_start"]) + 1
+        reach = (r["reach_start"], r["reach_end"]) if r["reach_start"] != "" else None
+        write_old_way(folder, n, {"displaced": "displaced_sa"}.get(r["outcome"], r["outcome"]), reach)
+    return rows
 
 
 def _features(folder, pose):
@@ -79,7 +84,7 @@ def _seg(feats, n):
 
 def test_the_feature_extractor_reads_a_checkers_segment_as_decided_by_checkers(run_dir, tmp_path):
     folder, pose = run_dir
-    assert len(_decide(folder, tmp_path, [answer(1, "displaced", (400, 412)), answer(3, "untouched")])["written"]) == 2
+    _decide(folder, tmp_path, [answer(1, "displaced", (400, 412)), answer(3, "untouched")])
     feats = _features(folder, pose)
     s1 = _seg(feats, 1)
     assert (s1["outcome"], s1["causal_reach_id"]) == ("displaced_sa", 2)                         # the reach the checkers named
@@ -176,10 +181,21 @@ def test_a_filed_checkers_call_kept_on_a_kinematics_only_rerun_stays_checkers():
     assert (od["causal_reach_id"], od["causal_reach_source"]) == (2, "checkers")
 
 
-def test_the_processing_manifest_names_the_writer_and_the_answers_file(run_dir, tmp_path):
-    folder, _pose = run_dir
-    _decide(folder, tmp_path, [answer(1, "displaced", (400, 412))])
-    out = json.loads((folder / ("%s_pellet_outcomes.json" % S)).read_text(encoding="utf-8"))
-    run = out["checker_answers_run"]
-    assert {k: run.get(k) for k in ("writer_version", "written", "segments_written")} == {"writer_version": "1.0.0", "written": 1, "segments_written": [1]}
-    assert run["answers_files"][0]["path"].endswith("answers_all.csv") and len(run["answers_files"][0]["sha256"]) == 64
+def test_a_saved_checker_answer_reads_as_a_persons_with_their_name_and_survives_new_outcome_files(run_dir, tmp_path, monkeypatch):
+    from mousereach.kinematics.analysis.reach_export import _emit_features_video
+    from mousereach.review import triage_answers as ta
+    folder, pose = run_dir
+    scratch_roots(tmp_path, monkeypatch)
+    ta.save_answers(S, folder, [{"segment_num": 1, "outcome": "displaced_sa", "reach": (400, 412)}], answerer=ta.CHECKER_LABEL)
+    review = folder / ("%s_causal_review.json" % S)
+    for name in ("pellet_outcomes", "reach_assignments"):                                          # a re-run remakes the algorithms' files
+        fresh = make_video(tmp_path / "fresh") / ("%s_%s.json" % (S, name))
+        (folder / ("%s_%s.json" % (S, name))).write_bytes(fresh.read_bytes())
+    feats = FeatureExtractor().extract(pose, folder / ("%s_reaches.json" % S), folder / ("%s_pellet_outcomes.json" % S),
+                                       review_path=review).to_dict()
+    s1 = _seg(feats, 1)
+    assert (s1["outcome"], s1["causal_reach_id"]) == ("displaced_sa", 2)
+    fp = folder / ("%s_features.json" % S)
+    fp.write_text(json.dumps(feats, default=str), encoding="utf-8")
+    rows = [r for r in _emit_features_video(fp) if r["segment_num"] == 1]
+    assert rows and all((r["outcome_source"], r["reviewed_by"], r["human_corrected"]) == ("human_review", "decided by the checkers", True) for r in rows)

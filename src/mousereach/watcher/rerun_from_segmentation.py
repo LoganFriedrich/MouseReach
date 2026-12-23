@@ -80,20 +80,15 @@ WITH THE ANSWERS OF THE CHECKERS (--checker-answers FILE_OR_FOLDER, off by defau
 ------------------------------------------------------------------------------------------
     mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt [--preview]
     mousereach-rerun-from-segmentation --lot-report --checker-answers answers_all.csv --list videos.txt      (after the watcher has passed)
-Open triage segments that the checkers answered (mousereach/checker_answers says when an answer counts) are written into the video's own
-outcome and assignment files as DECIDED BY CHECKERS -- never as a person's answer, never as a review record, and told apart from the added steps' calls.
-Each named video that is taken back carries a run marker with its rows of the answers table (pipeline/fsutil.CHECKER_ANSWERS_MARKER_SUFFIX); its run
-writes them after reach assignment, before the added steps, the checks and the gate. The entry is chosen as for --added-steps (entry_for):
-  * cuts of the version 3 segmenter, or boundaries a person set or confirmed: entry NEW STEPS ONLY. Nothing is cut again or replaced, the run resumes at
-    the checks, and a person's answers, marks and open questions stay as they are (the writer never touches a segment a person answered, marked or asks
-    about: checker_answers/apply.py lists every rule);
-  * neither: the run of this command as it always was, FROM SEGMENTATION -- and then the video gets NO checker answer, because the answers were given on
-    the segments as they were cut before. --preview says so.
---preview also says, per video, how many of its answers would be written and why each other one would not (the writer's own rules, read on the bundle
-where it lies). An answer that no longer fits its segment (no segment has exactly its frames, or its reach is not exactly one detected reach of it) is
-set aside by itself: the video's other answers are written, that segment stays open for a person, and the command and --lot-report name it with the
-reason. A video none of whose rows could be written is not taken back at all ("nothing to write"). The refusals are those of --added-steps: a
-video open in a review window, an unreadable copy of its review, a watcher at work on it, a crystallized video.
+Open triage segments that the checkers answered (mousereach/checker_answers says when an answer counts) are saved as triage answers, by the triage
+window's own save, under the name "decided by the checkers": they count as a person's answers do and are told from them by that name. Each named video
+is taken back with its rows of the answers table saved in its bundle first. The entry is chosen as for --added-steps (entry_for): cuts of the version
+3 segmenter or a person's boundaries run from the checks; any other video runs from segmentation and the answers follow their frames. A person's
+answers, notes, marks and open questions are never written over (review/triage_answers.save_answers lists every refusal). --preview says, per video,
+how many of its answers would be saved and why each other one would not. An answer that no longer fits its segment is set aside by itself and
+named by the command and --lot-report; nothing is saved for a video whose own files disagree about its segments. A video none of whose rows can be saved is not taken back ("nothing to
+write"). The refusals are those of --added-steps: a video open in a review window, an unreadable copy of its review, a watcher at work on it, a
+crystallized video.
 
 ASCII-only text (it is printed on Windows consoles).
 """
@@ -554,21 +549,6 @@ def _write_steps_marker(bundle: Path, video_id: str, entry: str, calls_from=None
     return path
 
 
-def _write_checker_marker(bundle: Path, video_id: str, entry: str, rows, files) -> Path:
-    """The checker answers' run marker (mousereach/checker_answers): it carries this video's rows of the answers table, so the run writes what the
-    person ordered whatever happens to the table afterwards. ``entry`` ENTRY_SEGMENTATION tells the writer the video is cut again first, so none of
-    the rows is written (they were given on the earlier segments)."""
-    from mousereach.pipeline.fsutil import write_json_atomic, CHECKER_ANSWERS_MARKER_SUFFIX
-    from mousereach.checker_answers import answers as _answers
-    path = Path(bundle) / ("%s%s" % (video_id, CHECKER_ANSWERS_MARKER_SUFFIX))
-    write_json_atomic(path, {"what": "write the answers of the checkers for this video's open segments as decided by checkers, ordered by a person",
-                             "starts_at": entry,
-                             "answers_files": [{"path": f.get("path"), "sha256": f.get("sha256")} for f in (files or [])],
-                             "answers": _answers.marker_rows(rows or []),
-                             "requested_at": datetime.now().isoformat(timespec="microseconds")}, indent=2)
-    return path
-
-
 def _write_marker(bundle: Path, video_id: str, earlier: Optional[dict] = None) -> Path:
     from mousereach.pipeline.fsutil import write_json_atomic
     path = Path(bundle) / ("%s%s" % (video_id, MARKER_SUFFIX))
@@ -688,6 +668,13 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
     why = _keep_copy_of_outputs(bundle, video_id, processing_dir)
     if why:
         return why
+    if checker_answers is not None:
+        # Saved in the bundle by the triage window's own save, before the move: from here they are answers like any person's, whatever the move does.
+        from mousereach.checker_answers import apply as _apply
+        saved = _apply.save_rows(bundle, video_id, checker_answers.get("rows") or [])
+        if saved["could_not_run"]:
+            return "%s: its checker answers could not be written (%s); nothing was moved" % (video_id, saved["could_not_run"])
+        checker_answers["result"] = saved
     written: List[Path] = []
     marked: List[tuple] = []
     try:
@@ -697,9 +684,6 @@ def _move_back(bundle: Path, video_id: str, db, processing_dir, routing: Optiona
             # stored calls belong to the cuts the stored run read: they are offered only to a video that is not cut again
             written.append(_write_steps_marker(bundle, video_id, ENTRY_STEPS if steps_only else ENTRY_SEGMENTATION,
                                                calls_from=calls_from if steps_only else None))
-        if checker_answers is not None:
-            written.append(_write_checker_marker(bundle, video_id, ENTRY_STEPS if steps_only else ENTRY_SEGMENTATION,
-                                                 checker_answers.get("rows"), checker_answers.get("files")))
         if not steps_only:
             written.append(_write_marker(bundle, video_id, earlier=routing))
             marked = _record_rerun_history(bundle, video_id)
@@ -783,30 +767,27 @@ def _preview_words(vid: str, from_deep: bool, added_steps: bool = False) -> str:
                                      " With clean cuts the added outcome and reach steps run after reach assignment." if added_steps else ""))
 
 
-def _checker_plan(bundle, vid: str, rows, entry: str) -> Dict:
-    """What the checker answers' writer would do with this video's rows on the bundle where it lies (checker_answers/apply.plan: reads only)."""
-    from mousereach.checker_answers import apply as _apply, STARTS_AT_SEGMENTATION, STARTS_AT_STEPS
-    return _apply.plan(Path(bundle), vid, rows, starts_at=STARTS_AT_STEPS if entry == ENTRY_STEPS else STARTS_AT_SEGMENTATION)
+def _checker_plan(bundle, vid: str, rows) -> Dict:
+    """What saving this video's rows would do on the bundle where it lies (checker_answers/apply.save_rows, dry run)."""
+    from mousereach.checker_answers import apply as _apply
+    return _apply.save_rows(Path(bundle), vid, rows, dry_run=True)
 
 
 def _checker_words(vid: str, entry: str, why_entry: str, plan: Dict) -> str:
     """The preview sentence of one video ordered for checker answers."""
     not_written = "; ".join("frames %s-%s NOT WRITTEN: %s" % (x.get("seg_start"), x.get("seg_end"), x.get("reason")) for x in plan["not_written"])
-    if entry != ENTRY_STEPS:
-        return ("%s is in the triage queue and %s: entry FROM SEGMENTATION, it can be taken back to run FROM SEGMENTATION with the version 3 segmenter "
-                "(then reach, outcome, assignment, the checks and the gate), and it gets NO CHECKER ANSWER: its segments change, and its %d row(s) of the "
-                "answers file were given on the segments as they are cut now.%s" % (vid, why_entry, plan["n_rows"], (" " + not_written) if not_written else ""))
+    run = ("entry NEW STEPS ONLY, it is not cut again" if entry == ENTRY_STEPS
+           else "entry FROM SEGMENTATION, it is run again from segmentation and the answers follow their frames")
     if plan["could_not_run"]:
-        return ("%s is in the triage queue and %s: entry NEW STEPS ONLY, but its checker answers could not be written now: %s."
-                % (vid, why_entry, plan["could_not_run"]))
+        return "%s is in the triage queue and %s: %s, but its checker answers could not be written now: %s." % (vid, why_entry, run, plan["could_not_run"])
     written = "; ".join("segment %d (frames %s-%s): %s%s, batch %s, %s"
                         % (w["segment_num"], w["row"].get("seg_start"), w["row"].get("seg_end"), w["outcome"],
                            (" by reach %d-%d" % tuple(w["reach"])) if w["reach"] else "", w["row"].get("batch"), w["row"].get("stage"))
                         for w in plan["write"])
-    return ("%s is in the triage queue and %s: entry NEW STEPS ONLY, it is not cut again and can be taken back to have its CHECKER ANSWERS written (its "
-            "cuts, reaches, outcomes and assignments, and any person's answers, marks and open questions, are kept; then the checks and the gate). Of its "
-            "%d row(s) of the answers file %d would be WRITTEN as decided by checkers%s%s"
-            % (vid, why_entry, plan["n_rows"], len(plan["write"]), (": " + written) if written else "", (". " + not_written) if not_written else ""))
+    return ("%s is in the triage queue and %s: it can be taken back with its CHECKER ANSWERS saved as triage answers, as decided by the checkers "
+            "(%s; a person's answers are kept). Of its %d row(s) of the answers file %d would be WRITTEN and %d are saved already%s%s"
+            % (vid, why_entry, run, plan["n_rows"], len(plan["write"]), len(plan["unchanged"]), (": " + written) if written else "",
+               (". " + not_written) if not_written else ""))
 
 
 def _set_aside_words(plan: Optional[Dict]) -> str:
@@ -828,10 +809,10 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
     boundaries there and nobody is at work on it (resegmentation_refusal; answers and notes do not refuse it); the reason it was there is kept beside it (_keep_reason).
     ``added_steps`` (off unless a person asks): every video taken back runs through the added outcome and reach steps; one the version 3 segmenter already cut
     starts at the checks and is not cut again (entry_for; ``entry`` in its dict says which).
-    ``checker_answers`` (off unless a person asks; the checkers' answers table as checker_answers.answers.load gives it): every video taken back carries
-    its rows of the table and has them written as decided by checkers on its way (mousereach/checker_answers); the entry is chosen as for
-    ``added_steps``, a video that is cut again gets no answer, and one none of whose rows could be written is not taken back (``did`` 'nothing to
-    write'). ``plan`` in a video's dict is what the writer would do (checker_answers/apply.plan)."""
+    ``checker_answers`` (off unless a person asks; the checkers' answers table as checker_answers.answers.load gives it): each video's rows are saved
+    as triage answers, as decided by the checkers, in its bundle before it is taken back (mousereach/checker_answers); the entry is chosen as for
+    ``added_steps``; a video none of whose rows could be saved is not taken back (``did`` 'nothing to write'). ``plan`` in a video's dict is what
+    saving would do (checker_answers/apply.save_rows, dry run)."""
     from mousereach.watcher import run_one
     out: List[Dict] = []
 
@@ -901,24 +882,22 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
                                    "were given on its segments there); nothing was done" % vid)
                     continue
                 _entry, why_entry = entry_and_why(_queue_bundle(vid), vid)
-                rec["plan"] = _checker_plan(_queue_bundle(vid), vid, rows, rec["entry"])
+                rec["plan"] = _checker_plan(_queue_bundle(vid), vid, rows)
                 words = _checker_words(vid, rec["entry"], why_entry, rec["plan"])
-                if rec["entry"] == ENTRY_STEPS and rec["plan"]["could_not_run"]:
+                if rec["plan"]["could_not_run"]:
                     rec.update(did="refused", said="%s was not taken back: its checker answers could not be written now (%s)"
                                                    % (vid, rec["plan"]["could_not_run"]))
                     continue
-                if rec["entry"] == ENTRY_STEPS and not rec["plan"]["write"] and not added_steps:
+                if not rec["plan"]["write"] and not rec["plan"]["unchanged"] and not added_steps:
                     rec.update(did="nothing to write", said="%s was not taken back, none of its %d row(s) of the answers file can be written: %s"
                                % (vid, rec["plan"]["n_rows"],
                                   "; ".join("frames %s-%s NOT WRITTEN: %s" % (x.get("seg_start"), x.get("seg_end"), x.get("reason"))
                                             for x in rec["plan"]["not_written"])))
                     continue
-                checker = {"rows": rows, "files": checker_answers.get("files") or []}
-                if not added_steps:
-                    start = ("the checker answers (its cuts, reaches, outcomes and assignments kept)" if rec["entry"] == ENTRY_STEPS
-                             else "segmentation; it is cut again and gets no checker answer")
-                else:
-                    start += "; its checker answers are written before them" if rec["entry"] == ENTRY_STEPS else "; it is cut again and gets no checker answer"
+                checker = {"rows": rows}
+                start = ("the added outcome and reach steps" if added_steps else
+                         "the checks" if rec["entry"] == ENTRY_STEPS else "segmentation")
+                start += ", its checker answers saved first"
                 if preview:
                     rec.update(did="would take back", said=words)
                     if added_steps:
@@ -938,6 +917,13 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
                 rec["said"] = why
                 _say(vid, why)
                 continue
+            if checker is not None and checker.get("result"):
+                saved = checker["result"]
+                start += " (%d segment(s) saved as decided by the checkers, %d NOT WRITTEN%s)" % (
+                    len(saved["write"]), len(saved["not_written"]),
+                    "".join("; frames %s-%s: %s" % (x.get("seg_start"), x.get("seg_end"), x.get("reason")) for x in saved["not_written"]))
+                for p in saved["problems"]:
+                    start += " [!] %s" % p
             taken = True            # from here on the video is in Processing, set to start at segmentation: whatever goes wrong, it is there for the watcher or a later run
             sent.append(vid)
             if _watcher_is_running():
@@ -1037,19 +1023,18 @@ def main(argv=None) -> int:
                           "is one of the pellet's reaches, and no input file changed after the stored run scored the video. Otherwise the chain is run. "
                           "--preview says which"))
     ap.add_argument("--checker-answers", dest="checker_answers", metavar="FILE_OR_FOLDER",
-                    help=("write the answers of the CHECKERS for the named triage videos (use with --list or video names, and --preview first): the "
-                          "checkers' answers table (answers_all.csv) or a folder holding it (also one answers_all.csv per folder directly inside). A segment "
-                          "is written, as DECIDED BY CHECKERS (its own source: never a person's answer, never a review record, no algorithm version raised), "
-                          "only when its row is a case of a batch that passed every test pellet on which the checkers agreed; its frames are exactly a "
-                          "segment of the video's files; its reach is exactly one detected reach of that segment (none for untouched); the segment is still "
-                          "open; and no person answered, marked or asks about it. A bench / hand-score question is written like any other (the sheet is not changed). An answer that no longer fits "
-                          "(no segment has exactly its frames, or its reach is not exactly one detected reach of it) is set aside by itself: the "
-                          "video's other answers are written and that segment stays open for a person. Nothing is written for a video whose own "
-                          "files disagree about its segments or whose cuts are in doubt. Every row not written is recorded with its reason (NOT WRITTEN: reason). A video "
-                          "the version 3 segmenter or a person cut keeps its cuts, reaches, outcomes and assignments (entry NEW STEPS ONLY); any other video "
-                          "is re-run from segmentation as without this flag and gets NO checker answer, because its segments change. --preview says, per "
-                          "video, the entry and what would be written. A video none of whose rows can be written is not taken back. With --lot-report: the "
-                          "checker answers' report for the named videos"))
+                    help=("save the answers of the CHECKERS for the named triage videos (use with --list or video names, and --preview first): the "
+                          "checkers' answers table (answers_all.csv) or a folder holding it (also one answers_all.csv per folder directly inside). Each "
+                          "agreed answer of a batch that passed every test pellet is saved by the triage window's own save (review file, lasting copy, "
+                          "index, call on every reach), under the name \"decided by the checkers\": it counts as a person's triage answer does and "
+                          "survives re-runs. A person's answer, note, mark or open \"are you sure?\" is never written over; an earlier answer of the "
+                          "checkers is replaced. A segment whose frames or reach do not fit the files, whose cuts are in doubt or which is not open is NOT "
+                          "WRITTEN, with its reason; the video's other segments are still saved (nothing is saved for a video whose own files disagree about its "
+                          "segments). The video is then taken back as without this flag "
+                          "(one already cut by the version 3 segmenter or a person keeps its cuts and runs from the checks). --preview says per video "
+                          "what would be saved and writes nothing. A video none of whose rows can be saved is not taken back. With --lot-report: the "
+                          "checker answers' report for the named videos. Example: mousereach-rerun-from-segmentation --checker-answers answers_all.csv "
+                          "--list videos.txt --preview"))
     ap.add_argument("--lot-report", action="store_true",
                     help=("send nothing: say what the added outcome and reach steps did for the named videos, read from their own files wherever they are "
                           "now (videos run, pellets decided, pellets NOT SURE by rule, videos that COULD NOT RUN by cause, videos not run yet); with --list "

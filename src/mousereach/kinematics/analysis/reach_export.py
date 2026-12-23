@@ -18,8 +18,9 @@ from typing import Any, Dict, List, Optional
 
 from mousereach.config import Paths
 
-# The sources that are a PERSON's answer. "checkers" (the checkers,
-# mousereach/checker_answers) and "algo" are not: human_corrected is false there.
+# The sources that are a saved ANSWER. "checkers" (a checker answer written the
+# old way) and "algo" are not: human_corrected is false there. A checker answer
+# saved as a triage answer is "human_review", told apart by reviewed_by.
 PERSON_SOURCES = ("human_review", "ground_truth")
 
 
@@ -327,7 +328,7 @@ def main() -> None:
               "yet gets basic rows from its _reaches.json and "
               "_pellet_outcomes.json: the ALGORITHM'S OWN CALLS before any "
               "person's answer (outcome_source 'algo', or 'checkers' for a "
-              "segment the checkers decided); the command names "
+              "checker answer written the old way); the command names "
               "those videos. Takes no options; runs immediately.")
         return
     processing = Paths.PROCESSING

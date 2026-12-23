@@ -235,6 +235,15 @@ RUN_PIPELINE_BUTTON_TEXT = "Run the pipeline now"
 RUN_CHOSEN_BUTTON_TEXT = "Run chosen videos..."
 RERUN_BUTTON_TEXT = "Re-run triage videos from segmentation..."
 
+# Checker answers written the old way (checker_answers/convert.py is the code, and the command).
+CONVERT_BUTTON_TEXT = "Convert old checker answers..."
+CONVERT_NOTE = (
+    "\"Convert old checker answers...\" turns answers of the checkers that were written into a video's outcome files "
+    "into triage answers saved as a person's are, under the name \"decided by the checkers\". It shows what would change "
+    "first and asks. A person's answers are never changed. A filed video's results follow when the server watcher next "
+    "checks it. Same as: mousereach-convert-checker-answers."
+)
+
 # Shown under the button (watcher/rerun_from_segmentation.py is the code, and the command).
 RERUN_NOTE = (
     "\"Re-run triage videos from segmentation...\" takes videos that wait in the triage "
@@ -416,6 +425,12 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self.rerun_btn.setToolTip(RERUN_NOTE)
         self.rerun_btn.clicked.connect(self._pick_and_rerun)
         root.addWidget(self.rerun_btn)
+
+        self.convert_btn = QPushButton(CONVERT_BUTTON_TEXT)
+        self.convert_btn.setStyleSheet("padding: 8px;")
+        self.convert_btn.setToolTip(CONVERT_NOTE)
+        self.convert_btn.clicked.connect(self._pick_and_convert)
+        root.addWidget(self.convert_btn)
         root.addWidget(short_note(
             "Takes videos waiting in the triage queue back and runs them again "
             "from the segmentation step.", RERUN_NOTE, RERUN_BUTTON_TEXT))
@@ -520,6 +535,73 @@ class UnifiedPipelineWidget(WatcherControlWidget):
             return
         self.rerun(ids)
 
+    def _pick_and_convert(self):
+        """Ask which videos (names, a list file, or all), show what would change, then convert after a question."""
+        from qtpy.QtWidgets import QFileDialog, QInputDialog
+        from mousereach.watcher.rerun_from_segmentation import read_list_file
+        names, ok = QInputDialog.getText(
+            self, CONVERT_BUTTON_TEXT,
+            "Video names (separated by spaces), or ALL for every video with old checker answers. "
+            "Leave empty to choose a list file instead:")
+        if not ok:
+            return
+        try:
+            if names.strip().upper() == "ALL":
+                ids = None
+            elif names.strip():
+                ids = names.replace(",", " ").split()
+            else:
+                path, _ = QFileDialog.getOpenFileName(self, "Choose a list of video names", "", "Text files (*.txt *.csv);;All files (*)")
+                if not path:
+                    return
+                ids = read_list_file(path)
+        except Exception as e:
+            self._chosen_log.append("[NOT DONE] could not read the choice: %s" % e)
+            return
+        self.convert_checker_answers(ids, dry_run=True)
+
+    def convert_checker_answers(self, ids, dry_run: bool) -> None:
+        """checker_answers/convert.convert (the command's function) on a background thread; ``ids`` None: every video that needs it.
+        After a preview that found something to convert, ask and then convert."""
+        if self._chosen_thread is not None and self._chosen_thread.is_alive():
+            self._chosen_log.append("A run of chosen videos is still going; wait for it.")
+            return
+        relay = self._chosen_relay
+        self._convert_next = None
+
+        def _work():
+            from mousereach.checker_answers import convert as conv
+            try:
+                chosen = conv.find_videos() if ids is None else list(ids)
+                res = conv.convert(chosen, dry_run=dry_run, progress=relay.line.emit)
+                for line in res["lines"]:
+                    relay.line.emit(line)
+                n = sum(len(r["converted"]) for r in res["records"])
+                if dry_run and n:
+                    self._convert_next = (chosen, n)
+            except Exception as e:
+                relay.line.emit(f"[FAIL] {e}")
+            relay.done.emit()
+
+        self._chosen_log.append("Looking at what would change..." if dry_run else "Converting...")
+        self.chosen_btn.setEnabled(False)
+        self.rerun_btn.setEnabled(False)
+        self.convert_btn.setEnabled(False)
+        self._chosen_thread = threading.Thread(target=_work, daemon=True, name="convert-checker-answers")
+        self._chosen_thread.start()
+
+    def _confirm_convert(self):
+        from qtpy.QtWidgets import QMessageBox
+        if not self._convert_next:
+            return
+        chosen, n = self._convert_next
+        self._convert_next = None
+        answer = QMessageBox.question(
+            self, CONVERT_BUTTON_TEXT, "%d segment(s) would be converted. Convert them now?" % n,
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if answer == QMessageBox.Yes:
+            self.convert_checker_answers(chosen, dry_run=False)
+
     def rerun(self, ids) -> None:
         """Re-run ``ids`` from segmentation on a background thread (watcher/rerun_from_segmentation.py:
         rerun_from_segmentation, the function the command calls); each result is shown on the tab."""
@@ -547,7 +629,11 @@ class UnifiedPipelineWidget(WatcherControlWidget):
     def _chosen_finished(self):
         self.rerun_btn.setEnabled(True)
         self.chosen_btn.setEnabled(True)
+        self.convert_btn.setEnabled(True)
         self._chosen_log.append("Done.")
+        if getattr(self, "_convert_next", None):
+            from qtpy.QtCore import QTimer
+            QTimer.singleShot(0, self._confirm_convert)
         try:
             self._refresh()
         except Exception:
@@ -623,7 +709,7 @@ class UnifiedPipelineWidget(WatcherControlWidget):
 
 __all__ = ["UnifiedPipelineWidget", "run_the_pipeline_now", "run_pipeline_widget",
            "run_pipeline_allowed", "live_run_pipeline_widget", "RUN_PIPELINE_INTRO", "RUN_PIPELINE_BUTTON_TEXT",
-           "RUN_CHOSEN_BUTTON_TEXT", "RERUN_BUTTON_TEXT", "RERUN_NOTE", "SELECTION_NOTE", "PRIORITY_INTRO",
+           "RUN_CHOSEN_BUTTON_TEXT", "RERUN_BUTTON_TEXT", "RERUN_NOTE", "CONVERT_BUTTON_TEXT", "CONVERT_NOTE", "SELECTION_NOTE", "PRIORITY_INTRO",
            "role_explanation", "chosen_summary_line", "rerun_confirmation", "confirm_rerun"]
 
 

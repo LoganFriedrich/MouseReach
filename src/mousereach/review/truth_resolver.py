@@ -40,9 +40,9 @@ outcomes):
 
 Provenance is stamped on every element:
     outcome_source in {"algo","checkers","human_review","ground_truth"}     (per segment)
-        "checkers": no person and no algorithm step decided the segment; the
-        checkers did (mousereach/checker_answers wrote their answer
-        into the outcomes file with a ``checkers`` block). It is its own
+        "checkers": a checker answer written the OLD way, into the outcomes file
+        with a ``checkers`` block (answers saved now are review records and
+        read as "human_review", reviewer "decided by the checkers"). It is its own
         source: never "human_review", and any person's answer or ground truth
         on the segment replaces it, as it replaces an algorithm's call.
     reach_source   in {"algo","ground_truth","human_review"}                (per reach)

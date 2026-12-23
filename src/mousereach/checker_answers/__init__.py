@@ -1,4 +1,4 @@
-"""Answers of the checkers, written into a waiting triage video's own outcome and reach-assignment files as DECIDED BY CHECKERS.
+"""Answers of the checkers, saved as triage answers under the name "decided by the checkers".
 
 WHAT A CHECKER ANSWER IS
     Open triage segments are shown, in batches with hidden test pellets (controls), to independent checkers that see pictures and nothing else. A
@@ -7,33 +7,15 @@ WHAT A CHECKER ANSWER IS
     outside this package; its result is a table of answers (``answers_all.csv``; answers.py says which columns are read).
 
 WHAT THIS PACKAGE DOES
-    It writes those answers into the video's files so the segment leaves the person's queue:
-      * NOT as a person's answer and NOT as a review record (an answered review record reads downstream as ``human_review`` whoever wrote it);
-      * NOT as a call of the outcome or assignment algorithm either: no algorithm version is raised, and the segment carries a ``checkers`` block that
-        names the stage, the batch, the answers file and its sha256, the call the algorithms had made before, the date and this writer's version;
-      * downstream the segment reads with its own source: ``outcome_source`` "checkers", ``causal_reach_source`` "checkers", ``human_corrected`` false
-        (review/truth_resolver.py, kinematics/core/feature_extractor.py, kinematics/analysis/reach_export.py). A person's answer or ground truth on the
-        same segment outranks it, as it outranks every call no person made.
+    It saves those answers by the triage window's own save (review.triage_answers.save_answers): they count exactly as a person's triage answers do,
+    and are told from them by the name alone (``reviewed_by``). A person's answer is never written over (apply.py).
 
 WHERE IT RUNS
-    Only for a video a person's take-back ordered (watcher/rerun_from_segmentation.py, ``--checker-answers``): the take-back leaves a run marker
-    beside the video (``<video>_run_checker_answers.json``, pipeline/fsutil.py: RUN_MARKER_SUFFIXES) that carries the video's rows of the answers
-    file. The watcher calls run_step_status after reach assignment and before the added outcome and reach steps, the manifest, the checks and the gate
-    (watcher/orchestrator.py: _checker_answers). The marker belongs to the run and never leaves Processing with the video's files. A marker is applied
-    once per outcomes file; a later pass of the assignment step, which writes the assignments file anew, gets the named reaches put back
-    (apply.reapply_reaches), with or without a marker.
+    A person orders it: ``mousereach-rerun-from-segmentation --checker-answers`` saves the answers in the queue bundle and takes the video back
+    (watcher/rerun_from_segmentation.py). A run marker an earlier version left beside a video in Processing is still honoured (run_step_status).
 
-    A video that is cut again on its way (the take-back's from-segmentation entry) gets NO answer: the answers were given on the earlier segments.
-
-WHAT IS NEVER WRITTEN (apply.py lists every rule and its reason; each refusal is recorded per segment as NOT WRITTEN: reason)
-    A control row, a row of a batch that failed a test pellet, a "cannot tell"; a segment that is no longer open by the tool's own rule
-    (review/triage_status); a segment a person answered, marked or asks "are you sure?" about; an answer that no longer fits its segment (frames that
-    are not exactly a segment's, a reach that is not exactly one detected reach of the segment) -- that one is set aside and the video's other answers
-    are written; and anything for a video that was cut again, whose cuts are in doubt, or whose own files disagree about its segments.
-
-A BENCH / HAND-SCORE QUESTION IS WRITTEN (a segment open because the hand-scored sheet disagrees with the algorithm): the checkers' agreed answer
-    settles it, the sheet and the score kept with the video are not changed, and the hand-score check does not ask again about a segment the checkers
-    decided (watcher/hand_scores.check).
+FILES WRITTEN THE OLD WAY (a ``checkers`` block in the outcomes file, outcome_source "checkers") stay understood by every reader until converted
+    (convert.py, ``mousereach-convert-checker-answers``).
 
 ASCII-only text (it is printed on Windows consoles).
 """
@@ -48,13 +30,12 @@ from mousereach.pipeline.fsutil import CHECKER_ANSWERS_MARKER_SUFFIX as MARKER_S
 
 logger = logging.getLogger(__name__)
 
-# The version of this WRITER (not of an algorithm: the outcome detector's and the assignment's versions are never raised by it). Raise it when what
-# is written, or when it is written, changes.
-WRITER_VERSION = "1.0.0"
+# The version of this package's writing (not of an algorithm). 2: answers are saved as triage answers.
+WRITER_VERSION = "2.0.0"
 
-# The source name every reader uses for a segment decided here (outcome_source, causal_reach_source, reach_outcome_source).
+# The source name every reader uses for a segment written the old way (outcome_source, causal_reach_source, reach_outcome_source).
 SOURCE = "checkers"
-# The keys this writer leaves: the block on a decided segment (and the flag on its reaches), the file-level flag, the record of a run, the record of
+# The keys the old way left: the block on a decided segment (and the flag on its reaches), the file-level flag, the record of a run, the record of
 # a run that could not be made.
 BLOCK_KEY = "checkers"
 FILE_KEY = "checker_answers"
@@ -74,7 +55,7 @@ STARTS_AT_SEGMENTATION = "segmentation"
 
 def decided_by_checkers(seg) -> bool:
     """True when this outcomes-file segment is one the checkers decided and nothing has reopened: it carries the block, its stage is the writer's,
-    and it is neither flagged for a person nor "triaged". THE one definition every downstream reader asks (the source "checkers")."""
+    and it is neither flagged for a person nor "triaged". THE one definition every downstream reader asks (files written the old way: the source "checkers")."""
     return (isinstance(seg, dict) and isinstance(seg.get(BLOCK_KEY), dict) and str(seg.get("stage") or "").startswith(STAGE_PREFIX)
             and not seg.get("flagged_for_review") and seg.get("outcome") != "triaged")
 
@@ -104,46 +85,36 @@ def read_marker(folder, video_id: str) -> Optional[dict]:
 
 def run_step_status(folder, video_id: str) -> dict:
     """The pipeline step, called by the orchestrator after reach assignment. Returns ``{"said": one sentence for the log or None, "could_not_run":
-    the cause or None, "written": n, "not_written": {reason: n}}``. Never raises and never fails the video: when the answers cannot be written the
-    files stay as the earlier steps wrote them (but for the recorded cause) and the video goes on to the checks.
+    the cause or None, "written": n, "not_written": {reason: n}}``. Never raises and never fails the video.
 
-      * no marker: only the reaches the checkers named earlier are put back on the assignments file (apply.reapply_reaches);
-      * a marker this outcomes file already took (``checker_answers_run.marker_requested_at``): the same;
-      * a marker not yet taken: its rows are written by the rules of apply.py, and the outcomes file records what was written and why each other
-        row was NOT WRITTEN."""
+      * a run marker (left by an earlier version's take-back): its rows are saved as triage answers (apply.save_rows);
+      * the reaches the checkers named in a file written the old way are put back on the assignments file (apply.reapply_reaches)."""
     from . import apply
     folder = Path(folder)
     out = {"said": None, "could_not_run": None, "written": 0, "not_written": {}}
     try:
-        if not (folder / ("%s_pellet_outcomes.json" % video_id)).is_file() or not (folder / ("%s_reach_assignments.json" % video_id)).is_file():
-            if ordered_for(folder, video_id):
-                out.update(could_not_run="the video has no outcomes or no assignments file",
-                           said="checker answers COULD NOT BE WRITTEN (the video has no outcomes or no assignments file); the video goes on")
-            return out
-        marker = read_marker(folder, video_id)
-        if marker is None or apply.marker_taken(folder, video_id, marker):
+        n = 0
+        if (folder / ("%s_pellet_outcomes.json" % video_id)).is_file() and (folder / ("%s_reach_assignments.json" % video_id)).is_file():
             n = apply.reapply_reaches(folder, video_id)
-            if n:
-                out["said"] = "checker answers: the causal reach of %d segment(s) the checkers decided earlier put back on the assignments file" % n
+        if n:
+            out["said"] = "checker answers: the causal reach of %d segment(s) the checkers decided earlier put back on the assignments file" % n
+        marker = read_marker(folder, video_id)
+        if marker is None:
             return out
-        summary = apply.write_answers(folder, video_id, marker)
-        if summary["could_not_run"]:
-            out.update(could_not_run=summary["could_not_run"],
-                       said="checker answers COULD NOT BE WRITTEN, the video goes on as without them (%s)" % summary["could_not_run"])
+        res = apply.save_rows(folder, video_id, [r for r in (marker.get("answers") or []) if isinstance(r, dict)])
+        if res["could_not_run"]:
+            out.update(could_not_run=res["could_not_run"],
+                       said="checker answers COULD NOT BE WRITTEN, the video goes on as without them (%s)" % res["could_not_run"])
             return out
-        for x in summary["not_written"]:
+        for x in res["not_written"]:
             out["not_written"][x["why"]] = out["not_written"].get(x["why"], 0) + 1
-        out["written"] = len(summary["written"])
-        out["said"] = ("checker answers (writer %s): %d row(s) for this video, %d segment(s) written as decided by checkers, %d NOT WRITTEN%s"
-                       % (WRITER_VERSION, summary["n_rows"], out["written"], len(summary["not_written"]),
+        out["written"] = len(res["write"])
+        out["said"] = ("checker answers: %d row(s) for this video, %d segment(s) saved as decided by the checkers, %d already saved, %d NOT WRITTEN%s"
+                       % (res["n_rows"], out["written"], len(res["unchanged"]), len(res["not_written"]),
                           (" (%s)" % "; ".join("%d x %s" % (n, why) for why, n in sorted(out["not_written"].items()))) if out["not_written"] else ""))
         return out
     except Exception as e:
         logger.exception("%s: checker answers", video_id)
         cause = "an error in the step: %s" % e
-        try:
-            apply.note_could_not_run(folder, video_id, cause)
-        except Exception:
-            pass
         out.update(could_not_run=cause, said="checker answers COULD NOT BE WRITTEN, the video goes on as without them (%s)" % cause)
         return out
