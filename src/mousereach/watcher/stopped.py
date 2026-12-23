@@ -283,6 +283,8 @@ def decide(db, video_id: str, why: str, by: str, *, dry_run: bool = False,
     if not why:
         return False, f"{video_id}: no reason given; a decision needs one."
     row = db.get_video(video_id)
+    if row is None and db.get_collage(video_id) is not None:
+        return _decide_recording(db, video_id, why, by, dry_run=dry_run, when=when)
     if row is None:
         return False, f"{video_id}: this machine's database has no row for it."
     if row.get("state") != UNRESOLVABLE:
@@ -300,10 +302,77 @@ def decide(db, video_id: str, why: str, by: str, *, dry_run: bool = False,
     return True, f"{video_id}: {'would be ' if dry_run else ''}recorded as: {new}"
 
 
+def _recording_file_present(row: dict, filename: str) -> Optional[Path]:
+    """Where the recording's file is (the path its row records, or the intake
+    folder), or None when it is in neither."""
+    from mousereach.config import Paths
+    places = [Path(row["source_path"])] if row.get("source_path") else []
+    if Paths.MULTI_ANIMAL_SOURCE:
+        places.append(Path(Paths.MULTI_ANIMAL_SOURCE) / filename)
+    for p in places:
+        try:
+            if p.is_file():
+                return p
+        except OSError:
+            continue
+    return None
+
+
+def undecided_failed_recordings(rows: Iterable[dict]) -> List[dict]:
+    """The 'failed' recording rows a person has NOT decided are settled: the
+    ones the status count and the "Retry a collage..." list show."""
+    return [r for r in rows if not is_decided(r.get("validation_error"))]
+
+
+def _decide_recording(db, filename: str, why: str, by: str, *, dry_run: bool = False,
+                      when: Optional[str] = None) -> Tuple[bool, str]:
+    """``decide`` for a RECORDING's row (named by its file name). Only a row
+    that is 'failed' with no file behind it (not where the row says and not
+    in the intake folder) is decided: the leftover of a recording that was
+    renamed, which no retry can ever cut. WHY the file check: a failed
+    recording whose file is there has work left (its retry command). The
+    state stays 'failed'; the decision is the fixed start of its error text,
+    read through ``is_decided`` like a video row's."""
+    row = db.get_collage(filename)
+    if row.get("state") != FAILED:
+        return False, (f"{filename}: its row is '{row.get('state')}', not failed; only a "
+                       f"failed recording with no file is decided this way.")
+    old = row.get("validation_error") or ""
+    if is_decided(old):
+        return False, f"{filename}: already decided ({old})"
+    here = _recording_file_present(row, filename)
+    if here is not None:
+        return False, (f"{filename}: its file is at {here}; not decided. Retry it with "
+                       f"mousereach-watch-reprocess --collage, or record a recording issue.")
+    if when is None:
+        from datetime import datetime
+        when = datetime.now().strftime("%Y-%m-%d")
+    new = decided_reason(why, by, when, old)
+    if not dry_run:
+        db.force_collage_state(filename, FAILED, validation_error=new)
+        db.log_step(filename, "decide", "decided", message=new)
+    return True, f"{filename}: {'would be ' if dry_run else ''}recorded as: {new}"
+
+
+def _undecide_recording(db, filename: str, *, dry_run: bool = False) -> Tuple[bool, str]:
+    row = db.get_collage(filename)
+    old = row.get("validation_error") or ""
+    if row.get("state") != FAILED or not is_decided(old):
+        return False, f"{filename}: not a decided row; nothing to take back."
+    before = reason_before(old) or "decision taken back; no earlier reason recorded"
+    if not dry_run:
+        db.force_collage_state(filename, FAILED, validation_error=before)
+        db.log_step(filename, "decide", "taken back", message=before)
+    return True, (f"{filename}: {'would be ' if dry_run else ''}listed as failed again "
+                  f"({before})")
+
+
 def undecide(db, video_id: str, *, dry_run: bool = False) -> Tuple[bool, str]:
     """Take a decision back: the row gets the reason it had before, and is
     listed as waiting again. ``(changed, message)``."""
     row = db.get_video(video_id)
+    if row is None and db.get_collage(video_id) is not None:
+        return _undecide_recording(db, video_id, dry_run=dry_run)
     if row is None:
         return False, f"{video_id}: this machine's database has no row for it."
     old = row.get("error_message") or ""

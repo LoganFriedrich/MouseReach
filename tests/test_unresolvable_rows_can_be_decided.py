@@ -172,3 +172,53 @@ def test_decide_without_a_reason_is_refused(db, monkeypatch, capsys):
         _run_cli(monkeypatch, db, "--decide", TYPO)
     assert e.value.code == 2
     assert db.get_video(TYPO)["error_message"] == WHY_TYPO
+
+
+# ---- a failed recording row with no file behind it (left by a rename)
+
+REC = ("20200401_ABC0113,ABC0208,ABC0209,ABC0210,"
+       "ABC0214,ABC0215,ABC0000,ABC0001_E1.mkv")
+
+
+@pytest.fixture
+def rec_db(db, tmp_path, monkeypatch):
+    intake = tmp_path / "intake"
+    intake.mkdir()
+    monkeypatch.setattr(config.Paths, "MULTI_ANIMAL_SOURCE", intake, raising=False)
+    db.register_collage(REC, str(intake / REC))
+    db.force_collage_state(REC, "failed", validation_error="Collage not found: test")
+    return db
+
+
+def test_a_failed_recording_with_no_file_is_decided_and_taken_back(rec_db):
+    from mousereach.watcher.control_widget import failed_collage_choices
+    assert [c[0] for c in failed_collage_choices(rec_db)] == [REC]
+    ok, msg = stopped.decide(rec_db, REC, "renamed; the recording is filed under its "
+                             "right name", "tester", when="2099-04-02")
+    assert ok, msg
+    row = rec_db.get_collage(REC)
+    assert row["state"] == "failed"
+    assert stopped.is_decided(row["validation_error"])
+    assert "Collage not found: test" in row["validation_error"]
+    assert failed_collage_choices(rec_db) == []
+    assert stopped.undecided_failed_recordings(rec_db.get_collages_in_state("failed")) == []
+    assert not stopped.decide(rec_db, REC, "again", "tester")[0]
+    ok, _ = stopped.undecide(rec_db, REC)
+    assert ok
+    assert rec_db.get_collage(REC)["validation_error"] == "Collage not found: test"
+    assert [c[0] for c in failed_collage_choices(rec_db)] == [REC]
+
+
+def test_a_failed_recording_whose_file_is_there_is_not_decided(rec_db, tmp_path):
+    (tmp_path / "intake" / REC).write_bytes(b"x")
+    ok, msg = stopped.decide(rec_db, REC, "renamed", "tester")
+    assert not ok and "its file is at" in msg
+    assert rec_db.get_collage(REC)["validation_error"] == "Collage not found: test"
+
+
+def test_a_recording_that_is_not_failed_is_not_decided_and_dry_run_writes_nothing(rec_db):
+    ok, _ = stopped.decide(rec_db, REC, "renamed", "tester", dry_run=True)
+    assert ok and rec_db.get_collage(REC)["validation_error"] == "Collage not found: test"
+    rec_db.force_collage_state(REC, "cropped")
+    ok, msg = stopped.decide(rec_db, REC, "renamed", "tester")
+    assert not ok and "not failed" in msg

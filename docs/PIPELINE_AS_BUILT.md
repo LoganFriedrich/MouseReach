@@ -610,7 +610,11 @@ What changed:
   restores the earlier reason. **Why a start of the reason and not a new
   state:** every other meaning of an unresolvable row is recorded that way
   (posed files on their way, waiting in the shared singles folder), so no
-  transition, handler or database column had to change.
+  transition, handler or database column had to change. The same command
+  takes a recording's file name for a `failed` recording row with no file
+  behind it (left by a rename): the marker goes into the row's error text, the
+  status command counts it as "Decided, no such recording" and the retry list
+  omits it (`stopped.undecided_failed_recordings`).
 - `mousereach-watch-unresolvable --recut <recording file>` sends a recording
   to the cut step again for its unresolvable children
   (`stopped.recut_recording`). The cut step skips a child whose row is past

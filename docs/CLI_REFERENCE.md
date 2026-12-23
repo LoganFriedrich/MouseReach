@@ -2434,7 +2434,10 @@ Handle DB rows whose video file this node cannot find anywhere.
               settled for good (a name typo for a video filed under its
               right name, an empty camera position, a duplicate). They are
               then shown as decided, not as videos that wait. Needs
-              --reason. Nothing is moved or deleted.
+              --reason. Nothing is moved or deleted. A recording's file
+              name can be given too: a 'failed' recording row with no
+              file behind it (left by a rename) is then counted as
+              decided, not as failed.
   --undecide  Take such a decision back; the row gets its earlier reason.
   --recut     Cut the named recordings (file names, e.g. ..._F1.mkv) again
               so that their unresolvable children are cut and posed. Run it
@@ -2473,6 +2476,14 @@ status report no longer counts it as stopped, and `--retry` and the Re-run
 button leave it alone. Only a row that is `unresolvable` at that moment can be
 decided; any other is refused and nothing changes. `--undecide <id>` puts the
 earlier reason back.
+
+A recording's row can be decided the same way, by its file name, when it is
+`failed` and its file is neither where the row says nor in the intake folder:
+the row a renamed recording leaves behind ("Collage not found"), which no
+retry can cut. It stays `failed` with the same start of its error text;
+`mousereach-watch-status` then counts it as "Decided, no such recording" and
+the "Retry a collage..." list leaves it out. A failed recording whose file is
+there is refused (retry it, or record a recording issue).
 
 **Cutting a recording again for its parked children.** When a recording is
 cut again, a child whose row is `unresolvable` is skipped as already

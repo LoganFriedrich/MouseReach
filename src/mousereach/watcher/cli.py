@@ -692,7 +692,21 @@ status every node last reported.
     print(f"  Cropping:     {collage_states.get('cropping', 0)}")
     print(f"  Cropped:      {collage_states.get('cropped', 0)}")
     print(f"  Quarantined:  {collage_states.get('quarantined', 0)}")
-    print(f"  Failed:       {collage_states.get('failed', 0)}")
+    # A failed recording a person decided is settled (a row left by a rename,
+    # no file behind it: mousereach-watch-unresolvable --decide) is counted
+    # on its own line, not as failed.
+    failed_recs = collage_states.get('failed', 0)
+    decided_recs = 0
+    if failed_recs:
+        try:
+            from mousereach.watcher import stopped as _st
+            rows = db.get_collages_in_state('failed')
+            decided_recs = len(rows) - len(_st.undecided_failed_recordings(rows))
+        except Exception:
+            decided_recs = 0
+    print(f"  Failed:       {failed_recs - decided_recs}")
+    if decided_recs:
+        print(f"  Decided, no such recording: {decided_recs}")
     print(f"  Recording issue: {collage_states.get('recording_issue', 0)}")
     print()
 
@@ -3051,7 +3065,10 @@ Handle DB rows whose video file this node cannot find anywhere.
               settled for good (a name typo for a video filed under its
               right name, an empty camera position, a duplicate). They are
               then shown as decided, not as videos that wait. Needs
-              --reason. Nothing is moved or deleted.
+              --reason. Nothing is moved or deleted. A recording's file
+              name can be given too: a 'failed' recording row with no
+              file behind it (left by a rename) is then counted as
+              decided, not as failed.
   --undecide  Take such a decision back; the row gets its earlier reason.
   --recut     Cut the named recordings (file names, e.g. ..._F1.mkv) again
               so that their unresolvable children are cut and posed. Run it

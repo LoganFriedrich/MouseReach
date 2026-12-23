@@ -99,7 +99,9 @@ def failed_collage_choices(db) -> List[Tuple[str, str]]:
     how often it was retried and its last error, so a person picks the one
     whose cause they fixed. Never raises (an unreadable database lists none)."""
     try:
-        rows = db.get_collages_in_state('failed') or []
+        from mousereach.watcher.stopped import undecided_failed_recordings
+        # A row a person decided is settled (no such recording) is not offered.
+        rows = undecided_failed_recordings(db.get_collages_in_state('failed') or [])
     except Exception:
         return []
     return [(r.get('filename'),
