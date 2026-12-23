@@ -58,7 +58,10 @@ from .hand_cuts import (invalidate_stale_downstream, mark_as_hand_cuts,  # noqa:
                         drop_unfinished, add_video_note, video_notes,
                         release_after_hand_cuts, asked_again_note,
                         save_fixer_cuts, AnswersNotMarked, is_uncut_bundle,
-                        find_pose_file, DOUBLED_CUT_FRAMES)
+                        find_pose_file, DOUBLED_CUT_FRAMES,
+                        call_record, removal_record, uncalled_cuts, calls_to_store,
+                        doubled_cuts, must_ask_all_there_is, unfinished_words, saved_words,
+                        is_released, suggest_to_recording, login_name)
 
 
 from qtpy.QtCore import Qt
@@ -80,21 +83,9 @@ CHIP_COLUMNS = 3
 from . import filming_problem
 from .keyboard import keep_typing_in_panel, review_keys_on_layer
 
-# How close a proposed boundary has to be to an existing one to count as "the
-# same boundary". The segmenter merges candidates within 30 frames, so anything
-# inside that is the same tray advance seen twice.
-# It only marks proposals: a person may set two cuts this close (the tray can be
-# moved twice in a row), so it never refuses a person's cut.
-SAME_BOUNDARY_FRAMES = 30
-
-
-def read_segmentation(path: Path) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
-def needs_fixing(seg: dict) -> List[str]:
-    """The segmenter's own reasons this video wants a person, if any."""
-    return list((seg or {}).get("needs_human") or [])
+from .reseg_state import (SAME_BOUNDARY_FRAMES, find_video_file, load_state,  # noqa: F401
+                          needs_fixing, needs_reseg, queue_listing, read_segmentation,
+                          still_waiting, stretch_flag)
 
 
 def segments_from(boundaries: List[int], total_frames: int) -> List[tuple]:
@@ -848,54 +839,14 @@ is opened.
     def _load_queue(self):
         """Videos that cannot leave the queue until a person sets or confirms
         their cuts (see _needs_reseg)."""
-        from .queue_groups import in_group
         self._queue = []
         group = getattr(self, "_group", None)
         if not self.queue_dir.is_dir():
             self.header.setText("Queue not found: %s" % self.queue_dir)
             return
-        for bundle in sorted(self.queue_dir.iterdir()):
-            if not bundle.is_dir():
-                continue
-            if not in_group(bundle.name, group):
-                continue   # another group's video: not listed, left as it is
-            sp = bundle / ("%s_segments.json" % bundle.name)
-            if not sp.is_file():
-                # No segments file: the segmenter could not run on this video
-                # and the watcher sent it here to be cut by hand. WHY listed:
-                # every way out of the queue needs cuts a person saved here,
-                # and a tool that skips such a bundle leaves no tool able to
-                # make its first cuts. It is marked from scratch, so last.
-                if self._uncut_bundle(bundle) and self._needs_reseg(bundle, {}):
-                    self._queue.append((bundle, 0))
-                continue
-            try:
-                seg = read_segmentation(sp)
-                if not self._needs_reseg(bundle, seg):
-                    continue
-                cands = seg.get("candidates") or []
-                cuts = sorted(int(b) for b in (seg.get("boundaries") or []))
-                spare = sum(
-                    1 for c in cands
-                    if not any(abs(int(c["frame"]) - b) <= SAME_BOUNDARY_FRAMES
-                               for b in cuts))
-                self._queue.append((bundle, spare))
-            except Exception as err:
-                logger.warning('Left %s out of the re-segmentation queue, because it could not be read: %s', bundle, err)
-                continue
-        # The lab's order decides which videos come first. Within one tier,
-        # most alternatives first: a video where the segmenter bailed out has
-        # no candidates at all, so it has to be marked from scratch -- that is
-        # the slowest work and should not be what the tool opens on.
-        try:
-            from mousereach.watcher.work_priority import load_lab_policy
-            _policy = load_lab_policy()
-            self._queue.sort(
-                key=lambda t: (_policy.rank({"video_id": t[0].name}), -t[1]))
-        except Exception:
-            self._queue.sort(key=lambda t: -t[1])
-        n_blind = sum(1 for _, spare in self._queue if spare == 0)
-        self._queue = [b for b, _ in self._queue]
+        self._queue, n_blind = queue_listing(self.queue_dir, group,
+                                             needs=self._needs_reseg,
+                                             uncut=self._uncut_bundle)
         _refresh_queue_line(self)
         among = (" %s" % group) if group else ""
         # Said in the "?" help, not on the panel (the queue line already
@@ -913,15 +864,7 @@ is opened.
     def _still_waiting(self, bundle: Path) -> bool:
         """The list is made when the window opens; since then the video may
         have been cut by someone else and left the queue."""
-        sp = Path(bundle) / ("%s_segments.json" % Path(bundle).name)
-        try:
-            if sp.is_file():
-                return self._needs_reseg(bundle, read_segmentation(sp))
-            return (Path(bundle).is_dir() and self._uncut_bundle(bundle)
-                    and self._needs_reseg(bundle, {}))
-        except Exception as err:
-            logger.warning("Passed over %s: it could not be read (%s)", bundle, err)
-            return False
+        return still_waiting(bundle, needs=self._needs_reseg, uncut=self._uncut_bundle)
 
     def _drop_videos_that_left(self):
         while self._queue and not self._still_waiting(self._queue[0]):
@@ -1026,102 +969,35 @@ is opened.
         if getattr(self, "_edit_line", "") and self.status.text() == self._edit_line:
             _say(self, "")
         self._edit_line = ""
+        state = load_state(bundle)
         self.video_stem = stem
-        self.seg_path = bundle / ("%s_segments.json" % stem)
-        # No segments file (the segmenter could not run): start from no cuts;
-        # saving writes the first segments file, all of it the person's.
-        self._uncut = not self.seg_path.is_file()
+        self.seg_path = state["seg_path"]
+        self._uncut = state["uncut"]
         self._pose_frames = None
-        self.seg = {} if self._uncut else read_segmentation(self.seg_path)
-        self.candidates = list(self.seg.get("candidates") or [])
-        # Without the places kept for pellets that were not filmed.
-        self.boundaries = sorted(filming_problem.persons_cuts(self.seg))
-        self._set_problem(self.seg.get(filming_problem.KEY)
-                          or filming_problem.suggestion(bundle, stem))
-        self.original_boundaries = list(self.boundaries)
-        self.n_frames = int(self.seg.get("total_frames") or 0)
+        self.seg = state["seg"]
+        self.candidates = state["candidates"]
+        self.boundaries = state["boundaries"]
+        self._set_problem(state["problem"])
+        self.original_boundaries = state["original_boundaries"]
+        self.n_frames = state["n_frames"]
 
-        reasons = needs_fixing(self.seg)
         self.header.setText("%s   --   %d frames" % (stem, self.n_frames))
-        note = "The segmenter says: " + "; ".join(reasons) if reasons else ""
-        # Why it is here and why it cannot leave yet: a video sent back after
-        # an earlier hand fix, or sent for a flagged session, looks fine to the
-        # segmenter, and the person must still see what is asked of them.
-        try:
-            from .release_cli import describe_routing_reason
-            from .resegmented import resegmented_since_entry
-            # For a quality-check hold this includes what the check found.
-            sent_for = describe_routing_reason(bundle, stem)
-            _, pending = resegmented_since_entry(bundle, stem)
-            extra = (("Sent here: %s. " % sent_for) if sent_for else "") + pending
-            note = (note + "   |   " + extra) if note else extra
-        except Exception as err:
-            logger.warning('Could not read why %s is in the queue: %s', stem, err)
-        if self._uncut:
-            try:
-                from .release_cli import _routing_reason
-                sent_for = _routing_reason(bundle, stem)
-            except Exception:
-                sent_for = ""
-            note = ("The segmenter could not run on this video (%s): there are "
-                    "no cuts yet. Mark every cut by hand from the video, then "
-                    "save." % (sent_for or "no reason was recorded"))
-        elif not self.candidates and not self.seg.get("boundary_decisions"):
-            note += ("   |   No candidate timepoints for this video: the "
-                     "segmenter could not track the enclosure well enough to "
-                     "propose any, so its cuts are an even grid that means "
-                     "nothing. Mark the cuts by hand from the video.")
-        # What the tray-chain segmenter decided and left to a person
-        # (resegmented.segmenter_summary): its cuts are proposals below, the
-        # doubtful ones marked.
-        try:
-            from .resegmented import segmenter_summary
-            told = segmenter_summary(self.seg)
-        except Exception as err:
-            logger.warning("Could not read the segmenter's record of %s: %s", stem, err)
-            told = ""
-        if told:
-            note = (note + "   |   " + told) if note else told
         # On the panel only one short plain line; the whole reason is its
         # tooltip and part of the "?" help (_help_text).
-        try:
-            from .resegmented import why_here_short
-            short = why_here_short(bundle, stem, self.seg, self._uncut)
-        except Exception as err:
-            logger.warning("Could not word why %s is in the queue: %s", stem, err)
-            short = "Here because: its cuts need a person to set or confirm them"
-        self._why_full = note
-        self.why.setText(short)
-        self.why.setToolTip(note)
+        self._why_full = state["why_full"]
+        self.why.setText(state["why_short"])
+        self.why.setToolTip(self._why_full)
         self.more_section.set_expanded(False)
 
-        # Cuts a person kept as unfinished on an earlier visit.
-        draft = load_unfinished(bundle, stem, self.seg)
-        if draft:
-            self.boundaries = sorted(int(b) for b in draft["boundaries"])
-            if draft.get("problem"):
-                self._set_problem(draft["problem"])
+        draft = state["draft"]
         self.notes_edit.clear()
         self._show_notes()
 
         self._load_video(bundle, stem)
         self._refresh_candidates()
         self._refresh_segments()
-        self._removed_calls = []
-        # Calls a person already made on these very cuts on this visit (a save
-        # that left boundaries unwalked) or that the video was sent back to
-        # finish: kept, so only the remaining boundaries are walked
-        # (resegmented.carried_calls).
-        try:
-            from .resegmented import carried_calls
-            kept = {} if self._uncut else carried_calls(bundle, stem, self.seg)
-        except Exception as err:
-            logger.warning("Could not read the earlier boundary calls of %s: %s", stem, err)
-            kept = {}
-        if draft:
-            kept = {int(r["frame"]): r for r in draft.get("calls") or []}
-            self._removed_calls = list(draft.get("removed_calls") or [])
-        self._calls = {f: r for f, r in kept.items() if f in self.boundaries}
+        self._removed_calls = state["removed_calls"]
+        self._calls = state["calls"]
         # The walk always starts at boundary 1: the person sees
         # every cut in order; ones already answered keep their answer.
         self._gw_idx = 0
@@ -1147,24 +1023,16 @@ is opened.
 
     def _call(self, frame: int, action: str, shown: Optional[int] = None) -> None:
         """Record a person's explicit call on the cut now at ``frame``."""
-        rec = {"frame": int(frame), "action": action,
-               "by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
-               "at": datetime.now().isoformat()}
-        if shown is not None:
-            rec["shown_frame"] = int(shown)
-        self._calls[int(frame)] = rec
+        self._calls[int(frame)] = call_record(frame, action, shown)
 
     def _uncall(self, frame: int, action: str = "removed") -> None:
         """The cut at ``frame`` is gone: drop its call, keep the removal."""
         self._calls.pop(int(frame), None)
-        self._removed_calls.append({
-            "frame": int(frame), "action": action,
-            "by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
-            "at": datetime.now().isoformat()})
+        self._removed_calls.append(removal_record(frame, action))
 
     def _uncalled(self) -> List[int]:
         """Cut frames nobody has accepted, moved or added yet, in order."""
-        return [b for b in sorted(self.boundaries) if int(b) not in self._calls]
+        return uncalled_cuts(self.boundaries, self._calls)
 
     def _first_uncalled_idx(self, after: Optional[int] = None) -> int:
         """Position of the first uncalled cut after position ``after`` (else
@@ -1534,34 +1402,8 @@ is opened.
         # Until this video is in the viewer the playhead is not a frame of it.
         self._video_ok = False
 
-        # Bundles are staged NOT self-contained: the mp4 normally stays in the
-        # finished-work tree and the bundle carries only the small JSONs plus a
-        # manifest naming where the real files are. Look in all three places, in
-        # the order that costs least.
-        mp4 = bundle / ("%s.mp4" % stem)
-        if not mp4.is_file():
-            try:
-                man = json.loads((bundle / ("%s_manifest.json" % stem)).read_text())
-                cand = man.get("canonical_video_path")
-                if cand and Path(cand).is_file():
-                    mp4 = Path(cand)
-            except Exception:
-                pass
-        if not mp4.is_file():
-            try:
-                from mousereach.config import Paths
-                root = getattr(Paths, "ANALYZED_OUTPUT", None)
-                if root:
-                    # WHY first_file, not rglob: a superseded copy under
-                    # Analyzed/Archive/ keeps its name; re-segmenting against it
-                    # would score cuts on the wrong file.
-                    from mousereach.pipeline.analyzed_tree import first_file
-                    hit = first_file(root, "%s.mp4" % stem)
-                    if hit is not None:
-                        mp4 = hit
-            except Exception:
-                pass
-        if not mp4.is_file():
+        mp4 = find_video_file(bundle, stem)
+        if mp4 is None:
             _say(self, "No video file found.",
                  "No video file found for %s -- cuts can still be edited from "
                  "the candidate list under More." % stem)
@@ -1838,7 +1680,7 @@ is opened.
         self.seg_table.setRowCount(len(segs))
         for i, (num, s, e) in enumerate(segs):
             secs = (e - s + 1) / fps
-            odd = median > 0 and (secs > median * 1.5 or secs < median * 0.5)
+            odd = stretch_flag(secs, median) != "ok"
             doubt = s in self._doubtful
             vals = [str(num), str(s), "%.1f" % secs,
                     ("unusual length -- check for a missing cut" if odd else "")
@@ -1985,7 +1827,7 @@ is opened.
             return
 
         cuts = sorted(self.boundaries)
-        doubled = [(a, b) for a, b in zip(cuts, cuts[1:]) if b - a <= DOUBLED_CUT_FRAMES]
+        doubled = doubled_cuts(cuts)
         if doubled:
             gap, a, b = max((b - a, a, b) for a, b in zip(cuts, cuts[1:]))
             answer = QMessageBox.question(
@@ -2001,15 +1843,12 @@ is opened.
                 return
 
         problem = getattr(self, "_problem", None)
-        short = (0 if filming_problem.full_count(len(cuts)) else FULL_BOUNDARIES - len(cuts))
         named_now = False
-        if short > 0 and ((problem or {}).get("from_video")
-                          or not (problem or {}).get("pellets")):
+        if must_ask_all_there_is(len(cuts), problem):
             # Fewer than a full video: is this all of it, and which segments?
             from .filming_problem_dialog import ask_all_there_is, UNFINISHED
             doc = ask_all_there_is(
-                self, cuts, int(self.n_frames or 0),
-                os.environ.get("USERNAME", os.environ.get("USER", "unknown")), problem)
+                self, cuts, int(self.n_frames or 0), login_name(), problem)
             if doc is None:
                 _say_edit(self, "Not saved: %d of %d boundaries." % (len(cuts), FULL_BOUNDARIES))
                 return
@@ -2054,13 +1893,11 @@ is opened.
 
         # The save itself is hand_cuts.save_fixer_cuts, which a save from a
         # table (review/save_from_table.py) calls too.
-        calls = ([self._calls[f] for f in sorted(self._calls) if f in self.boundaries]
-                 + list(self._removed_calls))
+        calls = calls_to_store(self.boundaries, self._calls, self._removed_calls)
         try:
             removed, release_words = save_fixer_cuts(
                 self.seg_path, self.video_stem, self.seg, to_write,
-                self.original_boundaries, calls,
-                os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
+                self.original_boundaries, calls, login_name(),
                 problem=problem, length=length)
         except HandCutsNotSaved as e:
             QMessageBox.critical(self, ("Could not archive" if e.stage == "archive"
@@ -2073,31 +1910,14 @@ is opened.
                                  "could not be marked (%s). Press Save again." % e)
             return
 
-        n_added = len([b for b in self.boundaries if b not in self.original_boundaries])
-        n_removed = len([b for b in self.original_boundaries if b not in self.boundaries])
-        saved = ("Saved %d cuts for %s (%d added, %d removed). Original archived."
-                 % (len(self.boundaries), self.video_stem, n_added, n_removed)
-                 + ("  %d downstream file(s) computed from the old cuts were "
-                    "archived and removed; they are computed again when the video "
-                    "is next run."
-                    % len(removed) if removed else ""))
-
-        # Whether the video was released (hand_cuts.release_after_hand_cuts
-        # gates it on the routing reason).
-        saved += release_words
+        saved = saved_words(self.video_stem, self.boundaries, self.original_boundaries,
+                            removed, release_words)
         # One short line on the panel -- did the video leave the queue (the
         # clear marker is there) or not; what the save did, and how the video
         # gets back into the pipeline, is its tooltip and sits behind the "?".
-        released = (Path(self.seg_path).parent
-                    / ("%s_deep_review_cleared.json" % self.video_stem)).exists()
+        released = is_released(Path(self.seg_path).parent, self.video_stem)
         if named_now:
-            # Shown when the recording's other videos are opened; each has its
-            # own cuts, so nothing in them is changed.
-            try:
-                filming_problem.apply_to_recording(
-                    self.video_stem, problem, filming_problem.same_recording(self.video_stem))
-            except Exception as err:
-                logger.warning("Not suggested for the recording's other videos: %s", err)
+            suggest_to_recording(self.video_stem, problem)
         self._last_save = saved
         _say(self, "Saved %d cuts. %s." % (
             len(self.boundaries), "Released" if released else "Not released"), saved)
@@ -2112,15 +1932,12 @@ is opened.
             save_unfinished(
                 bundle, stem, self.seg, self.boundaries,
                 [self._calls[f] for f in sorted(self._calls) if f in self.boundaries],
-                self._removed_calls,
-                os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
+                self._removed_calls, login_name(),
                 getattr(self, "_problem", None))
         except OSError as e:
             QMessageBox.critical(self, "Not saved", "The unfinished cuts were not saved: %s" % e)
             return
-        said = "Saved as unfinished: %d of %d boundaries." % (n, FULL_BOUNDARIES)
-        self._last_save = ("%s %s is NOT cut yet: it stays in the re-segmentation queue and "
-                           "nothing was released. Open it again to carry on." % (said, stem))
+        said, self._last_save = unfinished_words(stem, n)
         QMessageBox.information(self, "Saved as unfinished", self._last_save)
         _say(self, said, self._last_save)
         self._next_video()

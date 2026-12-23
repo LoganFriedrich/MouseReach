@@ -62,6 +62,10 @@ from typing import List, Optional
 
 from . import filming_problem
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 # Outputs computed from a video's cuts. Every one describes the OLD cuts once
 # the cuts change.
 DOWNSTREAM_SUFFIXES = ("_reaches.json", "_pellet_outcomes.json",
@@ -329,6 +333,92 @@ def add_video_note(bundle, stem: str, text: str, seg: dict) -> None:
 # The segmentation fixer asks about them; a table save, with nobody to ask,
 # refuses the video.
 DOUBLED_CUT_FRAMES = 5
+
+
+# ---------------------------------------------------------------------------
+# A person's calls on the boundaries, and the gates of a save
+# (the segmentation fixer and the phone re-segmentation window)
+# ---------------------------------------------------------------------------
+
+def login_name() -> str:
+    """Who a call or a save is recorded as."""
+    return os.environ.get("USERNAME", os.environ.get("USER", "unknown"))
+
+
+def call_record(frame: int, action: str, shown: Optional[int] = None) -> dict:
+    """A person's explicit call on the cut now at ``frame``."""
+    rec = {"frame": int(frame), "action": action, "by": login_name(),
+           "at": datetime.now().isoformat()}
+    if shown is not None:
+        rec["shown_frame"] = int(shown)
+    return rec
+
+
+def removal_record(frame: int, action: str = "removed") -> dict:
+    """The record that a person took the cut at ``frame`` away."""
+    return {"frame": int(frame), "action": action, "by": login_name(),
+            "at": datetime.now().isoformat()}
+
+
+def uncalled_cuts(boundaries, calls: dict) -> List[int]:
+    """Cut frames nobody has accepted, moved or added yet, in order."""
+    return [b for b in sorted(boundaries) if int(b) not in calls]
+
+
+def calls_to_store(boundaries, calls: dict, removed_calls) -> list:
+    """The boundary_calls records a save stores, in the order it stores them."""
+    return [calls[f] for f in sorted(calls) if f in boundaries] + list(removed_calls)
+
+
+def doubled_cuts(boundaries) -> list:
+    """Pairs of cuts DOUBLED_CUT_FRAMES apart or less."""
+    cuts = sorted(int(b) for b in boundaries)
+    return [(a, b) for a, b in zip(cuts, cuts[1:]) if b - a <= DOUBLED_CUT_FRAMES]
+
+
+def must_ask_all_there_is(n_cuts: int, problem: Optional[dict]) -> bool:
+    """True when fewer than a full video's cuts are saved and nothing the
+    person said yet tells which segments they are."""
+    short = not filming_problem.full_count(n_cuts) and n_cuts < filming_problem.FULL_BOUNDARIES
+    return short and bool((problem or {}).get("from_video")
+                          or not (problem or {}).get("pellets"))
+
+
+def unfinished_words(stem: str, n_cuts: int) -> tuple:
+    """(short line, full account) after cuts were kept as unfinished."""
+    said = "Saved as unfinished: %d of %d boundaries." % (n_cuts, filming_problem.FULL_BOUNDARIES)
+    return said, ("%s %s is NOT cut yet: it stays in the re-segmentation queue and "
+                  "nothing was released. Open it again to carry on." % (said, stem))
+
+
+def saved_words(stem: str, boundaries, original_boundaries, removed, release_words: str) -> str:
+    """What a finished save did, for the person."""
+    n_added = len([b for b in boundaries if b not in original_boundaries])
+    n_removed = len([b for b in original_boundaries if b not in boundaries])
+    saved = ("Saved %d cuts for %s (%d added, %d removed). Original archived."
+             % (len(boundaries), stem, n_added, n_removed)
+             + ("  %d downstream file(s) computed from the old cuts were "
+                "archived and removed; they are computed again when the video "
+                "is next run."
+                % len(removed) if removed else ""))
+    # Whether the video was released (release_after_hand_cuts gates it on the
+    # routing reason).
+    return saved + release_words
+
+
+def is_released(bundle, stem: str) -> bool:
+    """True when the video carries its clear marker."""
+    return (Path(bundle) / ("%s_deep_review_cleared.json" % stem)).exists()
+
+
+def suggest_to_recording(stem: str, problem: dict) -> None:
+    """A problem named at Save is offered when the recording's other videos are
+    opened; each has its own cuts, so nothing in them is changed."""
+    try:
+        filming_problem.apply_to_recording(
+            stem, problem, filming_problem.same_recording(stem))
+    except Exception as err:
+        logger.warning("Not suggested for the recording's other videos: %s", err)
 
 
 class AnswersNotMarked(RuntimeError):

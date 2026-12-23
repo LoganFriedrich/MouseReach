@@ -259,14 +259,7 @@ class AllThereIsDialog(QDialog):
         title = QLabel("This video has only %s?" % some)
         title.setStyleSheet("font-weight: bold; font-size: 14px;")
         box.addWidget(title)
-        # Where a boundary may have been forgotten instead.
-        gaps = [b - a for a, b in zip(self._cuts, self._cuts[1:])]
-        usual = sorted(gaps)[len(gaps) // 2]
-        look = ["no boundary from frame %d to %d" % (a, b)
-                for a, b in zip(self._cuts, self._cuts[1:]) if b - a > 1.5 * usual]
-        if n_frames - self._cuts[-1] > 0.75 * usual:
-            look.append("the video goes on after the last boundary (frame %d of %d)"
-                        % (self._cuts[-1], n_frames))
+        look = fp.check_first(self._cuts, n_frames)
         self.check = QLabel("Check first: %s." % "; ".join(look) if look else "")
         self.check.setWordWrap(True)
         self.check.setStyleSheet("color: #e08020;")
@@ -274,7 +267,7 @@ class AllThereIsDialog(QDialog):
         box.addWidget(self.check)
         row = QGridLayout()
         row.addWidget(QLabel("These are segments"), 0, 0)
-        self.field = QLineEdit(self._first_guess(m, suggested))
+        self.field = QLineEdit(fp.first_guess(m, suggested))
         self.field.setMaximumWidth(120)
         row.addWidget(self.field, 0, 1)
         row.addWidget(QLabel("(for example 2-%d if there is no segment 1)" % (m + 1)), 0, 2)
@@ -302,34 +295,13 @@ class AllThereIsDialog(QDialog):
         self.unfinished = True
         self.accept()
 
-    @staticmethod
-    def _first_guess(m: int, suggested: Optional[dict]) -> str:
-        """The numbers given for another video of the recording when they fit
-        this many segments, else counted from 1."""
-        text, first = str((suggested or {}).get("pellets") or ""), 1
-        try:
-            given = fp.parse_pellets(text)
-            if (suggested or {}).get("kind") == fp.ONLY and len(given) == m:
-                return text
-            if suggested.get("kind") == fp.STARTED_LATE and given[0] + m - 1 <= fp.PELLETS_PER_TRAY:
-                first = given[0]
-        except fp.ProblemError:
-            pass
-        return str(first) if m == 1 else "%d-%d" % (first, first + m - 1)
-
     def _refresh(self, *_):
         self.answer, m = None, len(self._cuts) - 1
         try:
-            given = fp.parse_pellets(self.field.text())
-            if len(given) != m:
-                raise fp.ProblemError("That is %d segment(s), but the boundaries make %d."
-                                      % (len(given), m))
-            plan = fp.plan(self._cuts, fp.ONLY, given)
-            # Every pellet of the tray that is not named is not in the video.
-            gone = [n for n in range(1, fp.PELLETS_PER_TRAY + 1) if n not in given]
+            answer, gone = fp.all_there_is(self._cuts, self.field.text(), self._by)
             text = ("Later steps use these %d. The video has no segment %s."
                     % (m, ", ".join(str(n) for n in gone)))
-            self.answer = fp.record(fp.ONLY, self.field.text().strip(), "", self._by, plan)
+            self.answer = answer
         except fp.ProblemError as e:
             text = str(e)
         self.says.setText(text)

@@ -208,6 +208,54 @@ def words(doc) -> str:
     return text.strip()
 
 
+# ------------------------------------------------- "this is all the video has"
+
+def first_guess(m: int, suggested: Optional[dict]) -> str:
+    """Which segments ``m`` segments are, to start from: the numbers given for
+    another video of the recording when they fit, else counted from 1."""
+    text, first = str((suggested or {}).get("pellets") or ""), 1
+    try:
+        given = parse_pellets(text)
+        if (suggested or {}).get("kind") == ONLY and len(given) == m:
+            return text
+        if suggested.get("kind") == STARTED_LATE and given[0] + m - 1 <= PELLETS_PER_TRAY:
+            first = given[0]
+    except ProblemError:
+        pass
+    return str(first) if m == 1 else "%d-%d" % (first, first + m - 1)
+
+
+def check_first(cuts, n_frames: int) -> List[str]:
+    """Where a boundary may have been forgotten instead."""
+    cuts = sorted(int(c) for c in cuts)
+    gaps = [b - a for a, b in zip(cuts, cuts[1:])]
+    if not gaps:
+        return []
+    usual = sorted(gaps)[len(gaps) // 2]
+    look = ["no boundary from frame %d to %d" % (a, b)
+            for a, b in zip(cuts, cuts[1:]) if b - a > 1.5 * usual]
+    if n_frames - cuts[-1] > 0.75 * usual:
+        look.append("the video goes on after the last boundary (frame %d of %d)"
+                    % (cuts[-1], n_frames))
+    return look
+
+
+def all_there_is(cuts, text: str, by: str) -> Tuple[dict, List[int]]:
+    """``(record, segments the video does not have)`` for the person's answer
+    that ``cuts`` mark the segments ``text`` and there are no others.
+    ProblemError when the text does not fit the cuts."""
+    cuts = sorted(int(c) for c in cuts)
+    m = len(cuts) - 1
+    given = parse_pellets(text)
+    if len(given) != m:
+        raise ProblemError("That is %d segment(s), but the boundaries make %d."
+                           % (len(given), m))
+    plan_ = plan(cuts, ONLY, given)
+    # Every pellet of the tray that is not named is not in the video.
+    gone = [n for n in range(1, PELLETS_PER_TRAY + 1) if n not in given]
+    return record(ONLY, str(text).strip(), "", by, plan_), gone
+
+
 # ------------------------------------------------- the unusable pellets' answers
 
 def answer_for(seg: dict, kind: str, note: str) -> dict:
