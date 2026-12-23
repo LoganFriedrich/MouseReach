@@ -301,8 +301,11 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
   slit middle here?" -- with three large one-word buttons: **Yes** (the
   boundary is right), **Here** (move it to the frame the video is on) and
   **None** (no boundary here); each button's tooltip says it in full. Block 2
-  has the play and step controls, the frame and time, and *Back a boundary*.
-  Block 3, pinned at the bottom, is **Save these cuts** / **Skip this video**;
+  has the play and step controls, *Back a boundary*, and the frame and time.
+  Under it is **the list of cuts** as they stand (cut number, frame, time, your
+  answer), with the cut being asked about highlighted; click a row to go to it.
+  Block 3, pinned at the bottom, is a **Notes** box (below) above
+  **Save these cuts** / **Skip this video**;
   a small line under it says what the last action did, for a save
   `Saved N cuts. Released.` (the video left the queue: its clear marker is
   there) or `Saved N cuts. Not released.` (it stays; hover the line for why).
@@ -310,8 +313,8 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
   behind the **?** (the reason line and the status line also carry their full
   text as a tooltip, and the last save's account is a section of the help);
 - every other control is in one section, **More** (the candidate frames,
-  *Go to frame*, *Back to the algorithm's cuts* with the cut count, the cut
-  table with its add/drop buttons, and the segment table). It is closed when
+  *Go to frame*, *Back to the algorithm's cuts* with the cut count, the table of
+  cuts and proposed frames with its add/drop buttons, and the segment table). It is closed when
   the tool opens and closed again for every video; click its title to open it.
 
 The code is `review/small_screen.py`. A window that was already open keeps
@@ -385,7 +388,8 @@ to ask about, and it stops holding the video.
 
 ### Bad video, or a segment is missing: a recording that started late, ended early or cannot be used
 
-Both review tools have one amber button, **Bad video, or a segment is missing**. Press it
+Both review tools have one amber button, **Bad video, or a segment is missing**
+(its window stays inside the screen and scrolls if it must). Press it
 and choose what is wrong:
 
 | Choose | Then type | What happens |
@@ -1221,6 +1225,21 @@ boundary is already correctly placed or have corrected it." So:
 - *Save these cuts* refuses unless there are 21 boundaries: one at the start of
   each of the 20 segments and one at the end of segment 20, where the tray moves
   out to the right. With fewer, it asks whether this is all the video has.
+- **Stopping part way**: the same question has **Save as unfinished, finish
+  later**. The boundaries and your answers on them are kept
+  (`<video>_cuts_unfinished.json` in the queue folder, read only by this tool)
+  and come back when the video is opened. The segments file is not changed, the
+  video is not cut, nothing is released and it stays in the queue. A message
+  says so, and the next video loads. Saving finished cuts removes the file.
+- **Notes**: what is typed in the box above *Save these cuts* is written when you
+  save, skip or close, to the video's review (`<video>_causal_review.json`, the
+  queue copy and the lasting copy) as a note that belongs to no pellet: it
+  answers nothing and no later save or re-cut drops it. The video's notes,
+  pellet notes included, are shown above the box when it is opened (hover for
+  all of them).
+- *Save these cuts* on a video that has meanwhile left the queue says so and
+  loads the next one. After the last video the panel says the queue is finished
+  and the video is taken off the screen.
   The same rule holds for every way cuts are saved or released
   (`hand_cuts.finished_cuts`, `hand_cuts.incomplete_reason`): a saved set that
   is not 21 boundaries and does not say which segments the video has is not

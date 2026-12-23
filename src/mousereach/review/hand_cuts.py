@@ -236,6 +236,95 @@ def incomplete_reason(seg: dict) -> str:
             "video has" % _full_words(n))
 
 
+# ---------------------------------------------------------------------------
+# Unfinished cuts, and a person's note on the video
+# ---------------------------------------------------------------------------
+
+# Cuts a person saved as unfinished, to carry on later. WHY a file of its own:
+# the segments file is not touched, so no step, release or count can read an
+# unfinished set as the video's cuts; only the segmentation fixer reads this.
+UNFINISHED_SUFFIX = "_cuts_unfinished.json"
+
+
+def save_unfinished(bundle, stem: str, seg: dict, cuts, calls, removed_calls,
+                    by: str, problem: Optional[dict] = None) -> Path:
+    """Keep ``cuts`` and the person's calls on them in the video's queue folder.
+    ``seg`` is the segments document they were worked on from. Nothing else of
+    the video changes and it stays in the queue."""
+    path = Path(bundle) / (stem + UNFINISHED_SUFFIX)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({
+        "by": by, "at": datetime.now().isoformat(), "base_boundaries": _cut_list(seg),
+        "boundaries": sorted(int(b) for b in cuts), "calls": list(calls),
+        "removed_calls": list(removed_calls), "problem": problem}, indent=2))
+    os.replace(tmp, path)
+    return path
+
+
+def load_unfinished(bundle, stem: str, seg: dict) -> Optional[dict]:
+    """The unfinished cuts kept for this video, or None. None also when the
+    segments file's cuts are no longer the ones they were worked on from."""
+    try:
+        doc = json.loads((Path(bundle) / (stem + UNFINISHED_SUFFIX)).read_text(encoding="utf-8"))
+        if doc["base_boundaries"] != _cut_list(seg):
+            return None
+        return doc
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def drop_unfinished(bundle, stem: str) -> None:
+    """Forget the unfinished cuts (finished cuts were saved, or thrown away)."""
+    try:
+        (Path(bundle) / (stem + UNFINISHED_SUFFIX)).unlink()
+    except OSError:
+        pass
+
+
+def video_notes(bundle, stem: str) -> List[str]:
+    """Every note a person left in any copy of this video's review, oldest
+    first: notes on the whole video, and notes on a pellet (named)."""
+    from .causal_review_io import UNMATCHED_ANSWERS_KEY, review_copies
+    found = {}
+    for doc in review_copies(stem, [Path(bundle)]):
+        records = list(doc.get("segments") or []) + list(doc.get(UNMATCHED_ANSWERS_KEY) or [])
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            number = rec.get("segment_num")
+            for e in [rec] + list(rec.get("earlier_notes") or []):
+                text = str((e or {}).get("notes") or "").strip()
+                if text:
+                    words = text if number is None else "Pellet %s: %s" % (number, text)
+                    at = str(e.get("reviewed_at") or "")
+                    found[words] = max(at, found.get(words, ""))
+    return sorted(found, key=found.get)
+
+
+def add_video_note(bundle, stem: str, text: str, seg: dict) -> None:
+    """Keep a person's note on the whole video where reviewer notes live: the
+    video's review (bundle copy and lasting copy), as a note that belongs to no
+    pellet. It answers nothing, changes no answer and is never dropped by a
+    later save or re-cut."""
+    text = str(text or "").strip()
+    if not text:
+        return
+    from . import triage_answers as ta
+    from .causal_review_io import (UNMATCHED_ANSWERS_KEY, _get_timestamp, _get_username,
+                                   load_causal_review, segments_from_segmentation)
+    segments = segments_from_segmentation(seg)
+    for s in segments:
+        s["pellet_num"] = s["segment_num"]
+    earlier, _ = load_causal_review(stem, Path(bundle))
+    note = {"segment_num": None, "segment_span": None, "human": {"outcome": None},
+            "answers": {"reviewed": False}, "notes": text,
+            "reviewer": _get_username(), "reviewed_at": _get_timestamp()}
+    ta.write_review(video_stem=stem, review_dir=Path(bundle), algo_dir=Path(bundle),
+                    segment_list=segments, review_records={}, segments_data=seg or None,
+                    unmatched_answers=list((earlier or {}).get(UNMATCHED_ANSWERS_KEY) or []) + [note],
+                    in_queue_bundle=True)
+
+
 # Two cuts this close or closer are nearly always one tray move marked twice.
 # The segmentation fixer asks about them; a table save, with nobody to ask,
 # refuses the video.
@@ -655,6 +744,7 @@ def save_fixer_cuts(seg_path, stem: str, seg: dict, boundaries, original_boundar
         for b in placeholders]
 
     removed = commit_hand_cuts(seg_path, stem, seg, archive)
+    drop_unfinished(bundle, stem)          # finished cuts replace any unfinished ones
 
     if unusable:
         # Before the release below: the re-run must find these answers.
