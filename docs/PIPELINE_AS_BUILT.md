@@ -90,8 +90,10 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.stability_wait_seconds - how long a new file's size must stay unchanged before it is used, default 60.
   - watcher.max_retries - how many times a failed video is tried again, default 3.
   - watcher.max_local_pending - (processing server) how many newly posed videos intake may hold in its local Processing folder, waiting for the pipeline, before it takes in no more, default 2. Videos that came in another way (taken back from a review queue, ordered re-run from a step, a filed video's re-run) and videos held for their hand scores or a refused route are not counted (`_counts_against_intake`; section "the intake limit counts only intake").
+  - watcher.idle_pipeline_batch - (a single machine's automatic watcher) how many new pipeline items it takes while there is nothing to pose, before it looks for pose work again, default 4.
   - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
-  - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own, default 1 (one at a time, exactly as before), at most 16 (more counts as 16, with a warning). Text, a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
+  - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own. "auto" (the value when absent): the watcher raises and lowers the number itself as the load allows (section "automatic lanes"). A number is fixed: 1 = one at a time, at most 16 (more counts as 16, with a warning). Text other than "auto", a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
+  - watcher.resource_share - how much of this computer MouseReach may use, a whole percent 10 to 100 (default 75): the ceiling of automatic lanes.
   - watcher.review_return_sweep_seconds - (processing server, and the processing half of a single machine) the longest the review return goes without looking at any one bundle of the review queues in full, default 3600 (an hour), at most 86400 (more, or infinity, counts as 86400, with one warning). Between two such looks a bundle is looked at on the first scan after anything the return can see about it changes. 0 or a negative number = every bundle on every return scan, exactly as the return ran before this setting existed. Text, NaN or true/false is refused: the default, with a warning. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "the scan steps look at what changed").
   - watcher.repose_batch - how many re-pose requests a GPU node holds at once, default 2.
   - watcher.dlc_config_path - the DeepLabCut project's config.yaml. Unset = nothing is posed (section 3, step 5).
@@ -129,7 +131,7 @@ The cropping step itself
 
 The collage is copied - copied, not moved - from the network folder to a scratch folder on the machine's own fast disk, at PROCESSING_ROOT/watcher_working (watcher/orchestrator.py:146, 741-745). The original stays on the network untouched; nothing in the watcher ever moves or deletes it. (A separate archive_collages function, reachable only from the hand-run command `mousereach-prep --archive` and never from the watcher, moves a collage to Analyzed/Multi-Animal - only when every single-animal video cut from it is filed with the current versions and has no review pending, the watcher's own retire_completed_collages rule; see "the hand crop tools use the claim; prep --archive moves only finished collages" near the end of this document.)
 
-crop_collage then does the split (video_prep/core/cropper.py:105-184). It reads the eight mouse identifiers out of the file name and pairs them, strictly in order, with eight fixed rectangles: four across the top row and four across the bottom, each 480 pixels wide and 540 tall, which assumes the collage is exactly 1920 by 1080 (video_prep/core/cropper.py:39-48, 129). Nothing checks the real resolution of the incoming file. For each occupied position it shells out to ffmpeg with a crop filter and writes an .mp4 (video_prep/core/cropper.py:149-158). Video is re-encoded (only audio is copied through). Failures are recorded per position and the other positions continue.
+crop_collage then does the split (video_prep/core/cropper.py:105-184). It reads the eight mouse identifiers out of the file name and pairs them, strictly in order, with eight fixed rectangles: four across the top row and four across the bottom, each 480 pixels wide and 540 tall, which assumes the collage is exactly 1920 by 1080 (video_prep/core/cropper.py:39-48, 129). The cropper itself does not check the resolution of the incoming file; the watcher does before it calls it (see "a recording of the wrong frame size is not cut" at the end of this document). For each occupied position it shells out to ffmpeg with a crop filter and writes an .mp4 (video_prep/core/cropper.py:149-158). Video is re-encoded (only audio is copied through). Failures are recorded per position and the other positions continue.
 
 How the single-mouse files get their names
 
@@ -597,6 +599,44 @@ What changed:
   file, which unblocks the collages already poisoned by the old behaviour.
 - `mousereach-watch-unresolvable` lists, sweeps and retries. `--sweep` moves
   existing pathless rows out of the work loop; nothing is deleted.
+- `mousereach-watch-unresolvable --decide <id> --reason <text>` records a
+  person's word that a row is settled for good (a name typo for a video filed
+  under its right name, an empty camera position, a duplicate). The row stays
+  `unresolvable`; its reason gets the fixed start `decided, nothing to do`
+  (`stopped.DECIDED_REASON`), followed by the sentence, who, when and the
+  earlier reason. Every screen reads that start through `stopped.is_decided`
+  and shows the row as decided instead of stopped: the status command, the
+  dashboard (stage "Decided: nothing to do", not in the "Stopped: needs a
+  person" tab), the health lines and the node's stopped counts. No scan
+  matches that start, so a decided row is never brought back; `--undecide`
+  restores the earlier reason. **Why a start of the reason and not a new
+  state:** every other meaning of an unresolvable row is recorded that way
+  (posed files on their way, waiting in the shared singles folder), so no
+  transition, handler or database column had to change. The same command
+  takes a recording's file name for a `failed` recording row with no file
+  behind it (left by a rename): the marker goes into the row's error text, the
+  status command counts it as "Decided, no such recording" and the retry list
+  omits it (`stopped.undecided_failed_recordings`).
+- `mousereach-watch-unresolvable --forget-recordings <file of names>` deletes the
+  rows and claims of named recordings and of the videos cut from them, so a
+  replaced recording file is taken up as new (`--dry-run`, `--local-only`; no
+  file of video or results is touched; `watcher/forget.py`). The dashboard's
+  "Redo a recording..." (`dashboard/redo_recording.py`) calls the same
+  `forget_by_name`, shows the dry-run lines and asks. It also holds the
+  one-watcher lock while working (refused when a watcher has it) and deletes
+  nothing when the counts differ from the previewed ones; the command does
+  neither.
+- `mousereach-watch-unresolvable --recut <recording file>` sends a recording
+  to the cut step again for its unresolvable children
+  (`stopped.recut_recording`). The cut step skips a child whose row is past
+  `discovered`/`validated`/`failed`, so children parked while their tray type
+  was not processed were never cut again. The command sets each such child to
+  `discovered` and the recording to `stable`, on the machine that holds the
+  recording's shared claim; children that are filed, held for review, decided
+  or held by a machine are left alone. **Why `discovered` and not
+  `validated`:** the work loop fetches every `validated` row from the shared
+  singles folder, finds no file and parks it again before the recording is
+  cut; no loop works a `discovered` row.
 
 Separately, the DLC-staleness rule was too blunt. A manifest naming an older
 scorer set scope 'full', which meant "put it back on a GPU". Most such videos
@@ -2300,7 +2340,8 @@ single cycles, the budget, stop flag, pause, a failing and a raising item, setti
 
 ## pipeline lanes
 
-**What it is.** `watcher.pipeline_lanes` N (default 1) lets the processing
+**What it is.** `watcher.pipeline_lanes` N (or "auto", the value when absent:
+section "automatic lanes") lets the processing
 watcher's drain run up to N videos at once through the pipeline steps and filing.
 With 1 nothing changes: the drain is the one above, item by item, in the watcher's
 own process. With N > 1 the 'pipeline' and 'archive' items (the first item of a
@@ -2324,6 +2365,7 @@ through a queue). Only the watcher picks; a video a lane holds is left out of
 every pick (`_held_by_lanes`), so no video is ever in two lanes. A drain waits
 for every lane to finish before it ends, so a scan never runs beside a lane.
 `mousereach-watch --once` and the GUI's run-once pass stay one at a time.
+A chosen list is the one by-hand run that uses lanes (below).
 
 **The rules of the drain are the same.** Before every pick: the shutdown, the
 budget, the stop flag, the shared drive, the pause; right before an item starts:
@@ -2420,6 +2462,33 @@ Tests: `tests/test_watcher_pipeline_lanes.py` (1 lane is today's drain; the same
 files and states serially and with 3 lanes; no video in two lanes at once; a held
 video is never picked; a stop during a laned drain; a lane that dies; lanes that
 cannot start) and `tests/test_pipeline_index_merges_concurrent_saves.py`.
+
+### Chosen videos in lanes
+
+**Run chosen videos...** and `mousereach-run-videos` run a chosen list through
+the same lanes (`watcher/run_one.py`, `_run_in_lanes`; no watcher may be
+running, as before). How many at once: the box beside the button, or
+`--lanes N` (1 to 16); both start at `watcher.pipeline_lanes`. With 1, or with a
+single video, they run one after another in the run's own process.
+
+- The run takes the one-watcher lock once. For each video, when a lane is free,
+  it does itself what stays with the watcher: the refusals, taking back a
+  finished review, posing (single machine), intake. A recording is cut before
+  the run starts. Only the 'pipeline' and 'archive' steps of the chosen videos
+  go to a lane; the watcher's queue is never picked from.
+- A video that is started is filed before the next one is begun. Each ends with
+  the same line as one at a time; one refused, failed or held does not stop the
+  others. A video named twice is run once. Progress lines start with the video.
+- A stop flag, a pause or the shared drive going away: nothing new starts, the
+  steps in hand finish (at most `lanes.STOP_WAIT_S`, then the lane is ended and
+  its video put back). Ctrl+C in a console does the same; a second Ctrl+C ends
+  the steps in hand and puts their videos back.
+- A lane that dies: its video is put back as under the watcher and shown as
+  [FAIL]; it is not tried again in that run. If no lane can start, every video
+  runs one after another.
+- `mousereach-rerun-from-segmentation` still runs its videos one at a time.
+
+Tests: `tests/test_run_chosen_videos_in_lanes.py`.
 
 ## the intake limit counts only intake
 
@@ -3326,6 +3395,12 @@ the next one in the work order is taken in. A claim folder that cannot be made m
 intake without a claim. Tests:
 `tests/test_posed_intake_claims.py`.
 
+A video in a review queue (triage or deep review) is claimed by no machine: the sweep lets go of
+this machine's claim on it, and intake does not take it in while its bundle is in a queue. The
+machine that takes the finished review back takes the posed claim at that moment, whoever's marker
+is there, so any pipeline machine can do the next run. The record the routing machine keeps (state
+`triage` or `deep_review`) is picked by no work list. Tests: `tests/test_pose_first_loop.py`.
+
 ## setup finds the lab's own profiles, and a profile fills in the whole role
 
 `mousereach-setup` and the Setup panel pre-fill a machine's settings from the lab's machine
@@ -3931,6 +4006,14 @@ analysis on the very pose that was to be replaced, with no graphics card involve
    reason is what keeps the version scan from un-marking a row whose versions compare current.
 4. It writes the re-pose request into `Processing/Repose_Queue/`, naming the video file a
    graphics-card machine should copy.
+
+A run that stopped after a held bundle was parked is finished by running the command again: it
+works from `Processing/Repose_Queue/_parked/<video>/`. The row may by then be 'failed' ("re-run
+impossible: no pose and no video found": the server's re-run looked for a pose and a filed video
+and the video is in the parked folder). Such a row -- failed, video in the parked folder, no
+request out, no bundle in a review queue -- is taken too: it is forced from 'failed' to 'outdated'
+with scope 'full' (logged as a bypass with its reason, failure count set back to 0) and the
+request is written. Any other failed row is refused.
 
 **The video file is never archived or deleted.** A filed video's mp4 stays in its results folder
 beside any human review, and the request names it. A held video's bundle is renamed, as one folder,
@@ -6695,7 +6778,10 @@ and held such files on the recording PC.
   and judged on that length, never called unreadable for the missing header.
 * **Set aside.** An issue's reason file
   (`Processing/Review/_Problematic/<collage>.recording_issue.json`: reason,
-  measurements, flagged_by, flagged_at, original_path, sessions) is written
+  what_it_means, measurements, flagged_by, flagged_at, original_path,
+  sessions; `what_it_means` and the start of `says` are worded from
+  `measurements.case`, and a recording a person set aside that the check
+  passed reads `recording set aside`, not `recording failed`) is written
   FIRST, then the collage is moved beside it. A reason file whose collage is
   still in the intake is an interrupted move, finished by the next scan. A
   different file of the same name already in `_Problematic` stops the move
@@ -8460,3 +8546,133 @@ Going back. Set `segmentation.algorithm` to `multi` in the lab settings (no depl
 The frozen chain reads three small files by a fixed path in a folder that is not permanent (a session's scratch folder on the processing machine): `paths.json` (its list of videos it holds in its own cache, read by `extract_v1_prod.py`), `answered_spans.json` (read by the same stage for every video) and `pack/index.parquet` (read by `ep_run_prod.py`). For a video its lists do not name it reads nothing else there: the per-video files under `v1` are only looked for, and are built in the run folder when absent. When that folder is cleaned, every video ended as "could not run" at the hash check.
 
 `added_steps/runner.py: restore_missing_inputs` runs before each chain run and before a lot's preflight. The lab settings name the files (section `added_steps`, key `restore_missing_inputs`: a mapping of the path the chain reads to its permanent copy). A file that is missing is put back only when the permanent copy's sha256 is the one a hash list of the settings (`hash_file`, `extra_hash_files`) records for the path the chain reads; it is copied beside the target, hashed again and moved into place in one step, and one WARNING names what was restored. A copy that does not match, a copy that cannot be read, or a path no hash list names restores nothing: the steps could not run, with that as the recorded cause, and the video is tried again at its next pass. A file that is present but changed is not replaced; the hash check refuses it as before. The chain's own files are not edited. Tests: `tests/test_added_steps.py` (restored and run; mismatch, unreadable copy and unrecorded path are could-not-run).
+
+## checker answers: open pellets decided by the blind AI checkers
+
+What the checkers decided is written down as a person's triage and re-segmentation result is, by the same code; the only difference is the name it is
+saved under, exactly `decided by the checkers`. `review/triage_answers.py: save_answers` is the triage windows' save without the window: review file,
+lasting copy, review index, and a call on every reach of the pellet (the chosen one `causal`, the others `miss`). It refuses per segment, with the reason,
+where a person answered, noted or asks about the pellet, where the frames are not exactly a pellet, where the reach is not exactly one detected reach and
+where the cuts are in doubt. An answer of the checkers may replace an earlier one of theirs, never a person's.
+
+So the answer reads downstream as `outcome_source` `human_review` with `reviewed_by` `decided by the checkers`, `human_corrected` true; it follows its
+frames across re-cuts and survives re-runs as a person's does, and it outranks a later algorithm. Exports are told apart by `reviewed_by` only. No
+interaction frame is stored or made up (a person's save stores none either).
+
+**One answer that no longer fits does not hold back the video.** An answer whose frames are no segment's, whose reach is not exactly one detected reach of
+the segment, or which the table gives twice with different results is set aside: that segment stays open for a person, the video's other answers are saved,
+and the command's sentence for the video and `--lot-report` name the set-aside frames with the reason. The whole video gets nothing when a file or review
+copy cannot be read, a review window has it open, or its own files disagree about its segments (the reaches file stores a segment as other frames than the
+cuts give it, or the outcomes file has no record of it). A segment open because the hand-scored sheet disagrees is answered like any other.
+
+`mousereach-rerun-from-segmentation --checker-answers <answers_all.csv> --list <videos>` saves the agreed answers of the batches that passed every hidden
+test pellet for waiting triage videos (`mousereach/checker_answers/apply.py: save_rows`), then takes the videos back; rows not saved are listed with
+their reason and do not hold up the video's other segments. A video none of whose rows can be saved is not taken back.
+
+**Answers written the old way.** An earlier writer put a `checkers` block into the outcomes file and `checkers` marks into the assignments file, without a
+review record (source `checkers`). Readers still understand those files, and the watcher puts the old reach marks back on an assignments file written anew.
+`mousereach-convert-checker-answers` (window: "Convert old checker answers...") turns them into the new form: it saves each answer through
+`save_answers`, then gives the two algorithm files back the algorithms' own call, keeping the replaced files in
+`_archived/outcomes_before_checker_conversion_<time>`. Segments a person answered or that no longer fit are set aside with the reason. A second run
+changes nothing. A filed video's results files follow when the watcher's version scan runs the results step again; the command lists those videos. An old
+answer that an earlier re-run already removed from the files cannot be converted: send the answers table again.
+
+Tests: `tests/test_save_answers.py`, `tests/test_checker_answers.py`, `tests/test_convert_checker_answers.py`.
+
+## a recording of the wrong frame size is not cut as it is
+
+The cut takes each animal's video from a fixed place in the picture, so a recording made at
+another canvas or output size would be cut in the wrong places and nothing would say so. After
+the recording-issue check and under the same claim, `_process_collage` reads the file's frame
+size from its header (`watcher/recording_size.py`). The expected size is
+`CropSettings.COLLAGE_WIDTH`x`COLLAGE_HEIGHT`, or `watcher.collage_expected_size`. Another size:
+`watcher/recording_repair.py` `repair` is tried. It accepts only the whole 4x2 picture shrunk with
+black bars (rectangle from the per-pixel maximum of frames across the recording; shape, straight
+black bars, tile seams and a countable frame number required), encodes it to
+`<name>.resizing.tmp` (libx264 crf 14, audio copied), checks it, moves the original to
+`Unanalyzed/Multi-Animal_Original_Size` (`Paths.ORIGINAL_SIZE_KEPT`) and gives the new file the
+name; the cut then runs in the same pass. A stop between the two moves is finished or undone by
+`recover`, called once per scan before the intake is read; it leaves a temporary file written in
+the last two minutes alone (another machine is between its moves). A recording program starting
+stops the repair like a cut, and the stop flag stops it too (a cut finishes first). It needs
+ffmpeg 5.1 or newer (`-fps_mode`); an older one ends as failed, original untouched. "Cannot tell" is remembered by file size and time and not examined again. Not repaired:
+the file is neither cut nor moved, the claim is released, the row goes to `failed` with
+`wrong recording size: ...`, and it is listed in `attention/<host>_recording_size.json`. The
+usual failed-collage retries read the size again. A size that cannot be read: not cut, asked
+again after ten minutes. Cutting by hand (the prep window and command) does not check the size.
+The main loop also calls `periodic_settings_check` (before the shared-drive and pause checks, so
+it runs while paused): at the first turn and every ten minutes it reads OBS's active profile
+(read only), lists a wrong size in `attention/<host>_recording_settings.json` and shows one
+message box per episode (`watcher.recording_size_check`, default true).
+
+By hand: `mousereach-fix-recording-size` and the "Wrong-size recordings" window
+(`video_prep/resize_dialog.py`), both `recording_repair.repair_many`.
+
+Operator's description: docs/RECORDING_ISSUES.md. Tests: `tests/test_recording_size.py`,
+`tests/test_recording_repair.py`.
+
+## held-back videos in the re-segmentation queue can be released when a person chooses them
+
+A video whose cuts a person set after it arrived, sent there for something other than segmentation and with pellets open ("held back"), could be released only by the review window's Clear button, one at a time. `mousereach-review-release VIDEO ... --clear` (or `--clear --held`) and "Release held videos..." on the Review Queues tab now release them through the same function as the other releases (`review/release_cli.release_finished`), on Clear's condition (`resegmented_since_entry`: every cut set or confirmed since arrival). The plain `--clear` and "Release finished videos" still never do: the routing reason is a concern a person has to have seen, so it is listed with each video and the video must be chosen. One whose reason changed since the list was made, or that is open in a review window, is left.
+
+
+## the pipeline stops for the recording window too
+
+A machine that records does no pipeline work while it records. The function that
+stops a crop or a pose part-way (`_recording_abort_reason`: a listed recording
+program, or the whole recording window) is also asked by the processing
+watcher's pipeline run before each step (segmentation, reach, outcomes,
+assignment, checker answers and added steps, the checks) and by a lane before it
+starts a video; the drain already asked before every item. The step in hand
+finishes. The video stays 'processing' and its row records the first step still
+to be done (`resume_stage`), so the next run goes on there under the rule of
+`watcher/resume_point.py`: a finished output is reused when its version and pose
+are current. The processing log gets a 'pipeline' / 'stopped' line. The checks
+and kinematics are one stage and are not stopped between. A machine with no
+recording settings is unchanged.
+Tests: `tests/test_pipeline_stops_in_recording_window.py`.
+
+## automatic lanes
+
+`watcher.pipeline_lanes` "auto" leaves the number of lanes to the watcher
+(`watcher/lanes.py`, `LaneController`); nobody tunes it. `watcher.resource_share`
+(percent, default 75) says how much of the computer it may use.
+
+- Processors: those the process is allowed. A job object's limit across
+  processor groups is read from the job.
+- Ceiling: the share of those processors / 3, and the share of the memory /
+  2.5 GB, the smaller; at least 1, at most 32. Measured per lane (two filed
+  videos' pipeline steps on copies): 1.5 (with the added steps) to 2.8 processors on average, 10 at
+  the peak; 2.0 to 2.4 GB committed at the peak.
+- Every 15 s of a drain the watcher reads how busy the allowed processors are
+  (all programs, a pose beside it included) and the free memory. One lane more
+  after two looks 15 points under the share with memory for two more lanes; one
+  less after two looks over the share, or at once when less than (100 - share)
+  percent of the memory is free. A running lane is never stopped: a lower
+  number only means no new video starts until fewer run. Idle lane processes
+  are ended when memory is short.
+- Each change is logged (`Pipeline lanes: 8 -> 9: ...`). The count is in the
+  node status report and in `<processing folder>/lanes_status.json`, which the
+  setup window reads (`watcher/resource_share.py`: `current_resource_use`,
+  `validate_resource_share`).
+- A run of chosen videos is not controlled this way: it takes more than one
+  lane only when `watcher.pipeline_lanes` is a number or `--lanes` says so.
+
+Tests: `tests/test_automatic_lanes.py`.
+
+## a machine that is not ready takes no pipeline work
+
+A step whose input is missing records "could not run" and the video goes on
+without it, so a machine short of an input would give worse results than
+another. The processing watcher (and the processing half of a single machine)
+asks first (`watcher/readiness.py`): the shared pipeline folder (when one is set), the shared lab
+settings file (readable), the watcher database, the shared record, a configured
+external database, and, when the settings have an `added_steps` section that is
+on: the frozen chain and its hash lists, the programs that start it, its working
+folder and video lists. While anything required is missing no pipeline work is
+taken: the watcher reports itself paused with the reason, logs it once, and
+lists each missing input in `attention/<host>_not_ready.json` (the dashboard's
+"Needs your attention"). Posing is not affected. The answer is kept for 10
+minutes. `mousereach-watch-status --ready` lists every input as present or
+missing and exits 1 when a required one is missing.
+Tests: `tests/test_pipeline_readiness.py`.

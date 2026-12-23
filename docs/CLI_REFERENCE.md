@@ -36,7 +36,7 @@ walkthroughs of the review tools themselves.
 - [Main launcher](#main-launcher) -- `mousereach`
 - [Configuration and setup](#configuration-and-setup) -- `mousereach-setup`, `mousereach-fix-powershell`
 - [Pipeline Index (fast startup)](#pipeline-index-fast-startup) -- `mousereach-index-rebuild`, `mousereach-index-status`, `mousereach-index-refresh`
-- [Step 0 - Video Prep](#step-0-video-prep) -- `mousereach-crop`, `mousereach-convert`, `mousereach-prep`, `mousereach-compress`
+- [Step 0 - Video Prep](#step-0-video-prep) -- `mousereach-crop`, `mousereach-convert`, `mousereach-prep`, `mousereach-compress`, `mousereach-fix-recording-size`
 - [Step 1 - DLC](#step-1-dlc) -- `mousereach-dlc-batch`, `mousereach-dlc-quality`, `mousereach-dlc-compare`, `mousereach-fpfn-review`
 - [Step 2 - Segmentation](#step-2-segmentation) -- `mousereach-segment`, `mousereach-triage`, `mousereach-advance`, `mousereach-segment-review`, `mousereach-review`, `mousereach-reject-tray`
 - [Step 3 - Reach Detection](#step-3-reach-detection) -- `mousereach-detect-reaches`, `mousereach-triage-reaches`, `mousereach-advance-reaches`, `mousereach-review-reaches`
@@ -63,7 +63,7 @@ walkthroughs of the review tools themselves.
 - [Data Explorer (pre-computed statistics database)](#data-explorer-pre-computed-statistics-database) -- `mousereach-build-explorer`, `mousereach-explore`
 - [Database Sync - optional sync to a central database](#database-sync-optional-sync-to-a-central-database) -- `mousereach-sync`, `mousereach-sync-watch`, `mousereach-sync-status`
 - [Watcher - Automated pipeline orchestration](#watcher-automated-pipeline-orchestration) -- `mousereach-watch`, `mousereach-run-videos`, `mousereach-rerun-from-segmentation`, `mousereach-watch-status`, `mousereach-watch-reprocess`, `mousereach-watch-quarantine`, `mousereach-watch-unresolvable`, `mousereach-watch-prioritize`, `mousereach-watch-process-animal`, `mousereach-watch-info`, `mousereach-watch-toggle`, `mousereach-watch-recorders`, `mousereach-send-recordings`, `mousereach-recording-issue`
-- [Version tracking and reprocessing](#version-tracking-and-reprocessing) -- `mousereach-version-check`, `mousereach-reconcile`, `mousereach-aspa-import-collages`, `mousereach-backfill-kinematic-versions`, `mousereach-version-index-build`, `mousereach-version-index-status`, `mousereach-crystallize`, `mousereach-uncrystallize`
+- [Version tracking and reprocessing](#version-tracking-and-reprocessing) -- `mousereach-version-check`, `mousereach-reconcile`, `mousereach-aspa-import-collages`, `mousereach-backfill-kinematic-versions`, `mousereach-version-index-build`, `mousereach-version-index-status`, `mousereach-dashboard-recount`, `mousereach-crystallize`, `mousereach-uncrystallize`
 - [Backup watcher](#backup-watcher) -- `mousereach-backup`
 - [Archive migration - One-time Sort/ -> project/cohort restructure](#archive-migration-one-time-sort-project-cohort-restructure) -- `mousereach-migrate-archive`
 - [ASPA reprocessing tools](#aspa-reprocessing-tools) -- `mousereach-aspa-import`, `mousereach-aspa-feed`, `mousereach-aspa-name-audit`, `mousereach-aspa-sync`, `mousereach-aspa-compare`, `mousereach-session-coverage`, `mousereach-legacy-inventory`
@@ -235,6 +235,10 @@ Videos, DLC Analysis and View Features and open the window without them.
 ```
 MouseReach Configuration Setup Wizard
 
+The same setup has a window: run "mousereach" and press "Set up this computer"
+(top right). This command is for people who prefer typing; both write the same
+settings through the same code.
+
 Usage:
     mousereach-setup                   Run interactive configuration wizard
     mousereach-setup --show            Show current configuration
@@ -353,6 +357,41 @@ options:
                         a graphics-card PC's watcher claims and poses it (never
                         copied straight into a DLC queue)
   -q, --quiet
+```
+
+### `mousereach-fix-recording-size`
+
+```
+usage: mousereach-fix-recording-size [-h] [--all] [--dry-run] [--jobs JOBS]
+                                     [recording ...]
+
+Bring a multi-animal recording that was recorded SHRUNK, with black bars, back
+to the right size (1920x1080 unless watcher.collage_expected_size says else).
+The watcher does the same before it cuts; the window way is the button
+'Wrong-size recordings...' of the cropping window.
+
+It changes: the recording (encoded again under the same name).
+It keeps: the original, unchanged, in Unanalyzed/Multi-Animal_Original_Size.
+It leaves alone: a recording of the right size, anything it cannot be sure of
+(it says why), and every single-animal video already cut from a recording.
+For those, afterwards: 'Redo a recording...' (Dashboard, Pipeline Overview
+tab) or mousereach-watch-unresolvable --forget-recordings.
+
+positional arguments:
+  recording    one or more recordings: file names (looked for in the intake
+               and in Analyzed/Multi-Animal) or full paths
+
+options:
+  -h, --help   show this help message and exit
+  --all        every recording of the wrong size in the intake and in
+               Analyzed/Multi-Animal
+  --dry-run    only say what would be done: the picture found, or why it
+               cannot tell. Changes nothing
+  --jobs JOBS  recordings worked on at once (default 2)
+
+examples:
+  mousereach-fix-recording-size --all --dry-run
+  mousereach-fix-recording-size "20250101_CNT0101,CNT0102,CNT0103,CNT0104,CNT0105,CNT0106,CNT0107,CNT0108_P1.mkv"
 ```
 
 ### `mousereach-convert`
@@ -791,18 +830,144 @@ MouseReach settings exits with a message to run `mousereach-setup` or pass
 ### `mousereach-review-release`
 
 ```
-usage: mousereach-review-release [-h] [--clear]
+usage: mousereach-review-release [-h] [--clear] [--held] [VIDEO ...]
 
-List re-segmentation-queue bundles by review completeness (every segment
-answered); --clear writes the release marker for fully-answered bundles. A
-finished video goes back into the pipeline at the next pass: by itself within
-about 2 minutes when the automatic watcher runs; otherwise press 'Run the
-pipeline now' on the Run Pipeline tab (or run mousereach-watch --once).
+List the videos in the re-segmentation queue by whether they can leave it;
+--clear releases them by writing {stem}_deep_review_cleared.json (nothing else
+is changed: no cuts, answers or routing record). A video never leaves unless
+every cut was set or confirmed since it arrived. A HELD BACK video (cuts set
+by hand, but sent there for something else and with pellets open) is released
+only when you name it or add --held: that says, like the review window's Clear
+button, that its reason is dealt with. The window form is the Review Queues
+tab (Release finished videos, Release held videos...). A finished video goes
+back into the pipeline at the next pass: by itself within about 2 minutes when
+the automatic watcher runs; otherwise press 'Run the pipeline now' on the Run
+Pipeline tab (or run mousereach-watch --once).
+
+positional arguments:
+  VIDEO       videos in the queue: list only these; with --clear, release only
+              these, held-back ones included
 
 options:
   -h, --help  show this help message and exit
-  --clear     write {stem}_deep_review_cleared.json for every COMPLETE bundle
-              (every segment answered). Without this flag, list only.
+  --clear     release every FINISHED video (every segment answered, or cuts
+              set by hand and sent there for segmentation), or only the named
+              ones. Without this flag, list only.
+  --held      with --clear, release the HELD BACK videos too (all of them, or
+              the named ones). Run without --clear first and read their
+              reasons.
+
+Example: mousereach-review-release (list, with reasons), then mousereach-
+review-release VIDEO1 VIDEO2 --clear
+```
+
+## Save review work for many videos from a table
+
+### `mousereach-save-from-table`
+
+```
+usage: mousereach-save-from-table cuts [-h] --answered-by LABEL
+                                       [--video VIDEO [VIDEO ...]] [--dry-run]
+                                       [--replace-own] [--queue-dir QUEUE_DIR]
+                                       table
+
+Save segment cuts for many videos from a table, as the segmentation fixer
+(mousereach-fix-segmentation) saves them one video at a time.
+
+TABLE (CSV; in Excel use Save As "CSV"), one row per boundary:
+    video,boundary,frame
+    20250101_ABC0101_P1,1,212
+    20250101_ABC0101_P1,2,2015
+    ...  (boundaries 1 to 21 for each video)
+or one row per video:  video,frame1,frame2,...,frame21
+A boundary is the frame where the wall is on the slit middle.
+
+A video is refused, with the reason, and the others are still saved, when:
+it is not in the re-segmentation queue; it does not have 21 boundaries; the
+frames are not in increasing order, are (almost) doubled or lie outside the
+video; a person has saved its cuts since it was sent there; it moves a
+boundary a person has already answered; a review window has it open; or it has
+a filming problem (use the fixer for that).
+
+SAVING CHANGES, for each video, exactly what the fixer changes: the segments
+file is replaced (the old one is archived), reaches, outcomes, assignments and
+features computed from the old cuts are archived and removed, and the video is
+released from the queue when it was sent there for its cuts. People's review
+answers are kept. Videos not named, and refused videos, are left alone.
+
+example:
+    mousereach-save-from-table cuts cuts.csv --answered-by "my name" --dry-run
+    mousereach-save-from-table cuts cuts.csv --answered-by "my name"
+
+positional arguments:
+  table                 the CSV table (see above)
+
+options:
+  -h, --help            show this help message and exit
+  --answered-by LABEL   who these answers are from; stored with them
+                        (required)
+  --video VIDEO [VIDEO ...]
+                        only these videos of the table (default: every video
+                        in it)
+  --dry-run             check and print per video and segment what would be
+                        saved; write nothing
+  --replace-own         also replace cuts or boundary answers that were saved
+                        under this same --answered-by label, on a video still
+                        waiting in the queue. Another person's are never
+                        replaced.
+  --queue-dir QUEUE_DIR
+                        the queue folder (default: the re-segmentation queue)
+```
+
+```
+usage: mousereach-save-from-table triage [-h] --answered-by LABEL
+                                         [--video VIDEO [VIDEO ...]]
+                                         [--dry-run] [--replace-own]
+                                         [--queue-dir QUEUE_DIR]
+                                         table
+
+Save triage answers for many videos from a table, as the triage window
+(mousereach-review-tool) saves them one video at a time.
+
+TABLE (CSV; in Excel use Save As "CSV"), one row per segment:
+    video,segment,outcome,reach_start,reach_end,notes,segment_start,segment_end
+    20250101_ABC0101_P1,3,retrieved,5012,5030,,,
+    20250101_ABC0101_P1,4,untouched,,,,,
+outcome: untouched, displaced_sa, displaced_outside, retrieved or abnormal.
+reach_start, reach_end: first and last frame of ONE detected reach of the
+segment; empty for untouched. notes, segment_start, segment_end may be left
+out; the last two refuse the answer if the segment's frames have changed.
+
+A segment is refused, with the reason, when a person has already answered or
+marked it, it is not open in triage, or its frames or reach do not fit the
+video's files. A video is refused when it is not in the triage queue, waits for
+re-segmentation, or a review window has it open. Everything else is still saved.
+Ranges of an abnormal event cannot be given here (use the window).
+
+SAVING CHANGES exactly what the triage window changes: the video's review file,
+its lasting copy and the review index. Nothing else is moved or removed.
+
+example:
+    mousereach-save-from-table triage answers.csv --answered-by "my name" --dry-run
+    mousereach-save-from-table triage answers.csv --answered-by "my name"
+
+positional arguments:
+  table                 the CSV table (see above)
+
+options:
+  -h, --help            show this help message and exit
+  --answered-by LABEL   who these answers are from; stored with them
+                        (required)
+  --video VIDEO [VIDEO ...]
+                        only these videos of the table (default: every video
+                        in it)
+  --dry-run             check and print per video and segment what would be
+                        saved; write nothing
+  --replace-own         also replace answers saved earlier under this same
+                        --answered-by label. Another person's are never
+                        replaced.
+  --queue-dir QUEUE_DIR
+                        the queue folder (default: the triage queue)
 ```
 
 ## Pipeline census: total workload, per-stage breakdown, pace and ETA (headless JSON)
@@ -1100,6 +1265,17 @@ done` and exits with code 2. Run `mousereach-watch` once on the machine first.
 
 `--ids`, `--label` and `--reason` are required for a re-pose; `--clear-finished`
 needs none of them.
+
+**A re-pose that stopped part way.** A held video's bundle is moved to
+`Processing/Repose_Queue/_parked/<video>/` first. If the run stops after that
+(or its request is lost), run the command again for the same video with the
+same `--label`: it finishes from the parked folder and the line says
+`[parked (resumed)]`. This also works when the row has meanwhile become
+`failed` with "re-run impossible: no pose and no video found" -- the old pose
+is archived and the video is parked, so the server's own re-run found neither
+and no reset can restart it. A failed row is taken ONLY in that case (its
+video is in the parked folder, no request is out, and it has no bundle in a
+review queue); any other failed row is refused as before.
 
 **The parked folder after the round trip.** A held video's bundle waits in
 `Processing/Repose_Queue/_parked/<video>/` while it is posed again. When the
@@ -1994,7 +2170,7 @@ Before it starts working it checks two things (watcher/singleton.py):
 *Run chosen videos now through the watcher's own steps (the command-line twin of "Run chosen videos..." on the Run Pipeline tab). Written by hand; a regenerated file must keep it.*
 
 ```
-usage: mousereach-run-videos [-h] videos [videos ...]
+usage: mousereach-run-videos [-h] [--lanes N] videos [videos ...]
 
 Run chosen videos now, through the watcher's own steps and checks (take in,
 segmentation, reaches, outcomes, causal reach, quality check, hand-score
@@ -2003,15 +2179,25 @@ single machine a video with no pose yet is posed first, and a multi-animal
 recording in the intake folder is cut first. A video in a review queue whose
 review is finished is taken back and run. Not run (the reason is printed): a
 filed video (filed is final), a video whose review is not finished, a
-crystallized one, or anything while a watcher runs on this machine. Everything
-waiting: mousereach-watch --once.
+crystallized one, or anything while a watcher runs on this machine. Only the
+chosen videos are run: nothing else waiting is touched. Everything waiting:
+mousereach-watch --once.
 
 positional arguments:
   videos      video files (or video names)
 
 options:
   -h, --help  show this help message and exit
+  --lanes N   how many of the chosen videos are in the pipeline and filing
+              steps at once, 1 to 16, each in its own process (default: the
+              watcher.pipeline_lanes setting). 1, or one video: one after
+              another. Taking back reviews, posing and taking in stay one at a
+              time. Ctrl+C: the steps in hand finish, nothing new starts.
+              Example: mousereach-run-videos --lanes 4 A.mp4 B.mp4 C.mp4
 ```
+
+A step changes what it changes one video at a time or in lanes: see "Chosen
+videos in lanes" in `PIPELINE_AS_BUILT.md`.
 
 No automatic watcher has to be running; this command and `mousereach-watch --once`
 are the two by-hand ways to run the pipeline, and both run the watcher's own code.
@@ -2026,7 +2212,9 @@ It runs on the processing machine or on a single machine (`watcher.mode`
 usage: mousereach-rerun-from-segmentation [-h] [--list LIST_FILE]
                                           [--project GROUP] [--preview]
                                           [--added-steps]
-                                          [--calls-from FOLDER] [--lot-report]
+                                          [--calls-from FOLDER]
+                                          [--checker-answers FILE_OR_FOLDER]
+                                          [--lot-report]
                                           [--from-resegmentation]
                                           [videos ...]
 
@@ -2060,13 +2248,13 @@ options:
   --added-steps         send the videos through the ADDED STEPS of the pellet
                         outcome algorithm and the causal reach assignment
                         algorithm (videos waiting in triage do not pass them
-                        by themselves): a video the version 3 segmenter already
-                        cut keeps its cuts, reaches, outcomes and assignments
-                        and runs only those steps, the checks and the gate;
-                        any other video is first re-run from segmentation as
-                        without this flag, then passes them. --preview says
-                        which of the two each video would be. The refusals are
-                        unchanged
+                        by themselves): a video the version 3 segmenter
+                        already cut keeps its cuts, reaches, outcomes and
+                        assignments and runs only those steps, the checks and
+                        the gate; any other video is first re-run from
+                        segmentation as without this flag, then passes them.
+                        --preview says which of the two each video would be.
+                        The refusals are unchanged
   --calls-from FOLDER   with --added-steps: a folder of calls the frozen chain
                         already made in a bulk run (DECIDED_all.csv,
                         LEFT_WITH_PERSON_all.csv). For a video that is not cut
@@ -2078,13 +2266,45 @@ options:
                         reaches, and no input file changed after the stored
                         run scored the video. Otherwise the chain is run.
                         --preview says which
+  --checker-answers FILE_OR_FOLDER
+                        save the answers of the CHECKERS for the named triage
+                        videos (use with --list or video names, and --preview
+                        first): the checkers' answers table (answers_all.csv)
+                        or a folder holding it (also one answers_all.csv per
+                        folder directly inside). Each agreed answer of a batch
+                        that passed every test pellet is saved by the triage
+                        window's own save (review file, lasting copy, index,
+                        call on every reach), under the name "decided by the
+                        checkers": it counts as a person's triage answer does
+                        and survives re-runs. A person's answer, note, mark or
+                        open "are you sure?" is never written over; an earlier
+                        answer of the checkers is replaced. A segment whose
+                        frames or reach do not fit the files, whose cuts are
+                        in doubt or which is not open is NOT WRITTEN, with its
+                        reason; the video's other segments are still saved
+                        (nothing is saved for a video whose own files disagree
+                        about its segments). The video is then taken back as
+                        without this flag (one already cut by the version 3
+                        segmenter or a person keeps its cuts and runs from the
+                        checks). --preview says per video what would be saved
+                        and writes nothing. A video none of whose rows can be
+                        saved is not taken back. With --lot-report: the
+                        checker answers' report for the named videos. Example:
+                        mousereach-rerun-from-segmentation --checker-answers
+                        answers_all.csv --list videos.txt --preview
   --lot-report          send nothing: say what the added outcome and reach
                         steps did for the named videos, read from their own
                         files wherever they are now (videos run, pellets
                         decided, pellets NOT SURE by rule, videos that COULD
                         NOT RUN by cause, videos not run yet); with --list the
                         report is also written beside the list file. Exit code
-                        1 when a video could not run or has not been run yet
+                        1 when a video could not run or has not been run yet.
+                        With --checker-answers it is the checker answers'
+                        report instead (videos run, segments written by stage,
+                        rows NOT WRITTEN by reason, answers set aside with
+                        their video, frames and reason, videos for which the
+                        answers could not be written, videos not run yet),
+                        with the same exit code
   --from-resegmentation
                         also take NAMED videos that wait in the re-
                         segmentation queue, when no person set or confirmed
@@ -2097,6 +2317,14 @@ options:
                         frame); the reason they were there is kept in a file
                         beside the video. --project still takes triage videos
                         only
+```
+
+To save the answers of the blind AI checkers for waiting triage videos, as a person's triage answers are saved: preview, send, then ask for the result once the watcher has passed.
+
+```
+mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt --preview
+mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt
+mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt --lot-report
 ```
 
 One line is printed per video (`[OK]` or `[NOT DONE]`, then what was done or why not); the exit code is 1 when any video was refused. The take-back is the
@@ -2170,6 +2398,43 @@ Then the watcher's own handlers run for that video: take in, analyse, file. The 
 stops where the watcher would stop it (filed, held, failed, or blocked by a stop
 request, a pause or a shared drive that is away -- the line says which).
 
+### `mousereach-convert-checker-answers`
+
+Turns checker answers written the old way into triage answers saved as a person's are, under the name `decided by the checkers`
+(docs/PIPELINE_AS_BUILT.md, "checker answers"). The same function is behind the window button "Convert old checker answers...".
+
+```
+usage: mousereach-convert-checker-answers [-h] [--list LIST_FILE] [--all]
+                                          [--dry-run]
+                                          [videos ...]
+
+Turn checker answers written the OLD way (a 'checkers' block in a video's outcomes and assignments files) into triage
+answers saved exactly as a person's are, under the name "decided by the checkers".
+
+Changes, per segment converted: the video's review file, its lasting copy and the shared review index get the answer; the
+outcomes and assignments files get the algorithms' own earlier call back (the replaced files are kept in _archived).
+Leaves alone: segments a person answered or marked, segments that no longer fit (set aside, with the reason), videos
+with nothing written the old way. No video file is touched. Running it twice changes nothing the second time.
+
+FILED videos are converted where they are filed; their results files follow when the results step runs again, which
+the server watcher's version scan does by itself. They are listed at the end.
+
+positional arguments:
+  videos            video names
+
+options:
+  -h, --help        show this help message and exit
+  --list LIST_FILE  a text file with one video name per line
+  --all             every video with a file written the old way, in
+                    Processing, the review queues and the filed folders
+  --dry-run         only say what would happen; write nothing
+
+examples:
+  mousereach-convert-checker-answers --list videos.txt --dry-run
+  mousereach-convert-checker-answers 20200101_ABC01_P1 20200101_ABC02_P1
+  mousereach-convert-checker-answers --all --dry-run
+```
+
 ### `mousereach-watch-status`
 
 ```
@@ -2202,6 +2467,12 @@ have something in them):
   purpose (the reason says which). `mousereach-watch-unresolvable --list` and
   `--retry` (below) act on them. Earlier versions listed failed videos but not
   these.
+- **Decided by a person, nothing to do** -- one line with a count: the
+  `unresolvable` rows a person recorded as settled with
+  `mousereach-watch-unresolvable --decide` (below). They are rows for videos
+  that do not exist or are filed under another name (a name typo, an empty
+  camera position, a duplicate). They are not listed under "Stopped", because
+  nothing is left to do on them.
 - **Listed by the watchers for a person** -- every item of every list in
   `<NAS root>/attention/` (hand-score holds, collages that could not be cut,
   failed re-runs ...), tagged `[NEEDS A PERSON]` or `[waiting]`, with the list
@@ -2351,10 +2622,16 @@ the log cannot be written, the file is kept.
 
 ```
 usage: mousereach-watch-unresolvable [--list | --sweep | --retry] [--dry-run]
+       mousereach-watch-unresolvable --decide ID [ID ...] --reason TEXT [--by WHO]
+       mousereach-watch-unresolvable --decide --ids FILE --reason TEXT [--by WHO]
+       mousereach-watch-unresolvable --undecide ID [ID ...]
+       mousereach-watch-unresolvable --recut RECORDING [RECORDING ...] [--dry-run]
+       mousereach-watch-unresolvable --recut --ids FILE [--dry-run]
+       mousereach-watch-unresolvable --forget-recordings FILE [--dry-run] [--local-only]
 
 Handle DB rows whose video file this node cannot find anywhere.
 
-  --list      Show the pathless rows.
+  --list      Show the pathless rows (every one, not a first page).
   --sweep     Mark them unresolvable so they leave the work loop. A row
               whose file IS here gets its path filled in instead (on a
               processing server the posed folder counts, and for a
@@ -2365,8 +2642,119 @@ Handle DB rows whose video file this node cannot find anywhere.
               singles folder is left for the intake to claim. Any other
               copy is listed and left alone. On a processing server it
               changes nothing (its watcher takes videos back by itself).
-  --dry-run   With --sweep/--retry: show what would change, change nothing.
+  --decide    Record that a person decided the named unresolvable rows are
+              settled for good (a name typo for a video filed under its
+              right name, an empty camera position, a duplicate). They are
+              then shown as decided, not as videos that wait. Needs
+              --reason. Nothing is moved or deleted. A recording's file
+              name can be given too: a 'failed' recording row with no
+              file behind it (left by a rename) is then counted as
+              decided, not as failed.
+  --undecide  Take such a decision back; the row gets its earlier reason.
+  --recut     Cut the named recordings (file names, e.g. ..._F1.mkv) again
+              so that their unresolvable children are cut and posed. Run it
+              on the machine that cut the recording. Children that are
+              filed, in a review queue, decided by a person or held by a
+              machine are left alone; nothing is moved or deleted. Use
+              --dry-run first.
+  --forget-recordings FILE
+              FILE: one recording file name per line. Deletes this machine's
+              rows and the shared rows and claim markers for each recording
+              and the videos cut from it, so it is taken up as new. No video
+              or result file is touched. Stop the watcher first and delete
+              the files made from the recording; this command does neither.
+              --dry-run shows the counts and changes nothing. In a window:
+              Pipeline Dashboard > "Every video" > "Redo a recording...",
+              which shows the same preview and refuses while a watcher is
+              running on this computer. Example:
+                mousereach-watch-unresolvable --forget-recordings names.txt --dry-run
+  --local-only  With --forget-recordings: this machine's rows only (use it
+              once another machine has cleared the shared ones).
+  --ids FILE  With --decide/--undecide/--recut: a text file, one video id
+              (for --recut: one recording file name) per line.
+  --reason T  With --decide: why, in one sentence (kept on the row).
+  --by WHO    With --decide: who decided (default: this login).
+  --dry-run   With --sweep/--retry/--decide/--undecide/--recut/
+              --forget-recordings: show what would change, change nothing.
 ```
+
+**Forgetting recordings.** When a recording file is replaced (for example it
+was recorded at the wrong frame size and every video cut from it is wrong),
+stop the watcher, delete the files made from it, then:
+
+```
+mousereach-watch-unresolvable --forget-recordings recordings.txt --dry-run
+mousereach-watch-unresolvable --forget-recordings recordings.txt
+```
+
+It deletes the recording's row, the rows and log lines of the videos cut from
+it, and their claims, and prints a count for each. The replaced file in
+`Unanalyzed/Multi-Animal` is then taken up as new. After one machine has done
+this and the file is back in the queue, run it on the other machines with
+`--local-only`, so the shared records of the new cut are not deleted.
+
+The window form is **Redo a recording...** on the dashboard's Pipeline Overview
+tab (chosen or all recordings, the same preview lines, then a question). It
+also refuses while a watcher runs on the computer, and deletes nothing when
+the counts differ from the preview. The command makes neither of those two
+checks.
+
+**Deciding a row.** An `unresolvable` row normally means "this machine has no
+file for the video, another machine has it". Some rows are for a video that
+will never come: the name was a typo and the video is filed under its right
+name, the camera position was empty, or the file was a duplicate. Left alone,
+such a row is listed for ever under "Stopped, no file on this machine" and in
+the dashboard's "Stopped: needs a person" tab, where it reads as work that
+waits. Once a person has checked it:
+
+```
+mousereach-watch-unresolvable --decide 20250911_ABC0216_P1 --reason "name typo for ABC0214, which is filed" --dry-run
+mousereach-watch-unresolvable --decide 20250911_ABC0216_P1 --reason "name typo for ABC0214, which is filed"
+```
+
+The row stays `unresolvable`; its reason now starts with `decided, nothing to
+do:` followed by the sentence given, who decided, the date and the reason it
+had before. From then on `--list` shows it under "Decided by a person, nothing
+to do", `mousereach-watch-status` counts it on its own line, the dashboard
+shows it as "Decided: nothing to do" (filter "Decided: nothing to do (no such
+video)") and leaves it out of the "Stopped: needs a person" tab, a node's
+status report no longer counts it as stopped, and `--retry` and the Re-run
+button leave it alone. Only a row that is `unresolvable` at that moment can be
+decided; any other is refused and nothing changes. `--undecide <id>` puts the
+earlier reason back.
+
+A recording's row can be decided the same way, by its file name, when it is
+`failed` and its file is neither where the row says nor in the intake folder:
+the row a renamed recording leaves behind ("Collage not found"), which no
+retry can cut. It stays `failed` with the same start of its error text;
+`mousereach-watch-status` then counts it as "Decided, no such recording" and
+the "Retry a collage..." list leaves it out. A failed recording whose file is
+there is refused (retry it, or record a recording issue).
+
+**Cutting a recording again for its parked children.** When a recording is
+cut again, a child whose row is `unresolvable` is skipped as already
+processed. Children that were parked while their tray type was not processed
+(reason `retired: ... parked: Unsupported_Tray_Type`) therefore stayed parked
+after the pipeline began to process Easy and Flat trays, and the recording's
+own row said `cropped`, so nothing cut it again. On the machine that cut the
+recording:
+
+```
+mousereach-watch-unresolvable --recut --ids recordings.txt --dry-run
+mousereach-watch-unresolvable --recut --ids recordings.txt
+```
+
+For each recording it prints one line per child. A child that is
+`unresolvable`, not decided, not filed or held in a review queue and not held
+by a machine for pose is set to `discovered` with its reason cleared, and the
+recording's row is set to `stable`; the watcher then cuts the recording in
+its normal order and poses those children. It is refused, and nothing
+changes, when this machine has no row for the recording, the name is not a
+valid recording name, the row is not `cropped`, `stable` or `validated` (a
+failed recording: `mousereach-watch-reprocess --collage`; a recording issue is
+never cut), the file is not where the row says, another machine holds the
+shared claim (run it there) or the claim cannot be read, or no child needs it.
+A cut video still parked in `Unanalyzed/Unsupported_Tray_Type` is not touched.
 
 What `--sweep` counts as "the file is here" depends on the machine's role
 (read from its watcher settings; if they cannot be read the command stops
@@ -2557,12 +2945,16 @@ Exit code 1 when any recording is held (listed with its reason), else 0.
 ### `mousereach-recording-issue`
 
 ```
-usage: mousereach-recording-issue [-h] [--reason REASON] [--by BY] [--check] [--list] [file]
+usage: mousereach-recording-issue [-h] [--reason REASON] [--by BY] [--check] [--list]
+                                  [--undo-video VIDEO] [file]
 
 Set a multi-animal recording aside as a RECORDING ISSUE: a recording that
-failed (empty, a fraction of a second, unreadable). It is moved to
+failed (empty, a fraction of a second, unreadable) or that must not be cut for
+another reason (for example far too long). It is moved to
 Processing/Review/_Problematic with a reason file, never cut, never reviewed,
-never deleted, and every watcher stops trying to cut it.
+never deleted, and every watcher stops trying to cut it. The reason file holds
+your --reason and says what the automatic check found, or that it found nothing
+wrong.
 
 positional arguments:
   file             the recording's file name (in the intake
@@ -2573,7 +2965,14 @@ options:
   --by BY          who is setting it aside (default: your login name)
   --check          only run the automatic check on FILE and say what it
                    finds; move nothing
-  --list           list every recording set aside
+  --list           list every recording set aside, and every single video a
+                   person set aside as unusable
+  --undo-video VIDEO
+                   put a single video that was set aside as unusable back
+                   into its review queue
+
+Example: mousereach-recording-issue "<recording file name>" --reason "the
+camera was left running for hours"
 ```
 
 See docs/RECORDING_ISSUES.md.
@@ -2728,6 +3127,29 @@ options:
   --db DB     Index location (default: the NAS root).
 
 Example: mousereach-version-index-status
+```
+
+### `mousereach-dashboard-recount`
+
+*Make and save the count the dashboard's tab 1 and the phone Progress tab open with, with no window (what "Refresh counts" does). A processing server runs it on a schedule so the saved count is never old; docs/REVIEW_TOOLS.md, "The last count is kept", says how. It reads the pipeline folders and writes one file, `dashboard_counts.json` in the processing root; about half a minute. Exit code 0: saved; 1: the count failed and the saved count is as it was; 2: not counted (this machine's role does not count by itself, or no processing root). `python -m mousereach.dashboard.summary` is the same command without its Scripts shim. Written by hand; a regenerated file must keep it.*
+
+```
+usage: mousereach-dashboard-recount [-h] [--out OUT] [--force] [--quiet]
+
+Count where the videos are (the pipeline dashboard's tab 1) without opening
+the dashboard, and save the count the dashboard and the phone Progress tab
+open with.
+
+options:
+  -h, --help  show this help message and exit
+  --out OUT   save to this file instead of dashboard_counts.json in the
+              processing root (to look at a count without replacing the saved
+              one)
+  --force     count even on a machine whose role does not count by itself (a
+              graphics-card PC: the walk of the shared drive slows that PC's
+              watcher)
+  --quiet     print one line for a finished count instead of the steps and the
+              table (a scheduled run's log stays short)
 ```
 
 ### `mousereach-crystallize`

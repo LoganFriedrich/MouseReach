@@ -23,6 +23,7 @@ import re
 import time
 import random
 import socket
+import functools
 import logging
 import threading
 
@@ -34,7 +35,7 @@ from typing import Optional, Tuple
 from datetime import datetime, timedelta
 
 from mousereach import shared_drive
-from mousereach.watcher import claim_marker, node_status
+from mousereach.watcher import claim_marker, node_status, pose_first
 from mousereach.watcher.cycle_timer import CycleTimer
 from mousereach.watcher.db import INTAKE_COPY_FAILED, INTAKE_MISS_REASON, WatcherDB, last_filed_at
 from mousereach.watcher.state import WatcherStateManager
@@ -58,6 +59,7 @@ from mousereach.watcher.work_priority import load_lab_policy, LAB_PRIORITY_HINT
 from mousereach.config import (
     DEFAULT_DRAIN_SECONDS, drain_seconds_from,
     DEFAULT_PIPELINE_LANES, pipeline_lanes_from,
+    AUTO_PIPELINE_LANES, DEFAULT_RESOURCE_SHARE,
     Paths, WatcherConfig, require_processing_root, parse_tray_type,
     get_video_id, AnimalID, is_outcome_free_tray
 )
@@ -265,6 +267,21 @@ def kept_rerun_start_stage(row, held_for_hand_scores: bool = False):
     if (row.get('reprocess_scope') or '') != 'kinematics':
         return None
     return 'kinematics' if last_filed_at(row) else None
+
+
+def _first_step_due(point: str, seg: bool, reach: bool, outcome: bool, assignment: bool,
+                    tray_has_outcomes: bool = True) -> str:
+    """The first step, at or after ``point``, that a pipeline run still has to
+    compute (its flags say which); 'checks' when only the checks are left."""
+    due = [("segmentation", seg), ("reach", reach),
+           ("outcome", outcome and tray_has_outcomes),
+           ("assignment", assignment and tray_has_outcomes)]
+    names = [n for n, _ in due]
+    if point in names:
+        for name, needed in due[names.index(point):]:
+            if needed:
+                return name
+    return "checks"
 
 
 def scope_for_recomputed(recomputed_stages) -> str:
@@ -1435,6 +1452,26 @@ class BaseOrchestrator:
         analysed.discard(video_id)
         return was
 
+    # How long a failed video waits before it is run again the first time. An
+    # hour: long enough for whatever locked a file or dropped a share to
+    # clear, short enough that a video is not held past the day it was
+    # recorded. Each later try waits twice as long as the one before, at most
+    # db.RETRY_WAIT_CAP_S (db.retry_wait_seconds says why). Not a setting.
+    RETRY_FAILED_AFTER_S = 3600
+
+    def _failed_wait_over(self, row: dict, now: Optional[datetime] = None) -> bool:
+        """True when a failed row's wait before its next automatic try is
+        over: last_error_at is at least db.retry_wait_seconds(error_count)
+        ago. A row with no last_error_at has nothing to wait for. Raises on
+        a time it cannot read (the callers treat that as "not due")."""
+        from mousereach.watcher.db import retry_wait_seconds
+        last = row.get('last_error_at')
+        if not last:
+            return True
+        when = datetime.fromisoformat(str(last))
+        wait = retry_wait_seconds(row.get('error_count'), self.RETRY_FAILED_AFTER_S)
+        return ((now or datetime.now()) - when).total_seconds() >= wait
+
     def _already_failed(self, video_id: str) -> bool:
         """True when this row is already recorded failed.
 
@@ -1838,6 +1875,8 @@ class BaseOrchestrator:
             # must win); otherwise keep the old behaviour, which was to work.
             reason = (_ascii(f"cannot check whether to pause: {type(e).__name__}: {e}")
                       if guard.enabled else None)
+        if not reason:
+            reason = self._blocked_reason()
 
         previous = getattr(self, '_pause_reason', None)
         self._pause_reason = reason
@@ -1878,6 +1917,8 @@ class BaseOrchestrator:
             return 'hand'
         if reason.startswith('cannot check'):
             return 'unchecked'
+        if reason.startswith('not ready'):
+            return 'not_ready'
         return 'recording'
 
     @staticmethod
@@ -1887,7 +1928,16 @@ class BaseOrchestrator:
         if kind == 'unchecked':
             return ("it stays paused until the check works, because recording "
                     "must win")
+        if kind == 'not_ready':
+            return ("work starts on its own once what is missing is there "
+                    "(mousereach-watch-status --ready lists it)")
         return "work resumes on its own once the recording program has been closed"
+
+    def _blocked_reason(self) -> Optional[str]:
+        """Why this role may start no work for a cause of its own, or None.
+        Nothing on the base role; the processing role asks whether the machine
+        is ready for pipeline work (watcher/readiness.py)."""
+        return None
 
     def _refresh_recording_settings(self) -> None:
         """Follow edits to the two recording settings without a restart.
@@ -2260,6 +2310,9 @@ class BaseOrchestrator:
         report = {"doing": getattr(self, "_doing", None),
                   "last_done": getattr(self, "_last_done", None),
                   "done_last_hour": len(done)}
+        gate = getattr(self, "pose_first", None)
+        if gate is not None:
+            report = gate.merged_report(self.pose_first_side, report)
         # How many of this machine's videos are stopped (failed /
         # unresolvable). WHY on the shared drive: a graphics-card PC's
         # stopped videos were visible only from a terminal on that PC; the
@@ -2551,6 +2604,11 @@ class BaseOrchestrator:
                     break
                 self._loop_turn_at = time.monotonic()
 
+                # The recording program's frame size (watcher/recording_size.py).
+                # Before the share and pause checks: it must run while paused.
+                from mousereach.watcher import recording_size
+                recording_size.periodic_settings_check(self)
+
                 # The shared drive is away: no shared-drive work this turn at
                 # all -- no scan, no claim, no pick, no pause upkeep (which
                 # touches the drive too). Claims and local files stay as they
@@ -2701,7 +2759,27 @@ class BaseOrchestrator:
                 accomplished = self._dispatch_guarded(work)
         finally:
             self._end_work(work, accomplished)
+            self._tell_pose_first(work, accomplished)
         return accomplished
+
+    def _tell_pose_first(self, work: dict, accomplished) -> None:
+        gate = self.pose_first
+        if gate is None:
+            return
+        if self.pose_first_side != pose_first.POSING:
+            if work.get('type') in ('intake', 'reprocess') and accomplished is not False:
+                gate.taken()
+            return
+        unchanged = False
+        if accomplished is False:
+            try:
+                get = (self.db.get_collage if work.get('type') == 'collage'
+                       else self.db.get_video)
+                row = get(work.get('id')) or {}
+                unchanged = row.get('state') == (work.get('data') or {}).get('state')
+            except Exception as e:
+                logger.debug(f"could not re-read {work.get('id')}: {e}")
+        gate.pose_ran(work, accomplished, unchanged)
 
     def _drain_budget_seconds(self) -> float:
         """How long, after a scan, the loop may keep working through ready
@@ -2950,6 +3028,9 @@ class BaseOrchestrator:
             return ("a stop was requested: the file watcher_stop.flag is in this machine's "
                     "processing folder. It is left by a stop or an update; delete it when "
                     "that is finished, then run again")
+        if kind == "pause" and (detail or "").startswith("not ready"):
+            return (f"this machine is {detail}. mousereach-watch-status --ready lists "
+                    f"every input; run again once it is there")
         if kind == "share":
             return ("the shared pipeline drive is not answering"
                     + (f" ({detail})" if detail else "")
@@ -3106,6 +3187,12 @@ class BaseOrchestrator:
         """Discover new work. Called once per cycle."""
         raise NotImplementedError
 
+    # Set on the two halves of a single machine's automatic watcher
+    # (watcher/pose_first.py): the shared order-of-work record and which half
+    # this is. None everywhere else.
+    pose_first = None
+    pose_first_side = None
+
     def _get_next_work_item(self):
         """Return the next work dict, or None when there is nothing to do.
 
@@ -3153,6 +3240,11 @@ class BaseOrchestrator:
         work = self._select_work_item(admit_deferred=False)
         if work is None:
             work = self._select_work_item(admit_deferred=True)
+        if self.pose_first is not None:
+            if self.pose_first_side == pose_first.POSING:
+                self.pose_first.pose_picked(work)
+            else:
+                self.pose_first.pipeline_picked(work)
         return work
 
     def _select_work_item(self, admit_deferred: bool = True):
@@ -3497,7 +3589,15 @@ class DLCOrchestrator(BaseOrchestrator):
         # lab with one GPU PC and a shared drive keeps its archive current.
         # (Rows it marks with a narrower scope are held and named; this role
         # has no post-DLC reprocess handler yet.)
-        self.handles_reprocessing = bool(config.also_process)
+        # NOT beside a processing server: that machine's version scan covers
+        # the whole archive, and a second one would publish re-pose requests
+        # beside its own.
+        self.handles_reprocessing = False
+        if config.also_process:
+            from mousereach.watcher.db_location import reprocessing_authority
+            self.handles_reprocessing, why = reprocessing_authority(config)
+            if not self.handles_reprocessing:
+                logger.info("Version scan off on this PC: %s", why)
 
         # Staging directory on NAS for processing PC to pick up
         self.staging_dir = Paths.DLC_STAGING
@@ -5132,6 +5232,10 @@ class DLCOrchestrator(BaseOrchestrator):
                     has_pose = bool(declared) and any(
                         repose.scorer_of(h) == declared
                         for h in dlc_queue.glob(f"{video_id}DLC*.h5"))
+                    # A video that would have to be posed again keeps the
+                    # wait after its failure across a restart.
+                    if not has_pose and not self._failed_wait_over(existing):
+                        continue
                     self.db.force_state(
                         video_id, 'dlc_complete' if has_pose else 'dlc_queued',
                         reason=f"retrying after a failure on this node "
@@ -5302,6 +5406,53 @@ class DLCOrchestrator(BaseOrchestrator):
     # WORK QUEUE
     # =========================================================================
 
+    def _requeue_due_pose_failures(self) -> None:
+        """Offer a failed pose (or hand-off) again once its wait is over.
+
+        The record is the video row itself: error_count and last_error_at,
+        written by mark_failed, so it survives a restart. The wait is
+        db.retry_wait_seconds (doubles with each failure, capped) and
+        watcher.max_retries ends it. Until then the row stays 'failed', which
+        no work bucket selects, so it never counts as work waiting. A failed
+        copy from the shared folder has its own retry (state.py). Never
+        raises."""
+        try:
+            limit = int(getattr(self.config, 'max_retries', 3) or 3)
+            rows = self.db.get_videos_in_state('failed')
+        except Exception as e:
+            logger.debug(f"could not look for failed poses: {e}")
+            return
+        for row in rows:
+            vid = row.get('video_id')
+            try:
+                if (not row.get('last_error_at')
+                        or int(row.get('error_count') or 0) >= limit
+                        or not self._failed_wait_over(row)
+                        or (row.get('error_message') or '').startswith(
+                            single_claim.COPY_FAILED_REASON)):
+                    continue
+                queued = Path(Paths.DLC_QUEUE) / f"{vid}.mp4" if Paths.DLC_QUEUE else None
+                door = single_claim.front_door()
+                if (queued is not None and queued.is_file()
+                        and not self._queue_copy_elsewhere(vid, row.get('mark_reason'))):
+                    from mousereach.watcher import repose
+                    declared = repose.declared_scorer()
+                    posed = bool(declared) and any(
+                        repose.scorer_of(h) == declared
+                        for h in queued.parent.glob(f"{vid}DLC*.h5"))
+                    state, path = ('dlc_complete' if posed else 'dlc_queued'), queued
+                elif door is not None and (door / f"{vid}.mp4").is_file():
+                    state, path = 'validated', door / f"{vid}.mp4"
+                else:
+                    continue        # no copy this node may work
+                self.db.force_state(
+                    vid, state, current_path=str(path), error_message=None,
+                    reason=f"retrying after a failure (attempt "
+                           f"{int(row.get('error_count') or 0) + 1} of {limit})")
+                logger.info(f"{vid}: its wait after a failure is over; offered again")
+            except Exception as e:
+                logger.warning(f"{vid}: could not offer it again ({e})")
+
     def _select_work_item(self, admit_deferred: bool = True):
         """
         One pass over this node's work buckets -- priority animal first,
@@ -5333,6 +5484,7 @@ class DLCOrchestrator(BaseOrchestrator):
         3. Crop next collage (only when nothing in-flight)
         """
         priority_animal = self._get_priority_animal()
+        self._requeue_due_pose_failures()
 
         # Priority 1a: Archive locally processed videos (also_process mode)
         # DRAIN: the result exists; filing it is a file move, not analysis.
@@ -5815,6 +5967,13 @@ class DLCOrchestrator(BaseOrchestrator):
         # machine moves it.
         if self._set_aside_if_recording_issue(collage_filename, collage_data):
             return True
+
+        # A recording of the wrong frame size would be cut in the wrong places:
+        # not cut, not moved (watcher/recording_size.py).
+        from mousereach.watcher import recording_size
+        held = recording_size.intake_check(self, collage_filename, collage_data)
+        if held is not None:
+            return held
 
         # A collage whose children are ALL finished or held needs no crop.
         # Asked before cropping because the children's ids follow from the
@@ -7577,6 +7736,14 @@ class ProcessingOrchestrator(BaseOrchestrator):
             self.processing_dir.mkdir(parents=True, exist_ok=True)
             logger.info(f"Processing directory: {self.processing_dir}")
 
+        # One machine of a lab scans and asks for re-poses: not this one when
+        # it is the processing half of a single-machine PC beside a server.
+        from mousereach.watcher.db_location import reprocessing_authority
+        self.handles_reprocessing, why = reprocessing_authority(
+            config, mode="processing_server")
+        if not self.handles_reprocessing:
+            logger.info("Version scan off on this machine: %s", why)
+
         # Reprocessing scanner instance (the heavy version-compliance scan
         # itself is scheduled by BaseOrchestrator._maybe_review_reprocess_scan
         # -- ONE scheduler, wall-clock, stamped after completion. _scan_phase
@@ -7653,14 +7820,92 @@ class ProcessingOrchestrator(BaseOrchestrator):
     # True only in a lane's own process (lanes.LaneWorkerOrchestrator).
     _is_lane_worker = False
 
+    def _blocked_reason(self) -> Optional[str]:
+        """No pipeline work while a required input is missing, rather than
+        analysing videos without it (watcher/readiness.py)."""
+        if self._is_lane_worker or getattr(self, 'config', None) is None:
+            return None
+        gate = getattr(self, '_readiness', None)
+        if gate is None:
+            from mousereach.watcher.readiness import ReadinessGate
+            gate = self._readiness = ReadinessGate(
+                self.config, getattr(self, 'hostname', None) or socket.gethostname())
+        return gate.reason()
+
     def _pipeline_lanes(self) -> int:
-        """watcher.pipeline_lanes in force: 1 when unset, and 1 for good after
-        a lane could not even start (_lane_event says why)."""
+        """The size of the lanes: a fixed watcher.pipeline_lanes, or with
+        "auto" the ceiling this machine's resource share allows. 1 when the
+        config says nothing, and 1 for good after a lane could not even start
+        (_lane_event says why)."""
         if getattr(self, '_lanes_off_because', None):
             return 1
-        return pipeline_lanes_from(
+        lanes = pipeline_lanes_from(
             getattr(getattr(self, 'config', None), 'pipeline_lanes', DEFAULT_PIPELINE_LANES),
             warn=False)
+        if lanes != AUTO_PIPELINE_LANES:
+            return lanes
+        controller = self._lane_controller()
+        return controller.ceiling if controller is not None else 1
+
+    def _lane_controller(self):
+        """The controller of "auto" lanes (watcher/lanes.py), built on first
+        use; None when the machine's load cannot be read (then 1 lane)."""
+        controller = getattr(self, '_lane_controller_', None)
+        if controller is None:
+            from mousereach.watcher import lanes
+            try:
+                controller = lanes.LaneController(
+                    getattr(self.config, 'resource_share', DEFAULT_RESOURCE_SHARE))
+            except Exception as e:
+                self._lanes_off_because = "the machine's load cannot be read: %s" % e
+                logger.warning("Pipeline lanes: %s; one video at a time", self._lanes_off_because)
+                return None
+            self._lane_controller_ = controller
+            logger.info("Pipeline lanes (auto): %d now, at most %d (%s)",
+                        controller.lanes, controller.ceiling, controller.reason)
+            self._note_lane_status()
+        return controller
+
+    def _lanes_allowed(self) -> int:
+        """How many lanes may be running after the next start: the fixed
+        number, or what the controller says of the load now."""
+        size = self._pipeline_lanes()
+        if size <= 1 or getattr(self.config, 'pipeline_lanes', None) != AUTO_PIPELINE_LANES:
+            return size
+        controller = self._lane_controller()
+        said = controller.check()
+        if said:
+            logger.info("Pipeline lanes: %s", said)
+            if "memory is short" in said and getattr(self, '_lane_pool_', None) is not None:
+                self._lane_pool_.trim(controller.lanes)
+            self._note_lane_status()
+        return controller.lanes
+
+    def _lane_status(self) -> Optional[dict]:
+        """{"mode", "now", "ceiling", "share", "processors", "reason"} of the
+        lanes of this watcher, or None before there is anything to say."""
+        controller = getattr(self, '_lane_controller_', None)
+        if controller is None:
+            return None
+        return {"mode": "auto", "now": controller.lanes, "ceiling": controller.ceiling,
+                "share": controller.share, "processors": controller.processors,
+                "reason": controller.reason}
+
+    def _note_lane_status(self) -> None:
+        """Keep the lane count where the setup window reads it
+        (watcher/resource_share.py). Never raises."""
+        try:
+            from mousereach.watcher import resource_share
+            resource_share.write_status(self._lane_status())
+        except Exception as e:
+            logger.debug(f"could not note the lane count: {e}")
+
+    def _work_report(self) -> dict:
+        report = super()._work_report()
+        lanes = self._lane_status()
+        if lanes:
+            report["lanes"] = lanes
+        return report
 
     def _held_by_lanes(self) -> set:
         """Videos no pick may offer now: those a lane holds, and those whose
@@ -7981,7 +8226,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                 ", ".join(str(n) for n in ended), int(lanes.STOP_WAIT_S))
                     take(pool.poll(lanes.POLL_S))
                     continue
-                if not pool.free_lanes():
+                if not pool.free_lanes() or len(pool.busy()) >= self._lanes_allowed():
                     take(pool.poll(lanes.POLL_S))
                     continue
                 t = time.monotonic()
@@ -8287,9 +8532,13 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # (triage fully resolved / deep-review flag cleared) back into Processing
         # so the pipeline re-runs them and the gate re-checks. Wall-clock,
         # stamped after the pass (see __init__ for why never cycle counts).
+        # Taking a finished review back is new pipeline work: on a single
+        # machine it waits while there is something to pose, and takes no more
+        # than the batch has room for (watcher/pose_first.py).
         if (self.processing_dir and
                 time.monotonic() - self._last_review_return_mono
-                >= self._review_return_min_s):
+                >= self._review_return_min_s
+                and self._may_take_new_work()):
             # Which bundles this scan looks at: the ones that changed, and a
             # share of the rest, each in full at least every
             # watcher.review_return_sweep_seconds (review_return_pace.py says
@@ -8297,10 +8546,19 @@ class ProcessingOrchestrator(BaseOrchestrator):
             # always was.
             try:
                 from mousereach.watcher.review_return import review_status_cache_path
+                batch = {}
+                if self.pose_first is not None:
+                    from mousereach.watcher.review_return import scan_review_queues
+                    batch["scan"] = functools.partial(scan_review_queues,
+                                                      limit=self.pose_first.room())
                 with cycle.step("scan/review return"):
-                    self._return_pace().run(self.db, self.processing_dir,
-                                            cache_path=review_status_cache_path(),
-                                            should_stop=self._stop_requested)
+                    back = self._return_pace().run(self.db, self.processing_dir,
+                                                   cache_path=review_status_cache_path(),
+                                                   **batch,
+                                                   should_stop=self._stop_requested)
+                if self.pose_first is not None:
+                    self.pose_first.taken(int((back or {}).get("triage_returned", 0))
+                                          + int((back or {}).get("deep_returned", 0)))
             except Exception as e:
                 logger.warning(f"Review-return scan failed: {e}")
             finally:
@@ -8563,7 +8821,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
         videos = [v for v in self.db.get_videos_in_state('dlc_complete')
                   if not self._held_elsewhere_active(v['video_id'])
                   and v['video_id'] not in held]
-        if videos:
+        if videos and self._may_take_new_work():
             # The limit counts only what intake itself put here
             # (_counts_against_intake says which rows those are).
             processing_count = sum(
@@ -8653,7 +8911,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     ', '.join(v['video_id'] for v in needs_pose[:5]),
                     '' if len(needs_pose) <= 5 else ' and %d more' % (len(needs_pose) - 5))
 
-            if actionable and self._archive_reachable():
+            if (actionable and self._may_take_new_work()
+                    and self._archive_reachable()):
                 # post_dlc: re-run seg/reach/outcomes from existing DLC output
                 # ADMIT: reprocessing pulls a finished video back onto this
                 # node and re-opens work that was already done. It waits.
@@ -8667,6 +8926,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
                     }
 
         return None
+
+    def _may_take_new_work(self) -> bool:
+        """False on a single machine while there is something to pose, or
+        until the posing half has looked again after a batch
+        (watcher/pose_first.py). True everywhere else."""
+        return self.pose_first is None or self.pose_first.room() > 0
 
     def _start_picked_item(self, work: dict) -> None:
         """A failed video's retry (picked with a 'retry_note') becomes
@@ -8712,13 +8977,6 @@ class ProcessingOrchestrator(BaseOrchestrator):
             return False
         return True
 
-    # How long a failed video waits before it is run again the first time. An
-    # hour: long enough for whatever locked a file or dropped a share to
-    # clear, short enough that a video is not held past the day it was
-    # recorded. Each later try waits twice as long as the one before, at most
-    # db.RETRY_WAIT_CAP_S (db.retry_wait_seconds says why). Not a setting.
-    RETRY_FAILED_AFTER_S = 3600
-
     def _max_retries(self) -> int:
         return int(getattr(self.config, 'max_retries', 3) or 3)
 
@@ -8746,19 +9004,6 @@ class ProcessingOrchestrator(BaseOrchestrator):
             return self._runnable_here(row)
         except Exception:
             return False
-
-    def _failed_wait_over(self, row: dict, now: Optional[datetime] = None) -> bool:
-        """True when a failed row's wait before its next automatic try is
-        over: last_error_at is at least db.retry_wait_seconds(error_count)
-        ago. A row with no last_error_at has nothing to wait for. Raises on
-        a time it cannot read (the callers treat that as "not due")."""
-        from mousereach.watcher.db import retry_wait_seconds
-        last = row.get('last_error_at')
-        if not last:
-            return True
-        when = datetime.fromisoformat(str(last))
-        wait = retry_wait_seconds(row.get('error_count'), self.RETRY_FAILED_AFTER_S)
-        return ((now or datetime.now()) - when).total_seconds() >= wait
 
     def _runnable_here(self, row: dict) -> bool:
         """The video and a pose this node can run are in its processing
@@ -9778,13 +10023,16 @@ class ProcessingOrchestrator(BaseOrchestrator):
 
     # The states in which this node has a posed video in hand: it took the
     # video in and has not given it back. While a video is in one of these its
-    # posed copy is not waiting work -- it is this node's live copy (a lifted
-    # review hold is released from it, review_return._release_to_posed) or the
+    # posed copy is not waiting work -- it is this node's live copy or the
     # leftover of a filed video. 'dlc_complete' is waiting work, claimed only
     # by the intake that takes it; any other state is not this node's to hold.
+    # 'triage' and 'deep_review' are NOT here: a video in a review queue is
+    # claimed by no machine, so whichever one takes the finished review back
+    # can run it. Intake does not take such a video in while its bundle is in
+    # a queue (_held_in_review_queue_instead).
     _POSED_HELD_STATES = frozenset({
-        'processing', 'processed', 'archiving', 'archived', 'triage',
-        'deep_review', 'failed', 'outdated', 'crystallized'})
+        'processing', 'processed', 'archiving', 'archived',
+        'failed', 'outdated', 'crystallized'})
 
     def _sweep_posed_claims(self):
         """Make the posed claims match what this node holds, at most every
@@ -10315,6 +10563,21 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # one runs. Read by filed_rerun_reuses_analysis before the checks.
         _recomputed = []
 
+        # THE RECORDING WINDOW. A recording machine does no work while it
+        # records, so the same function that stops a crop or a pose part-way
+        # (_recording_abort_reason) is asked between the steps here. A step in
+        # hand finishes; the next is not started.
+        def _stops_for_recording(point) -> bool:
+            why = self._recording_abort_reason()
+            if not why:
+                return False
+            self._leave_for_later(
+                video_id, why, dlc_path, pipeline_start, _recomputed,
+                _first_step_due(point, _run_seg, _run_reach, _run_outcome, _run_assign,
+                                tray_has_outcomes=not is_outcome_free_tray(video_id)),
+                kinematics_only=(_start_stage == 'kinematics' and not _recomputed))
+            return True
+
         # A kept 'kinematics' scope is read back on the next pick
         # (kept_rerun_start_stage). Once this run recomputes any algorithm
         # output, that output exists on disk and a later pick would REUSE it
@@ -10334,6 +10597,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                    f"scope to '{narrowed}' ({e})")
             _recomputed.append(stage)
 
+        if _stops_for_recording('segmentation'):
+            return False
         # --- Step 1: Segmentation ---
         # The segmenter reads the video as well as the pose
         # (segmentation/core/engine.py): a Pillar tray's video is beside the
@@ -10405,6 +10670,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
             raise
 
         # --- Step 2: Reach Detection ---
+        if _stops_for_recording('reach'):
+            return False
         seg_path = self.processing_dir / f"{video_id}_segments.json"
         if not seg_path.exists():
             self.db.mark_failed(video_id, "Segments file not created by segmentation")
@@ -10440,6 +10707,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         tray_type = tray_info.get('tray_type', 'P')
         skip_outcomes = tray_type in ('E', 'F')
 
+        if _stops_for_recording('outcome'):
+            return False
         if not skip_outcomes and _run_outcome:
             # The cascade's video checks (the CV-artifact gate, Stage 98) run
             # only with the video beside the pose; without it a displaced_sa
@@ -10486,6 +10755,8 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # --- Step 3.5: Reach Assignment (algo-4) -- causal-reach attribution ---
         # Runs BEFORE the gate: the gate treats a touched segment with no
         # committed causal reach as triaged, so the assignment must exist first.
+        if _stops_for_recording('assignment'):
+            return False
         if not skip_outcomes:
             self.db.log_step(video_id, 'assignment', 'started')
             step_start = time.time()
@@ -10515,7 +10786,17 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # they cannot run the video goes on exactly as without them. The
         # manifest, the quality check, the hand-score check and the gate below
         # read the files as they read any other.
+        #
+        # Just before them: the checkers' answers
+        # (mousereach/checker_answers). A run marker left by an earlier order
+        # still has its rows saved as triage answers, FIRST, so the added
+        # steps see only the pellets still open. Otherwise this only puts the
+        # reaches of answers written the old way back on an assignments file
+        # written anew.
+        if _stops_for_recording('checks'):
+            return False
         if not skip_outcomes:
+            self._checker_answers(video_id)
             self._added_steps(video_id, video_data.get('current_path'))
 
         # --- Provenance manifest (travels with the bundle if the video is held) ---
@@ -10566,6 +10847,10 @@ class ProcessingOrchestrator(BaseOrchestrator):
                 video_id, 'triage', 'skipped',
                 message="filed video re-run for a downstream calculation only; "
                         "no algorithm output was recomputed")
+        # The last stop: the checks and kinematics are one stage
+        # (resume_point 'checks'), so none is asked between them.
+        if _stops_for_recording('checks'):
+            return False
         if self._run_checks_before_kinematics(
                 video_id, dlc_path, pipeline_duration, triage_video, run_gate,
                 DECISION_CLEAN, rerun_triage_and_hand_scores=not _reuses_analysis):
@@ -10574,6 +10859,66 @@ class ProcessingOrchestrator(BaseOrchestrator):
         self._extract_features_and_finish(video_id, dlc_path, skip_outcomes,
                                           pipeline_duration,
                                           keep_filed_decisions=_reuses_analysis)
+
+    def _leave_for_later(self, video_id: str, why: str, dlc_path, started,
+                         recomputed, due: str, kinematics_only: bool) -> None:
+        """Leave a video whose pipeline run stopped between two steps (the
+        recording window) so that the next run takes it up at ``due``, the
+        first step still to be done: the row stays 'processing' and gets
+        ``due`` as its resume_stage, which watcher/resume_point.py reads and
+        checks as it does for a review return (an earlier output is reused only
+        when its version and pose are current). The processing manifest is
+        written first when this run made any output: resume_point reuses
+        nothing without it.
+
+        Nothing is recorded when nothing is finished, or for a filed video's
+        kinematics-only re-run (its kept re-run scope already says it, and a
+        resume point would add checks that re-run never does). Never raises for
+        the manifest; a row that cannot be written raises, as any write does."""
+        if recomputed:
+            from mousereach.pipeline.manifest import create_processing_manifest
+            try:
+                create_processing_manifest(
+                    video_id=video_id, processing_dir=self.processing_dir,
+                    dlc_path=dlc_path,
+                    step_timestamps={
+                        'pipeline_started_at': datetime.fromtimestamp(started).isoformat(),
+                        'pipeline_completed_at': datetime.now().isoformat()})
+            except Exception as e:
+                self._set_aside_stale_manifest(self.processing_dir, video_id, e)
+        if not kinematics_only and (recomputed or due != 'segmentation'):
+            self.db.set_fields(video_id, resume_stage=due)
+        msg = f"stopped before '{due}': {why}; goes on from there when work may run"
+        logger.info(f"{video_id}: {msg}")
+        try:
+            self.db.log_step(video_id, 'pipeline', 'stopped', message=msg)
+        except Exception:
+            pass
+
+    def _checker_answers(self, video_id: str) -> None:
+        """The turn of the checkers' answers
+        (checker_answers.run_step_status says what is written and when). Never
+        raises and never fails or parks the video: answers that cannot be
+        written leave the files as the steps before wrote them and say why in
+        the log, and the checks and the gate decide as they always do."""
+        step_start = time.time()
+        try:
+            from mousereach import checker_answers
+            folder = self.processing_dir
+            if checker_answers.ordered_for(folder, video_id):
+                self.db.log_step(video_id, 'checker_answers', 'started')
+            status = checker_answers.run_step_status(folder, video_id)
+            said, could_not = status["said"], status["could_not_run"]
+        except Exception as e:
+            could_not = str(e)
+            said = f"checker answers COULD NOT BE WRITTEN ({e}); the video goes on"
+        if said:
+            (logger.warning if could_not else logger.info)(f"{video_id}: {said}")
+            try:
+                self.db.log_step(video_id, 'checker_answers', 'failed' if could_not else 'completed',
+                                 message=said, duration=time.time() - step_start)
+            except Exception:
+                pass
 
     def _added_steps(self, video_id: str, raw=None) -> None:
         """The turn of the added outcome and reach steps (added_steps.run_step

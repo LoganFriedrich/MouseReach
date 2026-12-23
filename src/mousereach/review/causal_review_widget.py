@@ -600,6 +600,14 @@ The notes box travels with the video.
         # one element) -- the whole video needs manual re-segmentation, so it
         # moves to the deep-review queue right now instead of waiting for the
         # per-element answers to finish.
+        from .filming_problem_dialog import BUTTON_STYLE, BUTTON_TEXT, BUTTON_TIP
+        self._problem_btn = QPushButton(BUTTON_TEXT)
+        self._problem_btn.setStyleSheet(BUTTON_STYLE)
+        self._problem_btn.setToolTip(BUTTON_TIP)
+        self._problem_btn.clicked.connect(self._ask_problem)
+        self._problem_btn.setEnabled(False)
+        footer_row2.addWidget(self._problem_btn)
+
         self._escalate_btn = QPushButton("Escalate: bad segmentation -> re-segmentation")
         self._escalate_btn.setStyleSheet("background: #5a1616; color: white;")
         self._escalate_btn.setToolTip(
@@ -611,7 +619,11 @@ The notes box travels with the video.
         self._escalate_btn.clicked.connect(self._escalate_to_deep_review)
         self._escalate_btn.setVisible(not self._deep_review)
         self._escalate_btn.setEnabled(False)
-        footer_row2.addWidget(self._escalate_btn)
+        # Its own row: beside the two buttons above it, its text was cut off
+        # on a small screen.
+        footer_row3 = QHBoxLayout()
+        footer_outer.addLayout(footer_row3)
+        footer_row3.addWidget(self._escalate_btn)
 
         # Deep-review only: mark this video cleared so the watcher re-injects it.
         self._clear_deep_btn = QPushButton("Clear -> re-enter pipeline")
@@ -934,9 +946,6 @@ The notes box travels with the video.
 
     # frames of context padded around a reach when windowing a segment
     WINDOW_PAD = 45
-    # Land the playhead this many frames BEFORE the likely reach starts, so the
-    # reviewer sees the pellet's pre-reach state and can watch the reach happen.
-    OPEN_LEAD = 25
 
     @busy_during("loading a video")
     def _load_video(self, video_path: Path):
@@ -1096,16 +1105,8 @@ The notes box travels with the video.
              the same reach the panel highlights -- for miss / triaged.
         None only if the segment genuinely has no reaches.
         """
-        rec = (self._review_records.get(seg["segment_num"])
-               if getattr(self, "_review_records", None) else None)
-        if rec:
-            hc = (rec.get("human") or {}).get("causal_reach")
-            if hc and hc.get("start") is not None and hc.get("end") is not None:
-                return ta.relevant_reach(seg, rec, None)
-        if seg.get("causal_reach"):
-            return ta.relevant_reach(seg, rec, None)
-        ml = self._most_likely_reach(seg)
-        return None if ml is None else {"start": int(ml["start"]), "end": int(ml["end"])}
+        rec = (getattr(self, "_review_records", None) or {}).get(seg["segment_num"])
+        return ta.relevant_reach(seg, rec, self._candidate_reach_ids)
 
     def _most_likely_reach(self, seg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """The candidate reach the reviewer most likely needs -- the one nearest
@@ -1521,9 +1522,8 @@ The notes box travels with the video.
         instead (_opens_at_end)."""
         reach = None if self._opens_at_end(seg) else self._relevant_reach(seg)
         if reach is not None:
-            # Land a bit BEFORE the reach so the reviewer sees the pellet's
-            # pre-reach state and can watch the reach happen.
-            target = int(reach["start"]) - self.OPEN_LEAD
+            # the same frame selecting that reach shows
+            target = ta.reach_view_frame(reach["start"], seg, self.n_frames)
         else:
             # no reaches -> open ~30 frames before the segment-changing move (end)
             target = int(seg["end_frame"]) - 30
@@ -1909,7 +1909,9 @@ The notes box travels with the video.
         # correctable. Radio ids index into `ordered` (candidates first).
         # The list, the likely reach and the starting pick are
         # triage_answers.reach_choices (the phone triage window shows the same).
-        choices = ta.reach_choices(seg, self._candidate_reach_ids(seg))
+        choices = ta.reach_choices(
+            seg, self._candidate_reach_ids(seg),
+            (getattr(self, "_review_records", None) or {}).get(seg["segment_num"]))
         ordered = choices.ordered
         n_cand = choices.n_candidates
         n_ruled = len(ordered) - n_cand
@@ -1981,13 +1983,14 @@ The notes box travels with the video.
             if btn is not None:
                 btn.setChecked(True)
 
-        # Selecting a reach moves the viewer to its first frame. Reviewers were
+        # Selecting a reach moves the viewer to just before it. Reviewers were
         # having to select, then reach for a separate button, to see the thing
         # they had just selected.
         def _on_reach_selected(button):
             rid = reach_group.id(button)
             if 0 <= rid < len(ordered):
-                self._goto_frame(ordered[rid]["start"])
+                self._goto_frame(ta.reach_view_frame(
+                    ordered[rid]["start"], seg, self.n_frames))
         reach_group.buttonClicked.connect(_on_reach_selected)
         reach_group.buttonClicked.connect(
             lambda *_a: setattr(self, "_suggestion_untouched", False))
@@ -2042,7 +2045,7 @@ The notes box travels with the video.
         jump_row = QHBoxLayout()
         jump_btn = QPushButton("Jump to selected reach")
         jump_btn.clicked.connect(
-            lambda: self._jump_to_selected_reach(reach_group, ordered, start_spin)
+            lambda: self._jump_to_selected_reach(seg, reach_group, ordered, start_spin)
         )
         jump_row.addWidget(jump_btn)
         jump_row.addStretch()
@@ -2171,8 +2174,8 @@ The notes box travels with the video.
         except Exception:
             pass
 
-    def _jump_to_selected_reach(self, group, reaches, start_spin):
-        """Jump viewer to the selected reach's start frame."""
+    def _jump_to_selected_reach(self, seg, group, reaches, start_spin):
+        """Jump viewer to just before the selected reach (reach_view_frame)."""
         checked_id = group.checkedId()
         if checked_id < 0:
             return
@@ -2180,11 +2183,7 @@ The notes box travels with the video.
             frame = reaches[checked_id]["start"]
         else:
             frame = start_spin.value()
-        frame = max(0, min(self.n_frames - 1, frame))
-        try:
-            self.viewer.dims.set_current_step(0, frame)
-        except Exception:
-            pass
+        self._goto_frame(ta.reach_view_frame(frame, seg, self.n_frames))
 
     def _make_frame_setter(self, label_text: str, default: int) -> QWidget:
         """Inline frame setter for correcting an end frame."""
@@ -2303,8 +2302,6 @@ The notes box travels with the video.
 
         summary = QLabel("Ignore windows: (none)")
         summary.setWordWrap(True)
-        layout.addWidget(summary)
-
         ranges: List[Dict[str, Any]] = []
 
         def _refresh():
@@ -2345,11 +2342,17 @@ The notes box travels with the video.
         btn_row.addWidget(clear_btn)
         btn_row.addStretch()
         layout.addLayout(btn_row)
+        # Under the button that fills it, so a press is seen to do something.
+        layout.addWidget(summary)
 
         def _add():
             s, e = int(start_spin.value()), int(end_spin.value())
             if e < s:
                 s, e = e, s
+            if any(r["start_frame"] == s and r["end_frame"] == e for r in ranges):
+                summary.setText("Already added: %d-%d. Change Start or End to add another."
+                                % (s, e))
+                return
             ranges.append({"start_frame": s, "end_frame": e, "reason": ""})
             _refresh()
 
@@ -2783,7 +2786,53 @@ The notes box travels with the video.
                           f"re-segmentation.")
         return db, ""
 
-    def _escalate_to_deep_review(self):
+    def _ask_problem(self):
+        """A filming problem (filming_problem.py). Pellets that cannot be used
+        are answered here; a problem that changes the pellets' numbers goes to
+        re-segmentation, where the answer is waiting."""
+        from . import filming_problem as fp
+        from .causal_review_io import _get_username
+        from .filming_problem_dialog import ask, told
+        bundle, stem = getattr(self, "_bundle_dir", None), self._video_stem
+        if not stem or not bundle:
+            show_error("No bundle loaded -- this only works on a queue bundle.")
+            return
+        bundle = Path(bundle)
+        cuts = fp.persons_cuts(getattr(self, "_segments_data", None))
+        doc, _, others = ask(self, stem, cuts, _get_username(), fp.suggestion(bundle, stem),
+                             allow_note_only=False,
+                             frame=int((tuple(self.viewer.dims.current_step) or (0,))[0]))
+        if doc is None:
+            return
+        db = None
+        if doc["kind"] == fp.UNUSABLE:
+            db, _ = self._watcher_db_for_move()
+            self._release_video_file()
+            try:
+                fp.set_aside(bundle, stem, doc["note"], doc["by"], db=db)
+            except fp.ProblemError as e:
+                show_error(str(e))
+                return
+        elif doc["placeholders"] or (self._segments_data or {}).get(fp.KEY):
+            fp.suggest(bundle, stem, doc, stem)
+            self._escalate_to_deep_review(fp.words(doc))
+        else:
+            for seg in self._segment_list:
+                if seg["segment_num"] in doc["unusable_pellets"]:
+                    self._review_records[seg["segment_num"]] = fp.answer_for(
+                        seg, doc["kind"], doc["note"])
+            if self._save_review() is False:
+                return
+        if others:
+            show_info(told(fp.apply_to_recording(stem, doc, others, db=db)))
+        if doc["kind"] == fp.UNUSABLE:
+            self._load_next_video()
+        elif self._video_stem == stem and bundle.is_dir():
+            # Again from the saved answers: the walk goes on at the next open pellet.
+            self.load_from_manifest(json.loads(
+                bundle_manifest_path(bundle).read_text(encoding="utf-8")), bundle)
+
+    def _escalate_to_deep_review(self, why: str = ""):
         """The reviewer says the SEGMENTATION is wrong: move the whole video to
         the deep-review queue for manual re-segmentation, right now.
 
@@ -2810,8 +2859,8 @@ The notes box travels with the video.
             self._status_label.setText(
                 f"[NOT MOVED] {self._video_stem}: the review did not save")
             return
-        note = (self._notes_edit.toPlainText().strip()
-                if hasattr(self, "_notes_edit") else "")
+        note = (why if isinstance(why, str) else "") or (
+            self._notes_edit.toPlainText().strip() if hasattr(self, "_notes_edit") else "")
         from mousereach.watcher.review_gate import ESCALATED_FOR_SEGMENTATION
         reason = (ESCALATED_FOR_SEGMENTATION
                   + (f" -- {note}" if note else ""))
@@ -3477,6 +3526,12 @@ The notes box travels with the video.
         self._save_advance_btn.setEnabled(enabled)
         self._save_next_video_btn.setEnabled(enabled)
         self._flag_session_btn.setEnabled(enabled)
+        self._problem_btn.setEnabled(enabled)
+        from . import filming_problem as fp
+        from .filming_problem_dialog import BUTTON_TEXT
+        said = (fp.suggestion(self._bundle_dir, self._video_stem)
+                if enabled and getattr(self, "_bundle_dir", None) else None)
+        self._problem_btn.setText(BUTTON_TEXT + (": check the suggestion" if said else ""))
         self._escalate_btn.setEnabled(enabled and not self._deep_review)
         self._clear_deep_btn.setEnabled(enabled and self._deep_review)
 

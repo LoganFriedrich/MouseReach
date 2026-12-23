@@ -30,8 +30,9 @@ Both read every copy of the review (the bundle, the processing folder, the filed
 | **Review Tool** (retired) | `mousereach-review-legacy` | Nothing. It prints which tool to use for each kind of correction and stops. The "3 - Review Tool" tab is gone from `mousereach`. | Nothing |
 | **Triage Clearing** (retired) | `mousereach-triage-clearing` | Nothing. It prints "retired -- use mousereach-review-tool" and stops. | Nothing |
 | **Phone triage window** | `mousereach-phone-triage` (a phone-shaped window that opens full screen; used from a phone over Remote Desktop, with a Progress tab showing the dashboard's tab 1; see [PHONE_TRIAGE.md](PHONE_TRIAGE.md)) | The Triage Review question, answered from a phone | The same `{stem}_causal_review.json` as Triage Review, through the same save |
+| **Phone re-segmentation window** | `mousereach-phone-reseg` (a phone-shaped window used from a phone over Remote Desktop; see [PHONE_RESEG.md](PHONE_RESEG.md)) | The segmentation fixer's job, answered from a phone | The fixer's own unfinished draft and save |
 
-The Triage Review window and the phone triage window share one module for everything that decides what is asked and what an answer is: `review/triage_answers.py` (the pellets asked and their order, the reach candidates and defaults, the record, the "not recorded" and "check your answer" checks, the save, the queue's next video and eligibility). The window keeps only reading its widgets and showing messages; `review/video_frames.py` holds the frame reader both use. Change a rule there and both change together.
+The Triage Review window and the phone triage window share one module for everything that decides what is asked and what an answer is: `review/triage_answers.py` (the pellets asked and their order, the reach candidates and defaults, the record, the "not recorded" and "check your answer" checks, the save, the queue's next video and eligibility). The window keeps only reading its widgets and showing messages; `review/video_frames.py` holds the frame reader both use. Change a rule there and both change together. `triage_answers.save_answers` is that save without a window, for answers that come from somewhere else (the checkers' answers, saved as `decided by the checkers`): the same record, lasting copy, index entry and reach calls, never over a person's answer.
 
 Command names come from `pyproject.toml:106`, `:113`, `:115-118`.
 
@@ -131,7 +132,7 @@ In triage mode the walk visits **only** triaged segments (`_visible_indices`, `:
 
 ### What the person is shown and asked
 
-The whole video is loaded once as a decode-on-demand layer; navigation only moves the playhead (`_load_video`, `:487`). The view opens on the relevant reach — the reviewer's own earlier answer if there is one, otherwise the algorithm's causal reach, otherwise the reach nearest the interaction frame (`_relevant_reach`, `:590`) — landing 25 frames early (`OPEN_LEAD`, `:485`), with 45 frames of padding around the reach (`WINDOW_PAD`, `:482`; `_compute_segment_window`, `:635`). **An `untouched` call opens 30 frames before the segment's end instead, whether or not the mouse reached** (`_opens_at_end`): untouched is judged by where the pellet is when the segment ends. If the reviewer changes the call and picks a reach, the pellet opens on that reach. Tracking points are drawn as coloured dots; in re-segmentation each also carries its name, because the names jumping is what tells a reviewer it is time to call a new segment, and triage leaves them off for speed. There is no pillar circle (dropped for speed).
+The whole video is loaded once as a decode-on-demand layer; navigation only moves the playhead (`_load_video`, `:487`). The view opens on the relevant reach — the reviewer's own earlier answer if there is one, otherwise the algorithm's causal reach, otherwise the reach nearest the interaction frame (`_relevant_reach`, `:590`) — landing 2 frames before its start (`REACH_RUN_UP` and `reach_view_frame` in `triage_answers.py`, shared with the phone window; a short run-up keeps other reaches out of view before the one that matters), with 45 frames of padding around the reach (`WINDOW_PAD`, `:482`; `_compute_segment_window`, `:635`). Selecting a reach in the picker, or *Jump to selected reach*, lands 2 frames before it too, and the picker starts on the reach the view opened on. **An `untouched` call opens 30 frames before the segment's end instead, whether or not the mouse reached** (`_opens_at_end`): untouched is judged by where the pellet is when the segment ends. If the reviewer changes the call and picks a reach, the pellet opens on that reach. Tracking points are drawn as coloured dots; in re-segmentation each also carries its name, because the names jumping is what tells a reviewer it is time to call a new segment, and triage leaves them off for speed. There is no pillar circle (dropped for speed).
 
 The question panel takes one of three shapes, decided by `_segment_triage` (`:1770`):
 
@@ -301,8 +302,11 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
   slit middle here?" -- with three large one-word buttons: **Yes** (the
   boundary is right), **Here** (move it to the frame the video is on) and
   **None** (no boundary here); each button's tooltip says it in full. Block 2
-  has the play and step controls, the frame and time, and *Back a boundary*.
-  Block 3, pinned at the bottom, is **Save these cuts** / **Skip this video**;
+  has the play and step controls, *Back a boundary*, and the frame and time.
+  Under it is **the list of cuts** as they stand (cut number, frame, time, your
+  answer), with the cut being asked about highlighted; click a row to go to it.
+  Block 3, pinned at the bottom, is a **Notes** box (below) above
+  **Save these cuts** / **Skip this video**;
   a small line under it says what the last action did, for a save
   `Saved N cuts. Released.` (the video left the queue: its clear marker is
   there) or `Saved N cuts. Not released.` (it stays; hover the line for why).
@@ -310,8 +314,8 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
   behind the **?** (the reason line and the status line also carry their full
   text as a tooltip, and the last save's account is a section of the help);
 - every other control is in one section, **More** (the candidate frames,
-  *Go to frame*, *Back to the algorithm's cuts* with the cut count, the cut
-  table with its add/drop buttons, and the segment table). It is closed when
+  *Go to frame*, *Back to the algorithm's cuts* with the cut count, the table of
+  cuts and proposed frames with its add/drop buttons, and the segment table). It is closed when
   the tool opens and closed again for every video; click its title to open it.
 
 The code is `review/small_screen.py`. A window that was already open keeps
@@ -382,6 +386,48 @@ segment(s) N ... too short to be a pellet presentation", and the return scan
 moves any such bundle already sitting in triage. If a person has cleared the
 video in re-segmentation and kept those cuts, there is no pellet in such a segment
 to ask about, and it stops holding the video.
+
+### Bad video, or a segment is missing: a recording that started late, ended early or cannot be used
+
+Both review tools have one amber button, **Bad video, or a segment is missing**
+(its window stays inside the screen and scrolls if it must). Press it
+and choose what is wrong:
+
+| Choose | Then type | What happens |
+|---|---|---|
+| The whole video is unusable | a short note (required) | the video leaves the queue for good; its files are kept |
+| The recording started late | the pellet of the first full segment, e.g. `2` | the segments get their true pellet numbers; the earlier pellets are "not usable" |
+| The recording ended early | the pellet of the last full segment | later pellets are "not usable" |
+| Some segments are missing | which pellets, e.g. `7` or `7, 9` | later segments keep their true pellet numbers |
+| Only some segments are usable | which pellets, e.g. `5` or `3-9` | the others are "not usable" |
+| Nothing is wrong (re-segmentation tool only) | a note | the note is saved with the video |
+
+The line above OK says what the answer will do before anything is saved.
+
+**In the re-segmentation tool** set the boundaries of the segments you can see
+(one at the start of each, one at the end of the last), press the button, then
+**Save these cuts**. To say "this one segment is usable, and it is pellet 5":
+two boundaries around it, *Only some segments are usable*, `5`.
+
+**In triage** an answer that only rules pellets out is saved at once. One that
+changes the pellet numbers sends the video to re-segmentation, where the answer
+is waiting.
+
+**The other videos of the recording.** One recording films 8 mice at once, so
+its problem usually belongs to all 8 videos. The window shows a picture of each
+of the others that is still in a review queue, at the frame you are on (or its
+first or last frame), with a tick box. "Unusable" ticks none of them: tick the
+ones you can see are unusable too, and they are set aside with this one. Any other
+answer ticks them all, because it is only shown as a suggestion when each video
+is opened; each has its own cuts. A filed video is not shown and is left alone.
+
+What is stored: a pellet that was not filmed keeps its place in the cuts as a
+placeholder (`filming_problem.placeholders` in the segments file), and every
+pellet that cannot be used has a person's answer with the outcome `no_pellet`:
+not counted as presented, never asked, never compared with a hand score.
+A video set aside is in `Processing/Review/_Problematic/<video>/`;
+`mousereach-recording-issue --list` lists them and `--undo-video VIDEO` brings
+one back. Code: `review/filming_problem.py`.
 
 ### Escalating out of triage
 
@@ -695,7 +741,7 @@ already recorded the session flag itself; press it again when ready).
 Both matter before trusting `outcome_source: "human_review"` in the data.
 
 1. **Any navigation records the current segment.** "Save Segment + Next" (`:2480`), "Next Segment" (`:2939`) and "Prev Segment" (`:2930`) all call `_collect_answers()` and store the result. There is no "I did not answer this" state.
-2. **`_collect_answers` starts from the algorithm's values.** It initialises `human_outcome = seg["outcome"]` and `human_causal_reach = seg["causal_reach"]` (`:2299-2300`) and only replaces them where the reviewer actively picked something. The reach picker also pre-selects the candidate nearest the interaction frame (`:1946-1955`).
+2. **`_collect_answers` starts from the algorithm's values.** It initialises `human_outcome = seg["outcome"]` and `human_causal_reach = seg["causal_reach"]` (`:2299-2300`) and only replaces them where the reviewer actively picked something. The reach picker also pre-selects the reach the view opened on (`reach_choices`: the algorithm's causal reach, else the candidate nearest the interaction frame).
 
 The consequence: clicking past a `reach_uncertain` segment without touching anything writes a record whose `human.outcome` is the algorithm's outcome and whose `human.causal_reach` is the pre-selected reach -- a confirmation of the highlighted reach, by design.
 
@@ -941,7 +987,8 @@ terminal.)
 When napari opens, find the **Review Queues** tab in the right-hand dock. It
 shows how many videos are waiting in each queue and has three buttons that each
 open a review tool in its own window: *Open Triage Review*, *Open Re-segmentation
-Review*, and *Open Re-segmentation*. Below them are *Release finished videos -> back
+Review*, and *Open Re-segmentation*. Below them are *Release held videos...* (held-back
+videos, chosen one by one with their reasons shown), *Release finished videos -> back
 into pipeline*, *Show and resolve...* (folders left for a person) and *Refresh counts*.
 
 **Which button to press.** Deep-review videos are there for one of two broad
@@ -995,7 +1042,9 @@ released in one of two ways once its cuts are saved: if every pellet is
 already answered, the **Release finished videos** button on the Review Queues
 tab (or `mousereach-review-release --clear`) lists it as complete and releases
 it; otherwise open **Re-segmentation Review**, which shows its open pellets,
-answer them and press **Clear -> re-enter pipeline**. That is the release:
+answer them and press **Clear -> re-enter pipeline**, or, when the reason it
+was sent for is dealt with and you are not going to answer them first, release
+it from **Release held videos...** (below). That is the release:
 the watcher then re-runs the video from the step after segmentation -- your
 cuts are kept as they are; reaches, pellet outcomes and reach assignment are
 made again on them, then the quality check, the hand-score comparison and the
@@ -1066,6 +1115,7 @@ The same widget with `deep_review=True` (`causal_review_widget.py:198-203`). Dif
   - **The segmentation fixer** refuses to save cuts for a video that is no longer in the queue ("This video has left the queue"; nothing is saved), and releases after a save only if the video is still there.
   WHY: writing through a helper that creates missing folders would bring the video back as a folder holding only a clear marker -- a "cleared" video with no files, held for ever -- or only a review copy. Every clear marker is now written by one create-only writer (`causal_review_io.write_clear_marker_once`), and the review save is told not to create a queue folder (`save_causal_review(create_folder=False)`, `ReviewFolderGone`).
 - The same marker can be written in bulk from a terminal: `mousereach-review-release` lists every re-segmentation bundle's completeness and with `--clear` releases the fully-answered ones. "Answered" is the one definition, `is_answered`, applied to the answers whose frames match each segment of the video's CURRENT cuts: a pellet left with no outcome picked, or sent back with "are you sure?", is open even though an outcome is written in its record. Counting any record with an outcome in it as answered would let a video be released, or reported complete, with a pellet nobody had decided. It is the button's bulk form for reviews completed without the second step, not an automatic release.
+- **Releasing held-back videos.** A video whose cuts are set but which was sent for another reason, with pellets still open, is *held back*: **Release finished videos** and `mousereach-review-release --clear` never release it. To release one, some or all of them, press **Release held videos...** on the Review Queues tab: it lists each with the reason it was sent (for a quality hold, what the check found), nothing ticked; tick the ones whose reason is dealt with and press **Release ticked**. From a terminal: `mousereach-review-release` lists them with their reasons, then `mousereach-review-release VIDEO1 VIDEO2 --clear` releases the named ones, or `--clear --held` all of them. It is the same release as the Clear button, on the same condition (every cut set or confirmed since the video arrived), and only writes the release marker. A video that is open in a review window, or was sent back for another reason since the list was made, is left and said so.
 - A bundle whose every segment is answered is **complete whoever cut it**. A bundle whose cuts a person re-set after it arrived and whose pellets were all answered is not "held back" when it was sent for a reason other than segmentation (the window would not open it, with nothing to answer, and the fixer would not list it, already re-cut, so nothing could release it). Held back now means: cuts re-set, sent for another reason, and pellets still open -- which the window shows.
 
 It has no console command. It opens from the "Review Queues" launcher tab (`queue_launcher_widget.py:123`) or from the pipeline dashboard for one named video (`dashboard/widget.py`, `_open_review_for_video`; the dashboard's database buttons open only the watcher's existing database and never create one, see PIPELINE_AS_BUILT; its Publication Lock buttons work only on the processing server, or on a GPU PC with also_process on, as `mousereach-crystallize` does).
@@ -1144,7 +1194,7 @@ Per boundary:
 - **Add** is the one button shown when there is no boundary to ask about: the
   video has none yet (the segmenter could not cut it, or bailed out and left
   none), or every boundary it has is answered. The question then reads "No
-  boundary yet. Is the wall on the slit middle here?" or "N boundaries set. Add
+  boundary yet. Is the wall on the slit middle here?" or "N of 21 boundaries set. Add
   the next one?". With the video on the frame where the centre of the wall is
   on the slit middle, **Add** puts a boundary there by the same code as *Add a
   cut at the current frame* under **More** (it counts as answered), so the
@@ -1172,6 +1222,46 @@ clears every answer.
 human to at least look at every single boundary ... can't save and can't send
 the video out of resegmentation until they have explicitly accepted that a
 boundary is already correctly placed or have corrected it." So:
+- A cut can be added at any frame that is not already a cut, however close to
+  another one; the line beside the buttons says what was added or why not.
+- The cut list under **More** shows every cut of the video (green), also those the
+  segmenter never suggested, among its unused suggestions. Click a row to go there;
+  *Drop this cut* removes it.
+- *Save these cuts* refuses unless there are 21 boundaries: one at the start of
+  each of the 20 segments and one at the end of segment 20, where the tray moves
+  out to the right. With fewer, it asks whether this is all the video has.
+- **Stopping part way**: the same question has **Save as unfinished, finish
+  later**. The boundaries and your answers on them are kept
+  (`<video>_cuts_unfinished.json` in the queue folder, read only by this tool)
+  and come back when the video is opened. The segments file is not changed, the
+  video is not cut, nothing is released and it stays in the queue. A message
+  says so, and the next video loads. Saving finished cuts removes the file.
+- **Notes**: what is typed in the box above *Save these cuts* is written when you
+  save, skip or close, to the video's review (`<video>_causal_review.json`, the
+  queue copy and the lasting copy) as a note that belongs to no pellet: it
+  answers nothing and no later save or re-cut drops it. The video's notes,
+  pellet notes included, are shown above the box when it is opened (hover for
+  all of them).
+- *Save these cuts* on a video that has meanwhile left the queue says so and
+  loads the next one. After the last video the panel says the queue is finished
+  and the video is taken off the screen.
+  The same rule holds for every way cuts are saved or released
+  (`hand_cuts.finished_cuts`, `hand_cuts.incomplete_reason`): a saved set that
+  is not 21 boundaries and does not say which segments the video has is not
+  released by the return scan, Clear, *Release finished videos* or the boundary
+  review screen, and the fixer lists the video again. After *started late* or
+  *missing segments* the last boundary must still close segment 20; a video that
+  really stops early is answered with *only some segments are usable*.
+- **A video with fewer than 20 segments**: set the boundaries it has, then press
+  **No more: this is all the video has** (under *Add*). Say which segments they
+  are, `1-8` or, when there is no segment 1, `2-9`, and press *Yes, save*. Later
+  steps use those segments and know the others are not in the video. The window
+  says so when a boundary looks forgotten (a long stretch without one, or video
+  left after the last one). The same numbers are offered for the other videos of
+  the recording when they are opened.
+- *Save these cuts* asks first when two cuts are 5 frames apart or less: that is
+  usually one tray move marked twice, with a cut missing somewhere else. The
+  question names the longest stretch without a cut, which is the place to look.
 - *Save these cuts* refuses while any cut has no answer (nothing is written).
 - The saved file carries `boundary_calls`: one entry per cut,
   `{frame, action: accepted|moved|added|removed, shown_frame, by, at}`
@@ -1212,6 +1302,56 @@ Nothing routes videos here on the strength of `needs_human` alone. That routing 
 ### What the segmenter says about each cut
 
 A video the tray-chain segmenter left to a person arrives with the cuts it placed (the guided walk's proposals) and a record of each (`boundary_decisions`): the question's tooltip says for each cut whether the segmenter decided it (and how) or left it to the person, a small line under the answer buttons says `The segmenter left this cut to you` where it did, the segment table (under **More**) marks the segments whose first cut it left to the person, and the full reason (the tooltip of the "Here because" line, and the **?** help) says how many cuts are marked, which pellets have no cut and that the tray stopped early (`review/resegmented.py: boundary_marks, boundary_note, segmenter_summary`). Every cut is still walked; the save refuses until each one is accepted, moved or removed.
+
+## Saving triage answers for many videos from a table
+
+For answers that are already written down: the Review Queues tab's **Save
+answers from a table...** button, or `mousereach-save-from-table triage`. Both
+call the same function, which saves each video through the triage window's own
+save (`triage_answers.save_answers`): the review file, its lasting copy, the
+index and the reach calls.
+
+The table is a CSV file with one row per segment and the columns `video`,
+`segment`, `outcome`, `reach_start`, `reach_end`, and if wanted `notes`,
+`segment_start`, `segment_end`. `outcome` is `untouched`, `displaced_sa`,
+`displaced_outside`, `retrieved` or `abnormal`; the reach is the first and last
+frame of one detected reach and is empty for `untouched`.
+
+Use it as for cuts below: check the table first (nothing is written), then save
+the ticked videos. A segment a person has already answered or marked, one that
+is not open, and one whose frames or reach do not fit the files is refused and
+says why; the rest of the video is saved. `--replace-own` also replaces answers
+saved earlier under the same name. Another person's answer is never replaced.
+
+---
+
+## Saving cuts for many videos from a table
+
+For cuts that are already written down: the Review Queues tab's **Save cuts
+from a table...** button, or `mousereach-save-from-table cuts`. Both call the
+same function, which saves each video through the Segmentation Fixer's own save,
+so the result is what the fixer would have written.
+
+The table is a CSV file (in Excel: Save As "CSV"), one row per boundary with the
+columns `video`, `boundary` (1 to 21) and `frame`; or one row per video, the
+video followed by its 21 frames. A boundary is the frame where the wall is on
+the slit middle.
+
+In the window: choose the table, type who the answers are from (required), press
+**Check the table**. Nothing is written; each video and segment is listed, with
+what would be refused and why. Untick any video you want left out, then press
+**Save the ticked videos**. On the command line, `--dry-run` is the check and
+`--video` picks videos.
+
+A video is refused, and the others still saved, when it is not in the
+re-segmentation queue, does not have 21 boundaries, has frames out of order,
+doubled or outside the video, has cuts a person saved since it arrived, would
+move a boundary a person already answered, is open in a review window, or has a
+filming problem (use the fixer). "Replace own" (`--replace-own`) allows
+replacing what was saved under the same name, while the video is still in the
+queue.
+
+---
 
 ## Ground Truth Tool
 
@@ -1973,13 +2113,34 @@ and triage on their own rows); filed. Stopped, set-aside and sent-back-for-a-new
 rows appear only when something is there. Where a video is comes from the
 dashboard's own folder scan (`folder_scan.scan_pipeline_folders`). A video in two
 folders counts once, and the copy with the highest `folder_scan._PRIORITY` wins:
-deep review (121), triage (120), quarantine (115), Failed (110), the filed copy
-in Analyzed (100), the working folder (50), the posed folder (40), a bundle parked
-for a new pose (35), the cut video (30), the recording (20). It is not "the
-furthest along": a video that is both filed and in a review queue counts as waiting
-for a person (the actionable state), not as filed. The counting is the census's
+set aside for good as not usable (130), deep review (121), triage (120), Failed (110),
+the filed copy in Analyzed (100), quarantine (95), the working folder (50), the posed
+folder (40), a bundle parked for a new pose (35), the cut video (30), the recording (20).
+It is not "the furthest along": a video that is both filed and in a review queue counts
+as waiting for a person (the actionable state), not as filed.
+
+**A video a person set aside for good is its own row, and is never work that waits.** A
+video in `Review/_Problematic/<video>/` with its `<video>_unusable_video.json`
+(`review/filming_problem.py`) is counted on the row "Decided: not usable (set aside for
+good, nothing to do)", shown only when there is one, and is left out of the focus box's
+"Left to do". **Why:** its posed copy stays in the posed folder, so a decided video was
+counted as "Posed, waiting for analysis" for ever, and a recording whose videos were all
+set aside stayed "waiting to be cut". The decision outranks every other copy for that
+reason; the recording's roll-up counts a set-aside video as cut. A quarantined file
+ranks below the filed copy: a file in quarantine whose video is filed under the same
+name is a stale second copy, not a video that waits. The counting is the census's
 `locate_sessions.tally`. A recording whose single-animal
 videos all exist further on counts where they are, not as waiting to be cut.
+
+**A row a person decided is settled is not listed as stopped.** The "Stopped: needs a
+person" tab lists the watcher's failed and `unresolvable` rows of this computer. An
+unresolvable row a person recorded as settled (`mousereach-watch-unresolvable --decide`:
+a name typo for a video filed under its right name, an empty camera position, a
+duplicate) is left out of that table; the line under the table says how many there are.
+In the "Every video" table such a row shows as "Decided: nothing to do" and is found with
+the filter "Decided: nothing to do (no such video)", not with "Stopped: no file on this
+machine". **Why:** only the wording of the reason told a settled row from one that waits,
+so settled rows read as work that still had to happen.
 
 **Project and Cohort** drop-downs (both "All" at first) narrow the counts. The
 projects are those found in the video names plus those the lab's settings name
@@ -2033,6 +2194,30 @@ next launch, another login); the save then tries again, up to
 `summary.SAVE_TRIES` times about 50 ms apart, and only then fails. A failed
 save leaves the earlier file as it was, and no temporary file, and the count
 on screen is not affected; it is one line in the log.
+
+**How long a count takes, and who makes it when nobody presses the button.**
+A count lists every pipeline folder once and takes each video's modified time
+from that listing; only a review bundle is looked into (is it a leftover kept
+for a person, and the folder's own time), several bundles at a time. On a
+processing server with many thousands of videos on a shared drive that is about
+half a minute, nearly all of it the walk of the final output tree. (Asking
+each file for its own time, as the scan once did, was one network round trip
+per video: minutes.) The saved count is also made with no window open, by the
+command `mousereach-dashboard-recount` (the same `summary.recount` that
+"Refresh counts" runs, saved to the same file; it counts only on a processing
+server or a single machine unless `--force` is given, for the reason above).
+A lab runs it from a scheduled task so that the dashboard and the phone
+Progress tab never open on numbers older than the task's interval. With
+Windows Task Scheduler, every 30 minutes at Idle priority:
+
+    <env>\python.exe -I -m mousereach.dashboard.summary --quiet
+
+(`-m` with the module, not the Scripts shim, so the task does not depend on a
+shim an interrupted reinstall can remove; `--quiet` prints one line per run.)
+The task shows a failed count as a failed run (exit code 1) and the saved
+count stays as it was, with its older time on the dashboard's status line, so
+an old count is always visible as old. Tests:
+`tests/test_dashboard_count_is_fast_and_scheduled.py`.
 
 **The focus box: what is left to do for the lab's focus list.** A lab may name
 the animals, or the sessions, that matter most in its shared settings file
@@ -2099,7 +2284,7 @@ button) and "Every video: Re-run video, Stopped: needs a person, statistics,
 publication lock" (shown as the button "Every video" with the rest of the
 title in a wrapped line under it; the per-video table with Re-run video, File Details,
 Refresh, Rebuild Index, Check versions, Reprocess outdated, Import archive,
-Change folders, Retire collages and Restart processor; Statistics; the Stopped:
+Set up this computer, Retire collages, Redo a recording and Restart processor; Statistics; the Stopped:
 needs a person tab; the Publication Lock tab). Nothing in them is built or
 shown at open, and the only reads at open besides the folder scan are the small
 ones behind the number in the attention section's title (below): not the

@@ -63,8 +63,15 @@ posed and handed on), then the processing half until it has nothing left. One
 press therefore takes a video from the intake folder to filed, or to a review
 queue. The automatic watcher (``run``) runs both halves at the same time, each
 in its own thread, so the graphics card poses while the processor analyses.
+In the automatic watcher posing comes first: the processing half takes new
+work only while there is nothing to pose, a batch at a time
+(watcher/pose_first.py).
 A stop request (``watcher_stop.flag`` or the Stop button) stops both after
 their current item; a pause pauses both.
+
+The version scan (and with it the re-pose requests) runs in the processing
+half, and only when this PC is the lab's one machine for it: not beside a
+processing server (watcher.handles_reprocessing, watcher/db_location).
 
 Each half has its own temporary folder, so the processing half finishing
 first can never clear a crop the posing half is still writing.
@@ -140,6 +147,10 @@ def split_config(config) -> Tuple[object, object]:
     proc_cfg = copy.copy(config)
     proc_cfg.mode = PROCESSING_SERVER
     proc_cfg.also_process = False
+    # Asked for the standalone machine, before it is handed on as a processing
+    # server: beside a lab's processing server it must not scan.
+    from mousereach.watcher.db_location import reprocessing_authority
+    proc_cfg.handles_reprocessing = reprocessing_authority(config)[0]
     return pose_cfg, proc_cfg
 
 
@@ -223,6 +234,12 @@ class StandaloneOrchestrator:
         """The automatic watcher: both halves at once, each in its own thread,
         until a stop is requested (the stop flag stops both; ``shutdown_event``
         is shared)."""
+        # Posing first: the processing half takes new work only while the
+        # posing half has nothing to take (watcher/pose_first.py).
+        from mousereach.watcher.pose_first import PoseFirst
+        gate = PoseFirst(getattr(self.config, "idle_pipeline_batch", 4))
+        for name, half in self.halves:
+            half.pose_first, half.pose_first_side = gate, name
         threads = []
         for name, half in self.halves:
             t = threading.Thread(target=self._run_half, args=(name, half, shutdown_event),
@@ -231,6 +248,8 @@ class StandaloneOrchestrator:
             threads.append(t)
         for t in threads:
             t.join()
+        for _name, half in self.halves:
+            half.pose_first = None
 
     @staticmethod
     def _run_half(name, half, shutdown_event):
@@ -238,6 +257,9 @@ class StandaloneOrchestrator:
             half.run(shutdown_event)
         except Exception as e:
             logger.error(f"Single machine: the {name} half crashed ({e})", exc_info=True)
+        finally:
+            if name == "posing" and getattr(half, "pose_first", None) is not None:
+                half.pose_first.pose_gone()
 
     def shutdown(self):
         for _name, half in self.halves:

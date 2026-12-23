@@ -11,6 +11,9 @@ desktop window's is test_phone_answer_equals_desktop_answer.py. Built under
 tmp_path with invented ids; no count reads a real pipeline folder.
 """
 import json
+import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -78,9 +81,34 @@ def test_the_window_claims_the_video_and_shows_the_frame_it_names(win, app):
     row = next(t.reach_list.item(i) for i in range(t.reach_list.count())
                if t.reach_list.item(i).data(Qt.UserRole) == 0)
     t._reach_tapped(row)
-    assert t.cur == t.S["reaches"][0]["start"] and t.selected == 0
+    assert t.cur == t.S["reaches"][0]["start"] - 2 and t.selected == 0
     w.close()
     assert review_claims.holder(b) is None          # closing lets the video go
+
+
+@pytest.mark.parametrize("how", ["untouched", "no_reach_row"])
+def test_answering_that_nothing_did_it_jumps_to_the_segments_end(win, app, how):
+    w, _ = win
+    t = w.triage
+    assert t.cur != t.S["end_frame"] - 30
+    t.toggle_play()
+    if how == "untouched":
+        t.out_buttons["untouched"].click()
+        assert t.outcome == "untouched"
+    else:
+        row = next(t.reach_list.item(i) for i in range(t.reach_list.count())
+                   if t.reach_list.item(i).data(Qt.UserRole) == "none")
+        t._reach_tapped(row)
+    assert t.cur == t.S["end_frame"] - 30 and t.selected == "none"
+    assert abs(_shown_value(t.view) - frame_value(t.cur)) <= 4
+    assert not t.play_timer.isActive() and t.play_btn.text() == "Play"
+
+
+def test_another_outcome_leaves_the_video_where_it_is(win, app):
+    t = win[0].triage
+    before = t.cur
+    t.out_buttons["retrieved"].click()
+    assert t.cur == before
 
 
 def test_it_lays_itself_out_for_portrait_and_landscape(win, app):
@@ -415,9 +443,29 @@ def test_send_for_resegmentation_is_the_desktops_escalate(win, monkeypatch):
     assert "escalate_to_deep_review(" in src and "_watcher_db_for_move()" in src
 
 
-def test_double_tap_marks_and_unmarks_the_reach_that_did_it(win, app):
+_OWN_PROCESS = "PHONE_TRIAGE_OWN_PROCESS"
+
+
+def test_double_tap_marks_and_unmarks_the_reach_that_did_it(request, tmp_path):
+    """Runs itself in a process of its own. WHY: a mouse press on a
+    finger-scrolled list, in a process where earlier tests have built other
+    such windows, ends in an access violation inside Qt's scroller (no Python
+    error, the whole run dies), on some runs and not others. The app has one
+    window in its process, and there the same presses do not."""
+    if os.environ.get(_OWN_PROCESS):
+        _double_tap(*request.getfixturevalue("win"), request.getfixturevalue("app"))
+        return
+    test = "%s::%s" % (Path(__file__), request.node.name)
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", test, "-q", "--basetemp", str(tmp_path / "bt")],
+        cwd=str(Path(__file__).resolve().parent.parent), capture_output=True, text=True,
+        env=dict(os.environ, **{_OWN_PROCESS: "1"}), timeout=300)
+    assert proc.returncode == 0 and "1 passed" in proc.stdout, (
+        proc.stdout[-3000:] + proc.stderr[-2000:])
+
+
+def _double_tap(w, _bundle, app):
     from qtpy.QtTest import QTest
-    w, _ = win
     t = w.triage
     w.resize(923, 2000)
     app.processEvents()

@@ -404,3 +404,47 @@ def test_status_lists_recording_issues(env, capsys):
     assert "RECORDING ISSUES (1)" in out and "recording failed: " + COLLAGE in out
     items = ri.attention_items(env.nas_root)
     assert items[0]["kind"] == "recording_issue" and items[0]["needs_person"] is False
+
+
+# -------------------------------------- what the reason file says it means
+
+@pytest.mark.parametrize("case,probe,cfg,decode,words", [
+    ("unreadable", UNREADABLE_PROBE, {}, DECODES, "cannot be read as a video"),
+    ("too_short", FAILED_PROBE, {}, DECODES, "shorter than"),
+    ("too_few_frames", dict(GOOD_PROBE, frames=100), {"min_kb_per_second": 0.0}, DECODES,
+     "fewer frames"),
+    ("too_small", GOOD_PROBE, {}, DECODES, "too small"),
+    ("cannot_decode", GOOD_PROBE, {"min_kb_per_second": 0.0},
+     lambda p, at_end: (False, "EOF"), "cannot be decoded"),
+])
+def test_the_reason_file_words_the_fault_the_check_found(tmp_path, case, probe, cfg,
+                                                         decode, words):
+    f = tmp_path / COLLAGE
+    f.write_bytes(b"x" * 2000)
+    v = ri.assess(f, ri.CheckSettings(**cfg), probe_fn=lambda p: probe, decode_fn=decode)
+    assert v.measurements["case"] == case
+    dest = ri.set_aside(f, v.reason, "intake check on HOST", v.measurements,
+                        tmp_path / "share")
+    mark = json.loads(ri.reason_path(dest.parent, COLLAGE).read_text())
+    assert words in mark["what_it_means"]
+    assert mark["says"].startswith("recording failed: ")
+
+
+@pytest.mark.parametrize("check,words", [("ok", "found nothing wrong"),
+                                         ("cannot_check", "could not run")])
+def test_a_recording_the_check_did_not_fail_is_not_called_failed(env, monkeypatch,
+                                                                 check, words):
+    """An over-long recording passes the check; the person says what is wrong."""
+    _stable_collage(env)
+    monkeypatch.setattr(ri, "_claim_refusal", lambda name: None)
+    monkeypatch.setattr("mousereach.watcher.cli._resolve_db_path",
+                        lambda: env.tmp / "other_machine.db")
+    monkeypatch.setattr(ri, "assess", lambda path, s=None, **kw: ri.Verdict(check, "", {}))
+    assert ri.main([COLLAGE, "--reason", "over-long: the camera was left running"]) == 0
+    mark = json.loads((env.problematic / (COLLAGE + ri.REASON_SUFFIX)).read_text())
+    assert mark["reason"] == "over-long: the camera was left running"
+    assert mark["says"] == ("recording set aside: %s, over-long: the camera was left "
+                            "running" % COLLAGE)
+    assert words in mark["what_it_means"]
+    assert "usable" not in mark["what_it_means"] and "failed" not in mark["what_it_means"]
+    assert ri.attention_items(env.nas_root)[0]["says"] == mark["says"]

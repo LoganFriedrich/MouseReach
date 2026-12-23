@@ -90,6 +90,8 @@ mousereach-index-refresh = "mousereach.index.scanner:cli_refresh"
 
 # Step 0 - Video Prep
 mousereach-crop = "mousereach.video_prep.cli:main_crop"
+# Bring a shrunk multi-animal recording back to the right size
+mousereach-fix-recording-size = "mousereach.watcher.recording_repair:main"
 # The window version of the cropper (it is not a tab of the mousereach window)
 mousereach-crop-window = "mousereach.launcher:crop_window"
 mousereach-convert = "mousereach.video_prep.cli:main_convert"
@@ -129,8 +131,11 @@ mousereach-review-outcomes = "mousereach.outcomes.cli:main_review"  # Deprecated
 mousereach-review-tool = "mousereach.review.causal_review_widget:main"
 # Phone triage: a phone-shaped desktop window for answering triage pellets
 mousereach-phone-triage = "mousereach.review.phone_triage.window:main"
+mousereach-phone-reseg = "mousereach.review.phone_reseg.window:main"
 # Bulk release check for deep-review bundles (human-invoked; every segment answered)
 mousereach-review-release = "mousereach.review.release_cli:main"
+# Save review work (segment cuts) for many videos from a table
+mousereach-save-from-table = "mousereach.review.save_from_table:main"
 # Pipeline census: total workload, per-stage breakdown, pace and ETA (headless JSON)
 mousereach-census = "mousereach.census.runner:main"
 
@@ -195,6 +200,7 @@ mousereach-results = "mousereach.export.results:main"
 # Run chosen videos now through the watcher's own steps (watcher/run_one.py)
 mousereach-run-videos = "mousereach.watcher.run_one:main"
 mousereach-rerun-from-segmentation = "mousereach.watcher.rerun_from_segmentation:main"
+mousereach-convert-checker-answers = "mousereach.checker_answers.convert:main"
 
 # Kinematic Analysis Utilities
 mousereach-reach-export = "mousereach.kinematics.analysis.reach_export:main"
@@ -241,6 +247,7 @@ mousereach-aspa-import-collages = "mousereach.aspa.import_collages:main"
 mousereach-backfill-kinematic-versions = "mousereach.pipeline.manifest:main_backfill_kinematic_versions"
 mousereach-version-index-build = "mousereach.pipeline.version_index:cli_build"
 mousereach-version-index-status = "mousereach.pipeline.version_index:cli_status"
+mousereach-dashboard-recount = "mousereach.dashboard.summary:main_recount"
 mousereach-crystallize = "mousereach.watcher.cli:main_crystallize"
 mousereach-uncrystallize = "mousereach.watcher.cli:main_uncrystallize"
 

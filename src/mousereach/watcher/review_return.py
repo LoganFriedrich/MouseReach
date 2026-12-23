@@ -1200,6 +1200,27 @@ def _files_in_the_way(stem: str, plan) -> List[str]:
     return out
 
 
+def _take_posed_claim(stem: str) -> None:
+    """The machine that takes a video back from a review queue takes its posed
+    claim too (Processing/Posed/.claims), replacing any other holder's.
+
+    WHY: a video in a review queue is claimed by no machine, so a marker left
+    by the machine that routed it there is stale -- and between this return
+    and the next claim sweep an unclaimed posed copy would look like waiting
+    work to a third machine. Never raises."""
+    try:
+        posed = getattr(Paths, "DLC_STAGING", None)
+        if not posed or not (Path(posed) / f"{stem}.mp4").is_file():
+            return
+        claims, host = Path(posed) / ".claims", socket.gethostname()
+        other = claim_marker.holder(claims, stem, ".claimed")
+        if other is not None and other != host:
+            claim_marker.release(claims, stem, other)
+        claim_marker.take(claims, stem, host)
+    except Exception as e:
+        logger.warning(f"Return {stem}: could not take its posed claim ({e})")
+
+
 @_with_return_claim
 def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
                           reason: str, resume_from: Optional[str] = None) -> bool:
@@ -1448,6 +1469,7 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
                        f"its bundle folder {bundle} could not be removed "
                        f"({e}); it is left in the queue")
 
+    _take_posed_claim(stem)
     _return_retry_after.pop(stem, None)
     logger.info(f"Returned {stem} to Processing ({moved} files) reason={reason}")
     return True

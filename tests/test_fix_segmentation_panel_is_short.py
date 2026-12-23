@@ -33,7 +33,8 @@ ALWAYS_VISIBLE = sorted([
     "Here because: not every boundary was confirmed by a person",
     "Rev", "Play", "Stop", "Speed:", "0.25x", "0.5x", "1x", "2x", "4x", "8x",
     "<seg", "<<", "<", "-1", "+1", ">", ">>", "seg>",
-    "< Back a boundary", "More", "Save these cuts", "Skip this video"])
+    "< Back a boundary", "More", "Bad video, or a segment is missing", "Save these cuts",
+    "Skip this video"])
 
 # Said on the panel before the change; none of it may be seen any more.
 GONE_FROM_THE_PANEL = [
@@ -117,7 +118,8 @@ def test_no_text_on_the_panel_is_longer_than_the_question(panel):
 
 def test_the_answers_are_three_big_one_word_buttons_in_a_block_of_their_own(panel):
     block = panel.findChild(QFrame, "answer_block")
-    buttons = [b for b in block.findChildren(QAbstractButton) if b.text() != "Add"]
+    buttons = [b for b in block.findChildren(QAbstractButton)
+               if b not in (panel.add_button, panel.all_there_is_button)]
     assert [b.text() for b in buttons] == ["Yes", "Here", "None"]
     assert not panel.add_button.isVisibleTo(panel)           # only when nothing is left to ask
     assert [l.text() for l in block.findChildren(QLabel)][0] == QUESTION_1_OF_21
@@ -136,8 +138,10 @@ def test_the_panel_is_three_separate_blocks(panel):
         f = panel.findChild(QFrame, name)
         return {b.text() for b in f.findChildren(QAbstractButton)}
     assert texts_in("nav_block") >= {"Rev", "Play", "Stop", "<seg", "seg>", "+1", "< Back a boundary"}
-    assert texts_in("save_block") == {"Save these cuts", "Skip this video"}
-    assert texts_in("answer_block") == {"Yes", "Here", "None", "Add"}
+    assert texts_in("save_block") == {"Bad video, or a segment is missing", "Save these cuts",
+                                      "Skip this video"}
+    assert texts_in("answer_block") == {"Yes", "Here", "None", "Add",
+                                        "No more: this is all the video has"}
     # Video name, queue count and the reason are outside all three.
     blocks = [panel.findChild(QFrame, n) for n in ("answer_block", "nav_block", "save_block")]
     for w in (panel.header, panel._queue_line, panel.why):
@@ -329,8 +333,8 @@ def test_the_last_answer_says_what_is_left_to_do(tmp_path, monkeypatch):
     fx.button(p, "Yes").click()
     fx.button(p, "Yes").click()
     assert p._uncalled() == []
-    assert p.gw_status.text() == "All 2 boundaries answered."
-    assert p.gw_plain.text() == "2 boundaries set. Add the next one?"
+    assert p.gw_status.text() == "2 of 21 boundaries answered."
+    assert p.gw_plain.text() == "2 of 21 boundaries set. Add the next one?"
 
 
 def test_back_a_boundary_goes_to_the_one_before(tmp_path, monkeypatch):
@@ -476,7 +480,7 @@ def test_no_text_on_the_panel_is_longer_than_the_question_in_any_state(tmp_path,
     check(p)
     viewer.step[0] = 2500
     fx.button(p, "Here").click()                       # the last answer
-    assert p.gw_status.text() == "All 3 boundaries answered."
+    assert p.gw_status.text() == "3 of 21 boundaries answered."
     check(p)
     fx.button(p, "Save these cuts").click()
     check(p)
@@ -523,11 +527,11 @@ def test_add_puts_a_boundary_on_the_frame_the_video_is_on_and_counts_them(tmp_pa
     viewer.step[0] = 500
     fx.button(p, "Add").click()
     assert p.boundaries == [500] and p._calls[500]["action"] == "added"
-    assert p.gw_plain.text() == "1 boundary set. Add the next one?"
+    assert p.gw_plain.text() == "1 of 21 boundaries set. Add the next one?"
     viewer.step[0] = 2300
     fx.button(p, "Add").click()
     assert p.boundaries == [500, 2300]
-    assert p.gw_plain.text() == "2 boundaries set. Add the next one?"
+    assert p.gw_plain.text() == "2 of 21 boundaries set. Add the next one?"
     assert _answers_shown(p) == ["Add"]
     viewer.step[0] = 2300
     fx.button(p, "Add").click()                       # a frame that is already a cut
@@ -553,11 +557,11 @@ def test_the_panel_moves_between_asking_and_adding(tmp_path, monkeypatch):
     assert _answers_shown(p) == ["Yes", "Here", "None"]
     fx.button(p, "Yes").click()                       # the last one answered
     assert _answers_shown(p) == ["Add"]
-    assert p.gw_plain.text() == "3 boundaries set. Add the next one?"
+    assert p.gw_plain.text() == "3 of 21 boundaries set. Add the next one?"
     viewer.step[0] = 7000
     fx.button(p, "Add").click()                       # a missing one
     assert p.boundaries == [201, 2001, 3801, 7000]
-    assert p.gw_plain.text() == "4 boundaries set. Add the next one?"
+    assert p.gw_plain.text() == "4 of 21 boundaries set. Add the next one?"
     fx.button(p, "< Back a boundary").click()         # back to the last boundary: asking again
     assert _answers_shown(p) == ["Yes", "Here", "None"]
     assert p.gw_plain.text() == "Boundary 4 of 4, frame 7000. Is the wall on the slit middle here?"
@@ -673,7 +677,7 @@ def test_the_second_click_on_the_last_yes_does_not_add_a_boundary(tmp_path, monk
 
 
 def test_a_new_state_does_not_keep_the_last_states_line(tmp_path, monkeypatch):
-    # After the last answer the line says "All 2 boundaries answered."; the next
+    # After the last answer the line says "2 of 21 boundaries answered."; the next
     # video, which has no cuts at all, must not still say it.
     app, viewer, p = fx.build_panel(tmp_path, monkeypatch, n_cuts=2, human=False,
                                     reason="segmentation: cuts wrong")
@@ -681,7 +685,7 @@ def test_a_new_state_does_not_keep_the_last_states_line(tmp_path, monkeypatch):
                    reason="segmentation_failed: synthetic")
     p._queue.append(tmp_path / "Review" / "deep_review" / "20990101_ABC9902_P1")
     fx.button(p, "Yes").click(); fx.button(p, "Yes").click()
-    assert p.gw_status.text() == "All 2 boundaries answered."
+    assert p.gw_status.text() == "2 of 21 boundaries answered."
     fx.button(p, "Save these cuts").click()
     assert p.video_stem == "20990101_ABC9902_P1"
     assert p.gw_plain.text() == "No boundary yet. Is the wall on the slit middle here?"
@@ -689,7 +693,7 @@ def test_a_new_state_does_not_keep_the_last_states_line(tmp_path, monkeypatch):
     # and when the walk switches states in the middle of a video
     viewer2, q = _fresh(tmp_path / "x", monkeypatch, n_cuts=1)
     fx.button(q, "Yes").click()
-    assert q.gw_status.text() == "All 1 boundaries answered."
+    assert q.gw_status.text() == "1 of 21 boundaries answered."
     fx.button(q, "< Back a boundary").click()
     assert q.gw_status.text() == ""
 

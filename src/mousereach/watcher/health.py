@@ -217,7 +217,10 @@ def health_report(db=None) -> List[str]:
     if db is not None:
         try:
             failed = db.get_videos_in_state("failed")
-            unres = db.get_videos_in_state("unresolvable")
+            # Not the rows a person decided are settled (stopped.decide).
+            from mousereach.watcher.stopped import is_decided
+            unres = [v for v in db.get_videos_in_state("unresolvable")
+                     if not is_decided(v.get("error_message"))]
             if failed:
                 names = ", ".join(v["video_id"] for v in failed[:3])
                 lines.append(

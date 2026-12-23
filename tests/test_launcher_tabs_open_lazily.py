@@ -120,7 +120,7 @@ def test_a_step_for_a_tool_that_left_names_the_command_and_opens_the_window(laun
 
 def test_with_nothing_configured_the_setup_screen_opens_alone(launched_unconfigured):
     report = launched_unconfigured
-    assert report["setup_docks"] == ["Setup"]
+    assert report["setup_docks"] == ["Set up this computer"]
     assert "not configured yet" in report["stdout"]
 
 

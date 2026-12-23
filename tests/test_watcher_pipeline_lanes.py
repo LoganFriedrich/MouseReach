@@ -158,7 +158,7 @@ def _states(db, videos):
 # The setting
 # ---------------------------------------------------------------------------
 
-def test_the_setting_is_a_whole_number_from_1_to_16(caplog):
+def test_the_setting_is_a_whole_number_within_the_bounds(caplog):
     from mousereach.config import pipeline_lanes_from, WatcherConfig, MAX_PIPELINE_LANES
     assert pipeline_lanes_from(None) == 1
     assert pipeline_lanes_from(1) == 1
@@ -171,7 +171,7 @@ def test_the_setting_is_a_whole_number_from_1_to_16(caplog):
         assert pipeline_lanes_from(odd) == 1, odd
         assert "pipeline_lanes" in caplog.text, odd
     assert WatcherConfig({"pipeline_lanes": 3}).pipeline_lanes == 3
-    assert WatcherConfig({}).pipeline_lanes == 1
+    assert WatcherConfig({}).pipeline_lanes == "auto"
     assert "pipeline_lanes" not in WatcherConfig({}).to_dict()
     assert WatcherConfig({"pipeline_lanes": 3}).to_dict()["pipeline_lanes"] == 3
 

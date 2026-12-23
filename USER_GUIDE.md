@@ -16,7 +16,8 @@ mousereach
 This opens the everyday MouseReach tools in a single napari window with four tabs
 ("1 - Pipeline", "2 - Run Pipeline", "3 - Review Queues", "4 - Export"). The check box
 "Advanced tabs" in the window's top right corner adds "5 - Watcher", "6 - Quarantine"
-and "7 - Setup". You can:
+and "7 - Setup". The **Set up this computer** button beside it is where you say what
+this computer does, how much of it MouseReach may use and where its folders are. You can:
 - Switch between tools using tabs
 - Load a video once, it's shared across all tools
 - Work through the pipeline step-by-step
@@ -102,6 +103,18 @@ mousereach-crop -i input_folder/ -o output_folder/ --queue
 # --queue copies each cut video into the shared singles folder, where a
 # graphics-card PC's watcher claims and poses it. Nothing goes into a DLC queue.
 ```
+
+### A recording of the wrong size
+
+A recording made shrunk, with black bars around the picture, cannot be cut as it
+is. The watcher brings it to the right size by itself and keeps the original in
+`Unanalyzed/Multi-Animal_Original_Size`. To do it yourself, open the cropping
+window (`mousereach-crop-window`), press **Wrong-size recordings...**, then
+**Find all**, **Check (changes nothing)**, and **Bring to the right size...**.
+The command is `mousereach-fix-recording-size --all --dry-run`, then without
+`--dry-run`. Videos already cut from such a recording are not replaced: use
+**Redo a recording...** (Dashboard, Pipeline Overview tab) afterwards. Details:
+[docs/RECORDING_ISSUES.md](docs/RECORDING_ISSUES.md#the-frame-size-of-a-recording).
 
 ### Output
 Individual .mp4 files for each animal:
@@ -544,6 +557,19 @@ files, where the next run erased them. The per-step review screens are still
 opened on their own (`mousereach-segment-review`, `mousereach-review-reaches`,
 `mousereach-review-pellet-outcomes`); see the steps above.
 
+### Running chosen videos
+
+On the **2 - Run Pipeline** tab press **Run chosen videos...** and pick the files
+(or type `mousereach-run-videos <file> <file> ...`). Only those videos are run,
+each through the same steps and checks as the automatic watcher, and the tab
+says for each whether it was filed, held for review, refused or failed.
+
+The box beside the button, **At once** (`--lanes N`), is how many run at the
+same time, 1 to 16. It starts at the setting `watcher.pipeline_lanes`. More at
+once finishes a long list sooner and uses more memory and processor; 1 runs them
+one after another. To stop a run started from a terminal, press Ctrl+C once: the
+steps in hand finish and nothing new starts.
+
 ### Option B: CLI Batch Processing
 
 ```bash
@@ -620,6 +646,41 @@ three reasons a start is refused, and each is on purpose:
   machine's job has really changed, change **mode** in the settings part of the
   panel, press **Save config**, and start again: Save config also moves **Run as** to the
   mode it saved, so nothing else needs changing.
+
+### A recording file was replaced (Redo a recording)
+
+Use this when the recording file in the intake was replaced, for example
+because it was recorded at the wrong frame size and every video cut from it is
+wrong. The pipeline still remembers the old one, so it would not cut the new
+file. **Redo a recording** removes what is on record about the recording and
+about the videos cut from it (their records and claims). No video or result
+file is touched.
+
+1. Stop the watcher, and delete the files made from the old recording. The
+   window does neither of these.
+2. On the Pipeline Dashboard press **Every video**, then on the **Pipeline
+   Overview** tab press **Redo a recording...**.
+3. Select one or several recordings (**Select all** for all) and press
+   **Preview**. It shows how many records would be deleted and changes nothing.
+4. Press **Forget...** and answer **Yes**. **Cancel** changes nothing. The new
+   file is then taken up as new.
+
+When it says:
+
+- **"A watcher (or a run of the pipeline) is working on this computer"** -- stop
+  it and try again. A watcher on another computer cannot be seen from here, so
+  stop those too.
+- **"The records changed since the preview"** -- press **Preview** again and
+  read the new numbers.
+- **"the shared database cannot be reached"** -- the shared drive is not
+  available; try again when it is.
+
+After one computer has done this and the file is back in the queue, do the same
+on the other computers with **This computer only** ticked, so the records of
+the new cut are not deleted. The command is
+`mousereach-watch-unresolvable --forget-recordings <file of names>` (add
+`--dry-run` for the preview, `--local-only` for this computer only); unlike the
+window it does not check for a running watcher.
 
 ### Segmentation boundaries incorrect
 - Use Napari review tool to manually adjust

@@ -8,6 +8,10 @@ only MouseReach machine, name and drop in your videos, press Run, review, export
 a spreadsheet at reach, pellet, session, day or animal level. No automatic
 watcher, hand-score sheet or database is needed.
 
+**Looking after an installation, or changing the code?** Start with
+[docs/MAINTAINING.md](docs/MAINTAINING.md); every document is listed in
+[docs/README.md](docs/README.md).
+
 ---
 
 ## Quick Start
@@ -78,7 +82,7 @@ A small **Advanced tabs** check box in the window's top right corner (off every 
 |-----|---------|
 | **5 - Watcher** | Run, monitor and configure this machine's watcher |
 | **6 - Quarantine** | See files held because their names could not be read, correct a name and release the file back to the intake |
-| **7 - Setup** | Set this machine's processing folder and the shared pipeline folder |
+| **7 - Setup** | What this computer does, how much of it MouseReach may use, and its folders (also the **Set up this computer** button, top right) |
 
 Six tools are not tabs; each opens from its own command:
 
@@ -237,6 +241,7 @@ mousereach-review-pellet-outcomes --outcomes video_pellet_outcomes.json
 |---------|-------------|
 | `mousereach-review-tool` | Review window: answer triaged segments (saves a review record) |
 | `mousereach-fix-segmentation` | Segmentation Fixer: correct a video's cuts |
+| `mousereach-save-from-table` | Save segment cuts or triage answers for many videos from a CSV table, as the review windows save them |
 | `mousereach-phone-triage` | Phone triage window: triage pellets in a phone-shaped, full-screen window, with a Progress tab (see docs/PHONE_TRIAGE.md) |
 | `mousereach-unified-review` | Launch GT Tool (creates GT files) |
 | `mousereach-review-legacy` | Retired old Review Tool: prints which tool to use and stops |

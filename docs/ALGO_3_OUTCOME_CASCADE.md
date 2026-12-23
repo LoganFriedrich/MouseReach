@@ -33,7 +33,7 @@ There are two detectors in this directory.
 
 ### The "Run Pipeline" tab does not run the legacy detector
 
-The napari **"Run Pipeline"** tab does not run its own processor (one that constructs `PelletOutcomeDetector` directly would run BEFORE reach detection with no reach file, and stamp its files `4.0.0_step2`). The tab runs one pass of this machine's watcher (`pipeline/batch_widget.py`, the same code as the Watcher Control tab's Run Once), so on the processing machine it runs v6 through `process_single` after reach detection, exactly as the watcher does. (On a pose-only graphics-card PC the pass only cuts and poses; no outcome detector runs there.) Files stamped `4.0.0_step2` that already exist were made by the old tab.
+The napari **"Run Pipeline"** tab does not run its own processor (one that constructs `PelletOutcomeDetector` directly would run BEFORE reach detection with no reach file, and stamp its files `4.0.0_step2`). The tab runs one pass of this machine's watcher (`pipeline/batch_widget.py`, the same code as the Watcher Control tab's Run Once), so on the processing machine it runs v6 through `process_single` after reach detection, exactly as the watcher does. (On a pose-only graphics-card PC the pass only cuts and poses; no outcome detector runs there.) Files stamped `4.0.0_step2` that already exist were made by the old tab. The tab's "Run chosen videos..." runs the same handlers for the chosen videos only, several at once in pipeline lanes when asked (`PIPELINE_AS_BUILT.md`, "Chosen videos in lanes").
 
 Nothing announces which detector produced a given file except the `detector_version` string inside it. Anything reading outcomes files has to cope with at least three shapes: v6 (`6.1.0`), archived legacy (`2.4.4`), and legacy-as-it-stands-today (`4.0.0_step2`).
 
@@ -482,3 +482,7 @@ in the `progress_report/history` folder of the lab's algorithm-improvement works
 | the older project's open triage queue, first 1,120 videos | 5,089 | 1,699 | not scored (no answers) |
 
 See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.
+
+**Checker answers.** The outcome of a pellet still open can also come from the blind AI checkers, when a person orders it for named videos.
+It is saved as a person's triage answer is, under the name `decided by the checkers`, not as this algorithm's call. This includes a pellet open because the hand score disagrees with this algorithm's outcome:
+the checkers' agreed answer settles it and the hand-score check does not ask again. See docs/PIPELINE_AS_BUILT.md, "checker answers".

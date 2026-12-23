@@ -216,8 +216,15 @@ def describe(nas_root, color: bool = False) -> str:
             else:
                 now = "working on %s" % (", ".join(map(str, doing))
                                          if isinstance(doing, (list, tuple)) else doing)
+            if not doing and r.get("idle_since"):
+                now = ("idle since %s (nothing to pose, no pipeline work)"
+                       % r.get("idle_since"))
             lines.append("  %-20s %-13s %s; %s done in the last hour"
                          % (host, r.get("state", "?"), now, r.get("done_last_hour", "?")))
+        lanes = r.get("lanes")
+        if r.get("running") and isinstance(lanes, dict):
+            lines.append("  %-20s pipeline lanes: %s now, at most %s (%s percent of this computer)"
+                         % ("", lanes.get("now"), lanes.get("ceiling"), lanes.get("share")))
         stopped = stopped_text(r)
         if stopped:
             lines.append("  %-20s %s" % ("", stopped))
@@ -331,7 +338,8 @@ STOPPED_KEY = "stopped"
 
 def stopped_text(record: dict) -> str:
     """One line on a node's stopped videos, from its report's "stopped"
-    counts ({"failed": n, "unresolvable": m}, watcher/stopped.py), or "" when
+    counts ({"failed": n, "unresolvable": m, "decided": k}, watcher/stopped.py;
+    rows a person decided are settled are not in "unresolvable"), or "" when
     it has none stopped. A report without the key says "not reported" --
     never 0: a node on older code, or one whose database could not be read,
     has not said it has none."""

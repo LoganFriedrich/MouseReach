@@ -164,7 +164,7 @@ def test_every_older_feature_is_still_there_after_one_click(dash):
     from qtpy.QtWidgets import QPushButton
     buttons = {b.text() for b in d.details_section.findChildren(QPushButton)}
     for text in ("Re-run video", "File Details", "Refresh", "Rebuild Index", "Check versions",
-                 "Reprocess outdated", "Import archive", "Change folders", "Retire collages",
+                 "Reprocess outdated", "Import archive", "Set up this computer", "Retire collages",
                  "Restart processor", "Re-run selected",
                  "Lock this cohort's archived videos"):
         assert text in buttons, text

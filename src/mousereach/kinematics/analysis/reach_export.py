@@ -18,6 +18,11 @@ from typing import Any, Dict, List, Optional
 
 from mousereach.config import Paths
 
+# The sources that are a saved ANSWER. "checkers" (a checker answer written the
+# old way) and "algo" are not: human_corrected is false there. A checker answer
+# saved as a triage answer is "human_review", told apart by reviewed_by.
+PERSON_SOURCES = ("human_review", "ground_truth")
+
 
 # Static (non-extended) columns that come from the dataclass / JSON top-level.
 # Order matters for CSV column ordering.
@@ -51,9 +56,12 @@ STATIC_COLUMNS: List[str] = [
     "flagged_for_review",
     "flag_reason",
     # Reconciliation provenance (final answer resolved GT > review > algo, per
-    # element). outcome_source in {algo, human_review, ground_truth}; reach_source
-    # in {algo, ground_truth}; algo_outcome is what the algo originally said when a
-    # human overrode it; human_corrected is the convenience bool.
+    # element). outcome_source in {algo, checkers, human_review, ground_truth}
+    # ("checkers": decided by the checkers, mousereach/checker_answers --
+    # no person and no algorithm step); reach_source in {algo, ground_truth};
+    # algo_outcome is what the algo originally said when a human overrode it;
+    # human_corrected is the convenience bool: true only for a PERSON's answer
+    # (human_review, ground_truth), never for "checkers".
     "outcome_source",
     "reach_source",
     "reviewed_by",
@@ -104,7 +112,7 @@ def _row_from_features_reach(
         "reach_source": reach.get("reach_source"),
         "reviewed_by": reach.get("reviewed_by"),
         "algo_outcome": reach.get("algo_outcome"),
-        "human_corrected": reach.get("outcome_source") in ("human_review", "ground_truth"),
+        "human_corrected": reach.get("outcome_source") in PERSON_SOURCES,
     }
     extended = reach.get("extended") or {}
     if isinstance(extended, dict):
@@ -119,8 +127,11 @@ def _row_from_reaches_json(
     ruler_pixels: float,
     seg_outcome: Optional[str],
     reach: Dict[str, Any],
+    outcome_source: str = "algo",
 ) -> Dict[str, Any]:
-    """Flatten one reach record from the legacy reaches.json schema (no extended)."""
+    """Flatten one reach record from the legacy reaches.json schema (no extended).
+    ``outcome_source``: who made the outcomes file's call for the segment --
+    "algo", or "checkers" for a segment the checkers decided."""
     extent_ruler = reach.get("max_extent_ruler")
     extent_mm = extent_ruler * 9.0 if extent_ruler is not None else None
     return {
@@ -152,11 +163,11 @@ def _row_from_reaches_json(
         "frames_low_confidence": None,
         "flagged_for_review": None,
         "flag_reason": None,
-        "outcome_source": reach.get("outcome_source", "algo"),
+        "outcome_source": reach.get("outcome_source", outcome_source),
         "reach_source": reach.get("reach_source", "algo"),
         "reviewed_by": reach.get("reviewed_by"),
         "algo_outcome": reach.get("algo_outcome"),
-        "human_corrected": reach.get("outcome_source") in ("human_review", "ground_truth"),
+        "human_corrected": reach.get("outcome_source") in PERSON_SOURCES,
     }
 
 
@@ -190,10 +201,14 @@ def _emit_reaches_video(reaches_path: Path) -> List[Dict[str, Any]]:
 
     outcome_path = reaches_path.parent / f"{video}_pellet_outcomes.json"
     outcomes_by_seg: Dict[int, str] = {}
+    sources_by_seg: Dict[int, str] = {}
     if outcome_path.exists():
+        from mousereach.checker_answers import decided_by_checkers, SOURCE as _CHECKERS
         with open(outcome_path) as f:
             for seg in json.load(f).get("segments", []):
                 outcomes_by_seg[seg["segment_num"]] = seg.get("outcome", "unknown")
+                if decided_by_checkers(seg):
+                    sources_by_seg[seg["segment_num"]] = _CHECKERS
 
     rows: List[Dict[str, Any]] = []
     for seg in reach_data.get("segments", []):
@@ -201,7 +216,8 @@ def _emit_reaches_video(reaches_path: Path) -> List[Dict[str, Any]]:
         seg_outcome = outcomes_by_seg.get(seg_num)
         ruler_px = seg.get("ruler_pixels", 34.3)
         for reach in seg.get("reaches", []):
-            rows.append(_row_from_reaches_json(video, seg_num, ruler_px, seg_outcome, reach))
+            rows.append(_row_from_reaches_json(video, seg_num, ruler_px, seg_outcome, reach,
+                                               outcome_source=sources_by_seg.get(seg_num, "algo")))
     return rows
 
 
@@ -311,7 +327,8 @@ def main() -> None:
               "every person's answer applied. A video with no features file "
               "yet gets basic rows from its _reaches.json and "
               "_pellet_outcomes.json: the ALGORITHM'S OWN CALLS before any "
-              "person's answer (outcome_source 'algo'); the command names "
+              "person's answer (outcome_source 'algo', or 'checkers' for a "
+              "checker answer written the old way); the command names "
               "those videos. Takes no options; runs immediately.")
         return
     processing = Paths.PROCESSING

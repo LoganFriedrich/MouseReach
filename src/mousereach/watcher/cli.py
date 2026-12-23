@@ -594,6 +594,27 @@ from ~/.mousereach/config.json; run mousereach-setup to configure).
 # STATUS COMMAND
 # =============================================================================
 
+def _print_readiness():
+    """mousereach-watch-status --ready (watcher/readiness.py)."""
+    from mousereach.config import WatcherConfig
+    from mousereach.watcher import readiness
+    try:
+        config = WatcherConfig.load()
+    except Exception as e:
+        print(f"ERROR: Failed to load the watcher settings: {e}", file=sys.stderr)
+        sys.exit(1)
+    items = readiness.check(config)
+    print("Inputs of pipeline work on this machine:")
+    for line in readiness.lines(items):
+        print(line)
+    why = readiness.reason_of(items)
+    print()
+    print("READY for pipeline work." if not why else "NOT READY: no pipeline work is taken "
+          "until the missing inputs are there.")
+    if why:
+        sys.exit(1)
+
+
 def main_status():
     """Show current pipeline state.
 
@@ -607,7 +628,7 @@ def main_status():
     # generated CLI reference recorded this machine's live state (its videos,
     # counts and the other machines' names) instead of the usage.
     _maybe_print_help("""
-usage: mousereach-watch-status [--by-animal] [--json] [--log N]
+usage: mousereach-watch-status [--by-animal] [--json] [--log N] [--ready]
 
 Show this node's pipeline state: counts by state; the videos held after a
 failed filing attempt, the failed and unresolvable videos with their reasons, and what the
@@ -617,9 +638,15 @@ status every node last reported.
   --by-animal   Per-animal breakdown with QC.
   --json        JSON output.
   --log N       Show the last N log entries (default 10).
+  --ready       List every input of pipeline work as present or missing, and
+                nothing else. Exit 1 when something required is missing: the
+                watcher then takes no pipeline work.
 """)
     # Parse args
     args = sys.argv[1:]
+    if '--ready' in args:
+        _print_readiness()
+        return
     json_output = '--json' in args
     by_animal = '--by-animal' in args
     log_limit = 10
@@ -692,7 +719,21 @@ status every node last reported.
     print(f"  Cropping:     {collage_states.get('cropping', 0)}")
     print(f"  Cropped:      {collage_states.get('cropped', 0)}")
     print(f"  Quarantined:  {collage_states.get('quarantined', 0)}")
-    print(f"  Failed:       {collage_states.get('failed', 0)}")
+    # A failed recording a person decided is settled (a row left by a rename,
+    # no file behind it: mousereach-watch-unresolvable --decide) is counted
+    # on its own line, not as failed.
+    failed_recs = collage_states.get('failed', 0)
+    decided_recs = 0
+    if failed_recs:
+        try:
+            from mousereach.watcher import stopped as _st
+            rows = db.get_collages_in_state('failed')
+            decided_recs = len(rows) - len(_st.undecided_failed_recordings(rows))
+        except Exception:
+            decided_recs = 0
+    print(f"  Failed:       {failed_recs - decided_recs}")
+    if decided_recs:
+        print(f"  Decided, no such recording: {decided_recs}")
     print(f"  Recording issue: {collage_states.get('recording_issue', 0)}")
     print()
 
@@ -845,8 +886,8 @@ def _held_and_failed(db) -> dict:
     others (and never breaks the status command); a part that cannot be read
     says so.
     """
-    out = {"archive_held": [], "failed": [], "unresolvable": [], "attention": [],
-           "recording_issues": [], "errors": []}
+    out = {"archive_held": [], "failed": [], "unresolvable": [], "decided": [],
+           "attention": [], "recording_issues": [], "errors": []}
     try:
         out["archive_held"] = list(db.get_videos_held_by_failed_archive())
     except Exception as e:
@@ -861,10 +902,15 @@ def _held_and_failed(db) -> dict:
     # Unresolvable: this machine has no file for the video. In no queue and
     # no work step, so like a failed video it was on no screen with its
     # reason (stopped.py says why both are listed).
+    # A row a person decided is settled (stopped.DECIDED_REASON) is kept
+    # apart: it must not be listed with the videos that wait.
     try:
-        out["unresolvable"] = [{"video_id": v.get("video_id"),
-                                "error_message": v.get("error_message")}
-                               for v in db.get_videos_in_state("unresolvable")]
+        from mousereach.watcher.stopped import is_decided
+        rows = [{"video_id": v.get("video_id"),
+                 "error_message": v.get("error_message")}
+                for v in db.get_videos_in_state("unresolvable")]
+        out["unresolvable"] = [r for r in rows if not is_decided(r["error_message"])]
+        out["decided"] = [r for r in rows if is_decided(r["error_message"])]
     except Exception as e:
         out["errors"].append("unresolvable videos could not be read: %s" % e)
     try:
@@ -947,6 +993,13 @@ def _print_held_and_failed(db, limit: int = 20) -> None:
               "mousereach-watch-unresolvable --list and --retry:" % len(unres))
         _some(unres, lambda r: "%s: %s" % (r.get("video_id"),
                                            r.get("error_message") or "no reason recorded"))
+        print()
+    decided = data.get("decided") or []
+    if decided:
+        # One line, no list: nothing is left to do on these.
+        print("Decided by a person, nothing to do (%d) -- rows for videos that do not "
+              "exist or are filed under another name; mousereach-watch-unresolvable "
+              "--list shows each with its reason." % len(decided))
         print()
     items = data["attention"]
     # Label mismatches first, under their own heading: they are held outside
@@ -3012,10 +3065,46 @@ def _pathless_working_rows(db):
     return out
 
 
+def _forget_recordings_command(args) -> None:
+    """mousereach-watch-unresolvable --forget-recordings FILE"""
+    i = args.index('--forget-recordings') + 1
+    if i >= len(args) or args[i].startswith('--'):
+        print("ERROR: --forget-recordings needs a file of recording names.", file=sys.stderr)
+        sys.exit(2)
+    try:
+        names = [ln.strip() for ln in Path(args[i]).read_text(encoding='utf-8-sig').splitlines()
+                 if ln.strip() and not ln.startswith('#')]
+    except OSError as e:
+        print(f"ERROR: could not read {args[i]}: {_ascii(e)}", file=sys.stderr)
+        sys.exit(2)
+
+    from mousereach.watcher.forget import ForgetRefused, forget_by_name, report_lines
+
+    dry_run = '--dry-run' in args
+    db_path = _resolve_db_path()
+    if not db_path.exists():
+        print(_no_db_yet(db_path), file=sys.stderr)
+        sys.exit(1)
+    try:
+        counts = forget_by_name(db_path, names, dry_run=dry_run,
+                                local_only='--local-only' in args)
+    except ForgetRefused as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
+    for line in report_lines(len(names), counts, dry_run):
+        print(line)
+
+
 def main_unresolvable():
     """List, sweep, or retry videos this node has no file for."""
     _maybe_print_help("""
 usage: mousereach-watch-unresolvable [--list | --sweep | --retry] [--dry-run]
+       mousereach-watch-unresolvable --decide ID [ID ...] --reason TEXT [--by WHO]
+       mousereach-watch-unresolvable --decide --ids FILE --reason TEXT [--by WHO]
+       mousereach-watch-unresolvable --undecide ID [ID ...]
+       mousereach-watch-unresolvable --recut RECORDING [RECORDING ...] [--dry-run]
+       mousereach-watch-unresolvable --recut --ids FILE [--dry-run]
+       mousereach-watch-unresolvable --forget-recordings FILE [--dry-run] [--local-only]
 
 Handle DB rows whose video file this node cannot find anywhere.
 
@@ -3030,15 +3119,89 @@ Handle DB rows whose video file this node cannot find anywhere.
               singles folder is left for the intake to claim. Any other
               copy is listed and left alone. On a processing server it
               changes nothing (its watcher takes videos back by itself).
-  --dry-run   With --sweep/--retry: show what would change, change nothing.
+  --decide    Record that a person decided the named unresolvable rows are
+              settled for good (a name typo for a video filed under its
+              right name, an empty camera position, a duplicate). They are
+              then shown as decided, not as videos that wait. Needs
+              --reason. Nothing is moved or deleted. A recording's file
+              name can be given too: a 'failed' recording row with no
+              file behind it (left by a rename) is then counted as
+              decided, not as failed.
+  --undecide  Take such a decision back; the row gets its earlier reason.
+  --recut     Cut the named recordings (file names, e.g. ..._F1.mkv) again
+              so that their unresolvable children are cut and posed. Run it
+              on the machine that cut the recording. Children that are
+              filed, in a review queue, decided by a person or held by a
+              machine are left alone; nothing is moved or deleted. Use
+              --dry-run first.
+  --forget-recordings FILE
+              FILE: one recording file name per line. Deletes this machine's
+              rows and the shared rows and claim markers for each recording
+              and the videos cut from it, so it is taken up as new. No video
+              or result file is touched. Stop the watcher first and delete
+              the files made from the recording; this command does neither.
+              --dry-run shows the counts and changes nothing. In a window:
+              Pipeline Dashboard > "Every video" > "Redo a recording...",
+              which shows the same preview and refuses while a watcher is
+              running on this computer. Example:
+                mousereach-watch-unresolvable --forget-recordings names.txt --dry-run
+  --local-only  With --forget-recordings: this machine's rows only (use it
+              once another machine has cleared the shared ones).
+  --ids FILE  With --decide/--undecide/--recut: a text file, one video id
+              (for --recut: one recording file name) per line.
+  --reason T  With --decide: why, in one sentence (kept on the row).
+  --by WHO    With --decide: who decided (default: this login).
+  --dry-run   With --sweep/--retry/--decide/--undecide/--recut/
+              --forget-recordings: show what would change, change nothing.
 """)
     args = sys.argv[1:]
     do_list = '--list' in args
     do_sweep = '--sweep' in args
     do_retry = '--retry' in args
     dry_run = '--dry-run' in args
+    do_decide = '--decide' in args
+    do_undecide = '--undecide' in args
+    do_recut = '--recut' in args
 
-    if not (do_list or do_sweep or do_retry):
+    if '--forget-recordings' in args:
+        _forget_recordings_command(args)
+        return
+
+    def _value(flag):
+        """The one word or quoted text after ``flag``, or None."""
+        if flag in args:
+            i = args.index(flag)
+            if i + 1 < len(args) and not args[i + 1].startswith('--'):
+                return args[i + 1]
+        return None
+
+    def _ids_after(flag):
+        """The video ids named after ``flag`` (up to the next option), plus
+        those in the --ids file."""
+        i = args.index(flag) + 1
+        ids = []
+        while i < len(args) and not args[i].startswith('--'):
+            ids.append(args[i])
+            i += 1
+        listed = _value('--ids')
+        if listed:
+            try:
+                text = Path(listed).read_text(encoding='utf-8')
+            except OSError as e:
+                print(f"ERROR: could not read {listed}: {_ascii(e)}", file=sys.stderr)
+                sys.exit(2)
+            ids += [ln.strip() for ln in text.splitlines()
+                    if ln.strip() and not ln.startswith('#')]
+        return ids
+
+    if do_decide and do_undecide:
+        print("ERROR: --decide and --undecide cannot be given together.", file=sys.stderr)
+        sys.exit(2)
+    if do_decide and not (_value('--reason') or '').strip():
+        print("ERROR: --decide needs --reason \"why, in one sentence\".", file=sys.stderr)
+        sys.exit(2)
+
+    if not (do_list or do_sweep or do_retry or do_decide or do_undecide or do_recut):
         print("Usage: mousereach-watch-unresolvable [options]", file=sys.stderr)
         print()
         print("A video is 'unresolvable' when THIS machine has no file for it.")
@@ -3053,7 +3216,15 @@ Handle DB rows whose video file this node cannot find anywhere.
         print("  --retry     GPU node only: queue again any unresolvable video whose")
         print("              file is now in this node's DLC queue; one in the shared")
         print("              singles folder is left for the intake to claim")
-        print("  --dry-run   Show what --sweep or --retry would do, and change nothing")
+        print("  --decide ID ... --reason TEXT   Record that a person decided these")
+        print("              rows are settled for good; they are then shown as decided,")
+        print("              not as videos that wait (--undecide ID ... takes it back)")
+        print("  --recut RECORDING ...   Cut these recordings again so that their")
+        print("              unresolvable children are cut and posed (on the machine")
+        print("              that cut them)")
+        print("  --forget-recordings FILE   Take replaced recording files up as new")
+        print("              (see --help; also a button: \"Redo a recording...\")")
+        print("  --dry-run   Show what --sweep, --retry, --decide or --recut would do, and change nothing")
         print()
         print("Examples:")
         print("  mousereach-watch-unresolvable --list")
@@ -3080,16 +3251,71 @@ Handle DB rows whose video file this node cannot find anywhere.
     unresolvable = db.get_videos_in_state('unresolvable')
     phantoms = _pathless_working_rows(db)
 
+    from mousereach.watcher import stopped as _stopped
+    if do_recut:
+        names = _ids_after('--recut')
+        if not names:
+            print("ERROR: name at least one recording file, or give --ids FILE.",
+                  file=sys.stderr)
+            sys.exit(2)
+        changed = 0
+        for name in names:
+            ok, lines = _stopped.recut_recording(db, name, dry_run=dry_run)
+            for line in lines:
+                print("  " + _ascii(line))
+            changed += 1 if ok else 0
+        print()
+        print(f"{'Would cut' if dry_run else 'Sent to the cut step'} again: "
+              f"{changed} of {len(names)} recording(s).")
+        if dry_run:
+            print("DRY RUN -- nothing was written.")
+        elif changed:
+            print("The watcher on this machine cuts them in its normal order "
+                  "(Easy and Flat trays after Pillar).")
+        return
+
+    if do_decide or do_undecide:
+        ids = _ids_after('--decide' if do_decide else '--undecide')
+        if not ids:
+            print("ERROR: name at least one video id, or give --ids FILE.", file=sys.stderr)
+            sys.exit(2)
+        if do_decide:
+            import getpass
+            by = (_value('--by') or getpass.getuser() or 'a person').strip()
+            why = _value('--reason')
+        changed = 0
+        for video_id in ids:
+            if do_decide:
+                ok, msg = _stopped.decide(db, video_id, why, by, dry_run=dry_run)
+            else:
+                ok, msg = _stopped.undecide(db, video_id, dry_run=dry_run)
+            print("  " + _ascii(msg))
+            changed += 1 if ok else 0
+        print()
+        print(f"{'Would change' if dry_run else 'Changed'} {changed} of {len(ids)} row(s).")
+        if dry_run:
+            print("DRY RUN -- nothing was written.")
+        return
+
     if do_list:
+        waiting = [r for r in unresolvable
+                   if not _stopped.is_decided(r.get('error_message'))]
+        decided = [r for r in unresolvable
+                   if _stopped.is_decided(r.get('error_message'))]
         print("=" * 70)
         print("Videos with no file on this node")
         print("=" * 70)
         print()
-        print(f"Already marked unresolvable: {len(unresolvable)}")
-        for row in unresolvable[:40]:
-            print(f"  {row['video_id']:32s} {row.get('error_message') or ''}")
-        if len(unresolvable) > 40:
-            print(f"  ... and {len(unresolvable) - 40} more")
+        print(f"Marked unresolvable and not decided: {len(waiting)}")
+        # Every row, not the first 40: this list is what a person (or the
+        # --ids file for --decide) is built from, and a cut-off list hid the
+        # rest with no way to see them.
+        for row in waiting:
+            print(f"  {row['video_id']:32s} {_ascii(row.get('error_message') or '')}")
+        print()
+        print(f"Decided by a person, nothing to do: {len(decided)}")
+        for row in decided:
+            print(f"  {row['video_id']:32s} {_ascii(row.get('error_message') or '')}")
         print()
         print(f"Pathless rows still in a working state: {len(phantoms)}")
         for row in phantoms[:40]:
@@ -3164,7 +3390,10 @@ Handle DB rows whose video file this node cannot find anywhere.
               f"{kept} turned out to have a file here.")
 
     if do_retry:
-        _retry_unresolvable(db, unresolvable, dry_run)
+        # A row a person decided is settled is never taken back by --retry.
+        _retry_unresolvable(
+            db, [r for r in unresolvable
+                 if not _stopped.is_decided(r.get('error_message'))], dry_run)
 
 
 def _retry_unresolvable(db, unresolvable, dry_run: bool) -> int:

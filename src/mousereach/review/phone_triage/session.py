@@ -270,11 +270,11 @@ class TriageSession:
             seg = self.current_segment()
             cand_ids = self._cand_ids(seg)
             kind, cands = ta.segment_triage(seg, cand_ids)
-            choices = ta.reach_choices(seg, cand_ids)
+            rec = self.records.get(seg["segment_num"])
+            choices = ta.reach_choices(seg, cand_ids, rec)
             require = ta.requires_outcome_pick(kind)
             sentinel, preselected = ta.outcome_default(seg, require)
             pinned = cands[0] if (kind == "outcome_uncertain" and cands) else None
-            rec = self.records.get(seg["segment_num"])
             n = self.frames.n_frames if self.frames is not None else 0
             reaches = []
             for i, r in enumerate(choices.ordered):
@@ -283,9 +283,14 @@ class TriageSession:
                                 "candidate": i < choices.n_candidates,
                                 "likely": i == choices.best,
                                 "suggested": i == choices.suggested})
-            cr = seg.get("causal_reach")
-            likely = choices.ordered[choices.best] if choices.best is not None else None
-            suggestion_reach = cr or pinned or likely
+            # The one likely reach: named in the text, selected in the list and
+            # shown on load (relevant_reach, as reach_choices' default).
+            chosen = (None if ta.opens_at_end(seg, rec)
+                      else ta.relevant_reach(seg, rec, cand_ids))
+            named = choices.ordered[choices.default] if choices.default is not None else chosen
+            same = lambda r: bool(r and chosen) and (
+                r.get("start"), r.get("end")) == (chosen["start"], chosen["end"])
+            earlier = same(((rec or {}).get("human") or {}).get("causal_reach"))
             return {
                 "done": False,
                 "video": self.stem,
@@ -296,16 +301,20 @@ class TriageSession:
                 "start_frame": seg["start_frame"],
                 "end_frame": seg["end_frame"],
                 "opening_frame": ta.opening_frame(seg, rec, cand_ids, n),
+                "untouched_frame": ta.untouched_frame(seg, n),
                 "n_frames": n,
                 "fps": self.frames.fps if self.frames is not None else 60.0,
                 "kind": kind,
                 "algo_outcome": seg.get("outcome"),
                 "flag_reason": ta.plain_flag_reason(seg.get("flag_reason")),
-                "suggested_reach": ({"start": suggestion_reach["start"],
-                                     "end": suggestion_reach["end"],
-                                     "reach_id": suggestion_reach.get("reach_id")}
-                                    if suggestion_reach else None),
-                "suggestion_is_algo_call": bool(cr),
+                "suggested_reach": ({"start": named["start"], "end": named["end"],
+                                     "reach_id": named.get("reach_id")}
+                                    if named else None),
+                "suggestion_is_algo_call": same(seg.get("causal_reach")),
+                "suggestion_is_earlier_answer": earlier,
+                # an earlier answer's reach that is not a listed one (typed)
+                "default_typed": ([chosen["start"], chosen["end"]]
+                                  if earlier and choices.default is None else None),
                 "checker_suggestion": ta.suggestion_label(seg) or None,
                 "outcome_choices": list(ta.OUTCOME_CHOICES),
                 "outcome_required": bool(sentinel),

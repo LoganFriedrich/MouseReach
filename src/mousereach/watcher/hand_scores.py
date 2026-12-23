@@ -48,6 +48,17 @@ visit, and a video that disagrees never gets kinematics first.
 What a person answered is never compared: a person's answer is the truth
 for that pellet, whatever the bench says.
 
+What the checkers decided is not compared either
+(checker_answers.decided_by_checkers: the segment carries their block and
+nothing has reopened it). WHY: their answer is the look at the footage that
+a bench disagreement asks for -- three independent checkers agreed, with
+every hidden test pellet of the batch right -- and the lab's rule is that
+this settles the pellet without a person. Compared again, the pellet they
+answered would be flagged with the same question in the same pass and never
+leave the queue. The sheet's score is still kept with the video
+(``hand_scores``), unchanged, and the segment is still marked as the
+checkers' and never as a person's.
+
 Segment N is compared with hand pellet N only while nothing says the cuts
 number the pellets wrongly. When a review record says a segment is really
 another pellet (true_segment_num) and the current cuts, matched by frames,
@@ -810,11 +821,14 @@ def check(video_id: str, folder: Path) -> Verdict:
                 "or confirmed in manual segmentation before the hand scores are "
                 "compared"
                 % ", ".join(str(k) for k in sorted(wrong)))
+    from mousereach.checker_answers import decided_by_checkers
     disagree = {}
     for seg in out.get("segments", []):
         n = seg.get("segment_num")
         if n is None or n in answered:
             continue
+        if decided_by_checkers(seg):
+            continue          # settled by the checkers (module text)
         a, h = ALGO_CLASS.get(seg.get("outcome")), hand.get(int(n))
         if a is None or h is None or a == h:
             continue

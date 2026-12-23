@@ -6,6 +6,7 @@ reaches (every hand-score mismatch the algorithm called untouched) on its
 reach -- often hundreds of frames before the end -- so the reviewer had to
 skip forward to see the pellet, and the two kinds opened inconsistently.
 """
+from mousereach.review import triage_answers as ta
 from mousereach.review.causal_review_widget import CausalReviewWidget as W
 
 
@@ -22,7 +23,6 @@ class _Viewer:
 class _Tool:
     """Just the parts of the review window that pick where a pellet opens."""
     WINDOW_PAD = W.WINDOW_PAD
-    OPEN_LEAD = W.OPEN_LEAD
     _opens_at_end = W._opens_at_end
     _relevant_reach = W._relevant_reach
     _most_likely_reach = W._most_likely_reach
@@ -58,7 +58,7 @@ def test_untouched_with_reaches_opens_where_untouched_without_reaches_does():
 
 def test_a_touched_call_still_opens_on_its_reach():
     seg = _seg("retrieved", reaches=[(1200, 1240)], causal={"start": 1200, "end": 1240})
-    assert _Tool().opens_at(seg) == 1200 - W.OPEN_LEAD
+    assert _Tool().opens_at(seg) == 1200 - ta.REACH_RUN_UP
 
 
 def test_a_reach_the_reviewer_chose_still_comes_first():
@@ -66,4 +66,4 @@ def test_a_reach_the_reviewer_chose_still_comes_first():
     records = {4: {"human": {"outcome": "retrieved",
                              "causal_reach": {"start": 1200, "end": 1240}}}}
     seg = _seg("untouched", reaches=[(1200, 1240)])
-    assert _Tool(records).opens_at(seg) == 1200 - W.OPEN_LEAD
+    assert _Tool(records).opens_at(seg) == 1200 - ta.REACH_RUN_UP

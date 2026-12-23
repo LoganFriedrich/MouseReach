@@ -62,7 +62,11 @@ REFUSED, left untouched and reported:
     ``_segments.json`` marked ``boundary_source: "human"``): a person is
     working on it; ask them first;
   * a row in any state other than archived / triage / deep_review (in flight,
-    crystallized, failed ...), or with no row at all;
+    crystallized, failed ...), or with no row at all -- except a FAILED row
+    whose bundle is in the parked folder with no request out: that is a
+    re-pose that stopped part way and whose re-run then found no pose (its
+    old pose is archived, its video is parked, so no reset can restart it).
+    It is finished from the parked folder like any stopped run;
   * a video whose request is already out (queued or claimed by a GPU node).
 
 Then the round trip takes over unchanged: a GPU node claims the request,
@@ -122,6 +126,9 @@ _ALGO = ("_reaches.json", "_features.json", "_pellet_outcomes.json",
          "_segments.json", "_processing_manifest.json", "_triage.json",
          "_reach_assignments.json", "_results.csv")   # supersede's algo outputs
 OK_STATES = ("archived", "triage", "deep_review")
+# A stopped re-pose is finished from its parked folder when its row is in one
+# of these: the queue it left, or 'failed' (see "REFUSED" above for why).
+RESUME_STATES = ("triage", "deep_review", "failed")
 HUMAN_SUFFIXES = ("_causal_review.json", "_deep_review_cleared.json",
                   "_unified_ground_truth.json")
 POSE_EXTS = (".h5", ".csv", ".pickle")
@@ -407,13 +414,20 @@ def plan_and_move(db, video_id: str, *, label: str, reason: str, hostname: str,
     if not row:
         return refuse("no row in this node's database")
     state = row.get("state")
-    if state not in OK_STATES:
-        return refuse(f"row is '{state}'; only {', '.join(OK_STATES)} are re-posed")
+    qdir = repose.repose_queue_dir()
+    # A failed row is taken only as the rest of a stopped re-pose: its
+    # bundle parked, with its video, and nothing of it in a review queue.
+    failed_parked = bool(
+        state == "failed" and qdir and _bundle(video_id) is None
+        and ((Path(qdir) / PARKED / video_id / f"{video_id}.mp4").is_file()
+             or (Path(qdir) / PARKED / video_id / POSED_COPY / f"{video_id}.mp4").is_file()))
+    if state not in OK_STATES and not failed_parked:
+        return refuse(f"row is '{state}'; only {', '.join(OK_STATES)} are re-posed "
+                      f"(and a failed row whose bundle is in the parked folder)")
     from mousereach.watcher.db import crystallized_refusal
     locked = crystallized_refusal(db, video_id, "re-posed")
     if locked:
         return refuse(locked)
-    qdir = repose.repose_queue_dir()
     if not qdir:
         return refuse("no shared Repose_Queue configured on this node")
     if (repose.queue_path(video_id, qdir).exists()
@@ -448,7 +462,7 @@ def plan_and_move(db, video_id: str, *, label: str, reason: str, hostname: str,
                               f"{cleared['why']}; nothing is overwritten")
             rep["parked"].append(f"old parked copy {parked}: {cleared['status']} "
                                  f"({cleared['why']})")
-    elif state in ("triage", "deep_review") and parked.is_dir():
+    elif state in RESUME_STATES and parked.is_dir():
         # A run stopped after the bundle left its queue: finish from the
         # parked folder (the moves below are no-ops for what already went).
         rep["where"] = "parked (resumed)"
@@ -585,9 +599,19 @@ def plan_and_move(db, video_id: str, *, label: str, reason: str, hostname: str,
         return rep
 
     # ---- 3. mark the row (only now: the old pose is gone) ----
-    db.update_state(video_id, "outdated", reprocess_scope="full",
-                    mark_reason=reason, dlc_output_path=None,
-                    current_path=str(mp4), error_message=None)
+    if state == "failed":
+        # failed -> outdated is not a step of the state machine (a failed
+        # video restarts at a work step), so it is forced, with the reason
+        # logged; the failure count starts over with the new round.
+        db.force_state(video_id, "outdated",
+                       reason=f"repose-videos: finishing a stopped re-pose ({reason})",
+                       reprocess_scope="full", mark_reason=reason,
+                       dlc_output_path=None, current_path=str(mp4),
+                       error_message=None, error_count=0)
+    else:
+        db.update_state(video_id, "outdated", reprocess_scope="full",
+                        mark_reason=reason, dlc_output_path=None,
+                        current_path=str(mp4), error_message=None)
     # ---- 4. the request ----
     repose.write_json_atomic(repose.queue_path(video_id, qdir), body)
     try:

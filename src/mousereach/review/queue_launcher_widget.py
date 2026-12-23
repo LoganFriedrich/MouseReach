@@ -31,14 +31,14 @@ from typing import List, Optional
 
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGroupBox,
-    QMessageBox
+    QMessageBox, QDialog, QDialogButtonBox, QListWidget, QListWidgetItem
 )
 # WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
 # and its drop-downs do not widen it (ui/panel_fit.py).
 from mousereach.ui.panel_fit import WrapLabel as QLabel, FitCombo as QComboBox
 from mousereach.ui.panel_fit import short_note
 from mousereach.ui.panel_fit import group_note as _group_note
-from qtpy.QtCore import QObject, QTimer, Signal
+from qtpy.QtCore import Qt, QObject, QTimer, Signal
 
 from napari.utils.notifications import show_info, show_error
 
@@ -52,6 +52,48 @@ logger = logging.getLogger(__name__)
 class _CountsRelay(QObject):
     """Carries the finished counts from the reading thread to the screen."""
     done = Signal(object)
+
+
+class HeldReleaseDialog(QDialog):
+    """Choose which held-back videos to release, each shown with the reason it
+    was sent to the queue. Nothing is ticked to start with: a held video is
+    only released when a person picks it after seeing why it is there."""
+
+    def __init__(self, items, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Release held videos")
+        self.resize(560, 360)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(
+            "Their cuts are set, but each was sent here for the reason shown, "
+            "with pellets still open. Tick only those whose reason is dealt "
+            "with: releasing is the same as 'Clear -> re-enter pipeline'."))
+        self.list = QListWidget()
+        self.list.setWordWrap(True)
+        for stem, why in items:
+            it = QListWidgetItem("%s: %s" % (stem, why))
+            it.setData(Qt.UserRole, stem)
+            it.setToolTip(why)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked)
+            self.list.addItem(it)
+        lay.addWidget(self.list)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        every = buttons.addButton("Tick all", QDialogButtonBox.ActionRole)
+        every.clicked.connect(lambda _=False: self.tick_all())
+        go = buttons.addButton("Release ticked", QDialogButtonBox.AcceptRole)
+        go.setDefault(False)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+
+    def tick_all(self):
+        for i in range(self.list.count()):
+            self.list.item(i).setCheckState(Qt.Checked)
+
+    def chosen(self) -> list:
+        return [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())
+                if self.list.item(i).checkState() == Qt.Checked]
 
 
 class ReviewQueuesWidget(QWidget):
@@ -81,6 +123,9 @@ or "Run chosen videos..." there (just the one you pick).
 * Open Triage Review -- per-segment questions (which reach, what outcome,
   bench-sheet disagreements). Resolving every flagged segment finishes the
   video; it goes back at the next pass (above).
+* Save answers from a table... -- the same save as Open Triage Review, for
+  many videos at once: choose the CSV table (video, segment, outcome, reach),
+  check it (nothing is written), then save the ticked videos.
 * Open Re-segmentation Review -- full-video walk for videos held for their
   cuts; its "Clear -> re-enter pipeline" button releases one, once its cuts
   were saved in Re-segmentation since it arrived.
@@ -88,6 +133,9 @@ or "Run chosen videos..." there (just the one you pick).
   segment-by-segment. Use for boundary/numbering problems. Saving now
   releases the video by itself IF it was routed here for segmentation;
   otherwise the status bar says why it stays.
+* Save cuts from a table... -- the same save as Open Re-segmentation, for
+  many videos at once: choose the CSV table of boundary frames, check it
+  (nothing is written), then save the ticked videos.
 * Release finished videos -- one button that removes every FINISHED
   video from the re-segmentation queue and sends it back through the
   pipeline: a video whose cuts were set or confirmed since it arrived AND
@@ -141,6 +189,12 @@ Each tool opens in its own window and has its own ? guide.
         tbtn.setStyleSheet("background:#16405a; color:white; font-weight:bold;")
         tbtn.clicked.connect(self._open_triage)
         tl.addWidget(tbtn)
+        abtn = QPushButton("Save answers from a table...")
+        abtn.setToolTip(
+            "Save the triage answers of many videos from a CSV table, checked "
+            "first, through the same save as Triage Review.")
+        abtn.clicked.connect(self._save_triage_table)
+        tl.addWidget(abtn)
         root.addWidget(tri)
 
         # --- Deep review ---
@@ -164,6 +218,12 @@ Each tool opens in its own window and has its own ? guide.
         )
         sbtn.clicked.connect(self._open_reseg)
         dl.addWidget(sbtn)
+        cbtn = QPushButton("Save cuts from a table...")
+        cbtn.setToolTip(
+            "Save the boundary frames of many re-segmentation videos from a CSV "
+            "table, checked first, through the same save as Re-segmentation.")
+        cbtn.clicked.connect(self._save_cuts_table)
+        dl.addWidget(cbtn)
 
         # Release panel. The target user has no computing background -- the
         # GUI is the product, and a button's label must state its effect
@@ -189,11 +249,18 @@ Each tool opens in its own window and has its own ? guide.
             "the reach stage on the existing pose; "
             "hand-set cuts are preserved. Videos held for other reasons (a QC "
             "hold, no routing reason recorded) are NOT touched by this button "
-            "-- open Re-segmentation Review and use 'Clear -> re-enter pipeline' on those "
-            "once their real concern is addressed.")
+            "-- use 'Release held videos...' or, in Re-segmentation Review, "
+            "'Clear -> re-enter pipeline' once their real concern is addressed.")
         self._release_btn.setEnabled(False)
         self._release_btn.clicked.connect(self._release_finished_clicked)
         dl.addWidget(self._release_btn)
+        self._held_btn = QPushButton("Release held videos...")
+        self._held_btn.setToolTip(
+            "Videos whose cuts are set but which were sent here for another "
+            "reason: shows each reason, and releases the ones you tick.")
+        self._held_btn.setEnabled(False)
+        self._held_btn.clicked.connect(self._release_held_clicked)
+        dl.addWidget(self._held_btn)
         root.addWidget(deep)
 
         # --- Folders left for a person ---
@@ -359,11 +426,13 @@ Each tool opens in its own window and has its own ? guide.
         if classified is None:
             self._release_info.setText(f"(release check failed: {error})")
             self._release_btn.setEnabled(False)
+            self._held_btn.setEnabled(False)
             return
         self._release_cls = classified
         c = self._release_cls
         n = len(c["complete"]) + len(c["fixed_release"])
         held = len(c["fixed_held"])
+        self._held_btn.setEnabled(bool(held))
         pw = len(c["partial_walk"])
         bits = []
         if n:
@@ -374,8 +443,8 @@ Each tool opens in its own window and has its own ? guide.
             bits.append("nothing finished to release")
         if held:
             bits.append(f"{held} held back -- routed for something a cut-fix "
-                        f"does not address; release those with Clear inside "
-                        f"Re-segmentation Review")
+                        f"does not address; see why and release them with "
+                        f"'Release held videos...'")
         if pw:
             bits.append(f"{pw} answered for every triaged segment -- open "
                         f"Re-segmentation Review to judge and Clear them")
@@ -422,7 +491,8 @@ Each tool opens in its own window and has its own ? guide.
         if held:
             msg += (f"\n\n{held} video(s) will NOT be touched (routed for "
                     f"something a cut-fix does not address) -- they stay in "
-                    f"the queue until cleared inside Re-segmentation Review.")
+                    f"the queue until released with 'Release held videos...' "
+                    f"or cleared inside Re-segmentation Review.")
         if QMessageBox.question(
                 self, "Release finished videos?", msg,
                 QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:
@@ -438,6 +508,42 @@ Each tool opens in its own window and has its own ? guide.
                     f"are no longer finished." if skipped > 0 else "")
             if failures:
                 show_error(f"Released {done}; {len(failures)} failed -- "
+                           f"first: {failures[0]}.{note}")
+            else:
+                from mousereach.review.after_release import NEXT_STEP
+                show_info(f"Released {done} video(s). {NEXT_STEP}{note}")
+        except Exception as e:
+            show_error(f"Release failed: {e}")
+        self._refresh_counts()
+
+    def _release_held_clicked(self):
+        """Release the held-back videos the person ticks, having seen why each
+        is there. Same function as the command (release_cli)."""
+        from mousereach.config import Paths
+        queue = getattr(Paths, "DEEP_REVIEW", None)
+        c = getattr(self, "_release_cls", None)
+        if not queue or not c or not c["fixed_held"]:
+            show_info("No held videos to release.")
+            return
+        try:
+            from mousereach.review.release_cli import (describe_routing_reason,
+                                                       release_finished)
+            items = [(s, describe_routing_reason(Path(queue) / s, s) or r)
+                     for s, r in c["fixed_held"]]
+            dlg = HeldReleaseDialog(items, self)
+            if dlg.exec_() != QDialog.Accepted:
+                return
+            chosen = dlg.chosen()
+            if not chosen:
+                show_info("No video was ticked; nothing was released.")
+                return
+            done, failures = release_finished(Path(queue), c, only=set(), held=chosen)
+            skipped = len(chosen) - done - len(failures)
+            note = (f" {skipped} were not released: since this list was made "
+                    f"they left the queue, were released by someone else, or "
+                    f"were sent back." if skipped > 0 else "")
+            if failures:
+                show_error(f"Released {done}; {len(failures)} not released -- "
                            f"first: {failures[0]}.{note}")
             else:
                 from mousereach.review.after_release import NEXT_STEP
@@ -481,6 +587,14 @@ Each tool opens in its own window and has its own ? guide.
             show_error(f"Could not open Re-segmentation: {e}")
             logger.exception("open re-segmentation failed")
         self._refresh_counts()
+
+    def _save_triage_table(self):
+        from mousereach.review.save_from_table_dialog import triage_dialog
+        triage_dialog(self, on_saved=self._refresh_counts).exec_()
+
+    def _save_cuts_table(self):
+        from mousereach.review.save_from_table_dialog import cuts_dialog
+        cuts_dialog(self, on_saved=self._refresh_counts).exec_()
 
     def _open_queue(self, queue_root, triage_only, deep_review, title):
         if not queue_root or not Path(queue_root).exists():

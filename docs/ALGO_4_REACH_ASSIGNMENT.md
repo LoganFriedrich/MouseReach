@@ -361,3 +361,7 @@ in the `progress_report/history` folder of the lab's algorithm-improvement works
 | the older project's open triage queue, first 1,120 videos | 5,089 | 1,699 | not scored (no answers) |
 
 See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.
+
+**Checker answers.** The causal reach of a pellet still open can also come from the blind AI checkers, when a person orders it for named videos.
+It is saved as a person's triage answer is, under the name `decided by the checkers`, not as this algorithm's call. This includes a pellet open because of a hand-score disagreement. See
+docs/PIPELINE_AS_BUILT.md, "checker answers".

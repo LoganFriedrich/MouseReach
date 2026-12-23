@@ -7,7 +7,8 @@ ran the ready videos one after another in the watcher's own process. On a node
 with a backlog that is one video's outcome detection, routing or filing at a
 time on a machine with dozens of free cores: measured from the processing
 server's log, a drain of 300 s got through 11 to 30 items (about 16 s each).
-``watcher.pipeline_lanes`` N (default 1) lets a drain hand up to N of its
+``watcher.pipeline_lanes`` N, or "auto" (the value when absent: LaneController
+below), lets a drain hand up to N of its
 'pipeline' and 'archive' items to N worker processes at once.
 
 WHAT A LANE IS
@@ -95,6 +96,8 @@ import traceback
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from mousereach.config import MAX_AUTO_LANES
+
 logger = logging.getLogger(__name__)
 
 # The work types a lane runs. 'pipeline' (the steps of a video already in the
@@ -130,6 +133,171 @@ SHUTDOWN_WAIT_S = 30.0
 # minutes is the stop watchdog's own grace (shared_drive.StopWatchdog), the
 # time after which the watcher is taken to be stuck rather than busy.
 STOP_WAIT_S = 600.0
+
+
+# ---------------------------------------------------------------------------
+# How many lanes: watcher.pipeline_lanes "auto"
+# ---------------------------------------------------------------------------
+# What ONE lane needs, measured by running filed videos' pipeline steps (copies
+# of their video and pose, under Set-LabCores at Idle priority, on a
+# 104-processor server with 92 allowed): without the added steps, wall 90 to
+# 125 s, processors 2.6 to 2.8 on average, about 9 at the 95th percentile, 10
+# at the peak; with the added steps (the chain run on one open pellet), wall
+# 450 s, 1.5 on average, 9.9 at the peak. Memory of the whole process tree 1.1
+# to 1.4 GB resident and 2.0 to 2.4 GB committed at the peak. Processors are
+# taken near the higher average (the peaks of many lanes do not coincide, and
+# the controller below sees the load that results); memory at the peak, because
+# running out of it is not recoverable.
+LANE_CORES = 3.0
+LANE_MEMORY_BYTES = int(2.5 * 2 ** 30)
+
+CHECK_S = 15.0            # between two looks at the machine
+RAISE_BELOW = 15          # percentage points under the share: room for one more
+RAISE_CHECKS = 2          # looks in a row before a lane is added
+DROP_CHECKS = 2           # looks in a row over the share before one is taken
+
+
+def allowed_processors() -> list:
+    """The logical processors this process may use, as indexes in the order
+    psutil lists them (processor group 0 first). On Windows the limit a job
+    object sets across processor groups is read from the job (an affinity
+    mask only ever names one group); with no such limit, every processor."""
+    total = os.cpu_count() or 1
+    if os.name == "nt":
+        try:
+            found = _job_processors()
+            if found:
+                return found
+        except Exception as e:
+            logger.debug("could not read the job's processors: %s", e)
+    try:
+        import psutil
+        mine = psutil.Process().cpu_affinity()
+        # More than 64 processors: the mask covers this process's group only.
+        if mine and total <= 64:
+            return sorted(mine)
+    except Exception:
+        pass
+    return list(range(total))
+
+
+def _job_processors() -> list:
+    """The processors of this process's job object, all groups; [] when the
+    process is in no job or the job names none."""
+    import ctypes
+    import struct
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                              wintypes.DWORD, ctypes.c_void_p]
+    k32.GetActiveProcessorCount.argtypes = [wintypes.WORD]
+    buf = ctypes.create_string_buffer(16 * 64)          # GROUP_AFFINITY[64]
+    got = wintypes.DWORD()
+    # 14 = JobObjectGroupInformationEx; a NULL job is the caller's own.
+    if not k32.QueryInformationJobObject(None, 14, buf, len(buf), ctypes.byref(got)):
+        return []
+    out = []
+    for i in range(got.value // 16):
+        mask, group = struct.unpack_from("<QH", buf, 16 * i)
+        base = sum(k32.GetActiveProcessorCount(g) for g in range(group))
+        out += [base + bit for bit in range(64) if mask >> bit & 1]
+    return sorted(out)
+
+
+class MachineReadings:
+    """The load of the machine as the controller reads it. ``read`` returns
+    {"cpu": percent busy of the allowed processors since the last read (every
+    program's work counts, a person's and a pose running beside the watcher
+    included), "available": bytes, "total": bytes, "processors": count}."""
+
+    def __init__(self):
+        import psutil
+        self._psutil = psutil
+        self.processors = allowed_processors()
+        psutil.cpu_percent(percpu=True)                 # the first call only starts the clock
+
+    def read(self) -> dict:
+        each = self._psutil.cpu_percent(percpu=True)
+        mine = [each[i] for i in self.processors if i < len(each)] or each
+        memory = self._psutil.virtual_memory()
+        return {"cpu": sum(mine) / max(1, len(mine)), "available": memory.available,
+                "total": memory.total, "processors": len(self.processors)}
+
+
+def lane_ceiling(processors: int, total_memory: int, share: int) -> int:
+    """The most lanes this machine's share allows: the share of the allowed
+    processors and of the memory, divided by what one lane needs; at least 1,
+    at most MAX_AUTO_LANES."""
+    by_cpu = int(processors * share / 100.0 / LANE_CORES)
+    by_memory = int(total_memory * share / 100.0 // LANE_MEMORY_BYTES)
+    return max(1, min(by_cpu, by_memory, MAX_AUTO_LANES))
+
+
+class LaneController:
+    """How many lanes may START a video now. It never stops a lane: a lower
+    number only means no new video until fewer are running.
+
+    It keeps the processors at or under watcher.resource_share percent busy
+    and (100 - share) percent of the memory free: one lane more after
+    RAISE_CHECKS looks with the processors RAISE_BELOW points under the share
+    and memory for two more lanes; one less after DROP_CHECKS looks over the
+    share, or at once when memory is short. Between the two it holds."""
+
+    def __init__(self, share: int, readings=None, clock=time.monotonic):
+        self.share = int(share)
+        self._readings = readings if readings is not None else MachineReadings()
+        self._clock = clock
+        first = self._readings.read()
+        self.processors = first["processors"]
+        self.ceiling = lane_ceiling(self.processors, first["total"], self.share)
+        room = (first["available"] - self._reserve(first["total"])) // LANE_MEMORY_BYTES
+        free = self.processors * max(0.0, self.share - first["cpu"]) / 100.0
+        self.lanes = int(max(1, min(self.ceiling, room, free // LANE_CORES)))
+        self.reason = ("start: %d processors allowed, %d percent share"
+                       % (self.processors, self.share))
+        self._checked_at = clock()
+        self._low = self._high = 0
+
+    def _reserve(self, total: int) -> float:
+        return total * (100 - self.share) / 100.0
+
+    def check(self) -> Optional[str]:
+        """Look at the machine when CHECK_S has passed. Returns a line saying
+        what changed, or None."""
+        now = self._clock()
+        since = now - self._checked_at
+        if since < CHECK_S:
+            return None
+        self._checked_at = now
+        load = self._readings.read()
+        if since > 4 * CHECK_S:
+            # An average over a long gap says nothing about now.
+            self._low = self._high = 0
+            return None
+        cpu = load["cpu"]
+        spare = load["available"] - self._reserve(load["total"])
+        target = min(self.share, 95)
+        low = max(target - RAISE_BELOW, target / 2.0)
+        if spare < 0:
+            self._low = self._high = 0
+            return self._change(-1, "memory is short (%.1f GB free)" % (load["available"] / 2 ** 30))
+        self._high = self._high + 1 if cpu > target else 0
+        self._low = self._low + 1 if cpu < low and spare >= 2 * LANE_MEMORY_BYTES else 0
+        if self._high >= DROP_CHECKS:
+            self._high = 0
+            return self._change(-1, "processors %.0f percent busy, over %d" % (cpu, target))
+        if self._low >= RAISE_CHECKS:
+            self._low = 0
+            return self._change(+1, "processors %.0f percent busy, memory to spare" % cpu)
+        return None
+
+    def _change(self, step: int, why: str) -> Optional[str]:
+        lanes = max(1, min(self.ceiling, self.lanes + step))
+        if lanes == self.lanes:
+            return None
+        said = "%d -> %d: %s" % (self.lanes, lanes, why)
+        self.lanes, self.reason = lanes, why
+        return said
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +426,10 @@ def _worker_class():
             self._last_shared_record_mono = time.monotonic()
             self._score_waits = {}
             self.dirty = set()
+            # The person at a recording machine is told by the watcher, once;
+            # lanes say nothing on screen.
+            from mousereach.watcher.record_notice import RecordNotices
+            self._notices = RecordNotices(enabled=False)
 
         def _pipeline_lanes(self) -> int:
             return 1                      # a lane never hands work on
@@ -289,7 +461,13 @@ def _worker_class():
             started = time.monotonic()
             accomplished, error = False, None
             try:
-                accomplished = self._run_work_item(work)
+                # No video is started inside the recording window (the parent
+                # asked before handing it over; this is the lane's own look).
+                why = self._recording_abort_reason()
+                if why:
+                    logger.info("%s: not started in the lane: %s", vid, why)
+                else:
+                    accomplished = self._run_work_item(work)
             except BaseException as e:            # noqa: BLE001 -- reported, not swallowed
                 error = "%s: %s\n%s" % (type(e).__name__, e, traceback.format_exc())
             finally:
@@ -545,6 +723,22 @@ class LanePool:
             lane.process = None
             lane.ended_after_stop = False
         return events
+
+    def trim(self, keep: int) -> None:
+        """Let idle lane processes beyond ``keep`` running ones end, giving
+        their memory back (memory is short). A busy lane is never touched; an
+        ended one is started again when it is next needed."""
+        alive = [lane for lane in self._lanes
+                 if lane.process is not None and lane.process.is_alive()]
+        extra = len(alive) - max(1, keep)
+        for lane in reversed(alive):
+            if extra <= 0:
+                break
+            if lane.task is None:
+                lane.tasks.put(None)
+                lane.process.join(timeout=5)
+                lane.process = None     # never handed another item
+                extra -= 1
 
     def end_after_stop(self) -> List[int]:
         """End the process of every lane still holding an item (STOP_WAIT_S

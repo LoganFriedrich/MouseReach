@@ -34,6 +34,11 @@ from typing import List
 # filing can clear it without importing the bring-current routine.
 BRING_CURRENT_HELD_KIND = "bring_current_held"
 
+# Kinds listed before all others. WHY: a recording of the wrong size
+# (watcher/recording_size.py) goes on being made until somebody acts, and the
+# screens show only the first lines of a long list.
+FIRST_KINDS = ("recording_settings", "recording_size")
+
 
 def read_items(nas_root) -> List[dict]:
     """Every item of every list under <nas_root>/attention/. A list that
@@ -50,6 +55,7 @@ def read_items(nas_root) -> List[dict]:
         except Exception as e:
             out.append({"kind": "unreadable_list", "needs_person": True, "listed_in": f.name,
                         "says": "The list %s could not be read (%s)." % (f.name, e)})
+    out.sort(key=lambda i: i.get("kind") not in FIRST_KINDS)   # stable
     return out
 
 
@@ -135,6 +141,13 @@ def drop_video(nas_root, hostname: str, kind: str, video_id: str) -> bool:
     return _change_video_list(
         nas_root, hostname, kind,
         lambda items: [i for i in items if i.get("video_id") != video_id])
+
+
+def change_list(nas_root, hostname: str, kind: str, change) -> bool:
+    """Replace this machine's ``<host>_<kind>.json`` items by ``change(items)``,
+    under the list's lock file; nothing is written when they stay the same.
+    True when written. Never raises."""
+    return _change_video_list(nas_root, hostname, kind, change)
 
 
 def _change_video_list(nas_root, hostname, kind, change) -> bool:

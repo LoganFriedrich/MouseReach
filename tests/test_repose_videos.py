@@ -307,3 +307,37 @@ def test_a_run_stopped_after_parking_finishes_from_the_parked_folder(env, monkey
     assert not any(p.name.startswith(HELD + "DLC") for p in env.posed.iterdir())
     assert (parked / f"{HELD}.mp4").is_file()
     assert env.db.get_video(HELD)["reprocess_scope"] == "full"
+
+
+def test_a_failed_row_with_its_bundle_parked_is_finished_from_the_parked_folder(env):
+    """A re-pose that stopped part way can leave the row 'failed': the old
+    pose is archived and the video parked, so the re-run found neither and no
+    reset can restart it. Running the command again finishes it."""
+    import os
+    parked = env.queue / rv.PARKED / HELD
+    parked.parent.mkdir(parents=True)
+    os.rename(env.triage / HELD, parked)
+    for p in list(parked.iterdir()) + list(env.posed.iterdir()):
+        if p.name.startswith(HELD + "DLC"):
+            p.unlink()                                    # the old pose is gone
+    env.db.force_state(HELD, "processing", reason="test setup")
+    env.db.mark_failed(HELD, "re-run impossible: no pose and no video found")
+    assert _run(env, HELD, dry_run=True)["status"] == "would_request"
+    assert env.db.get_video(HELD)["state"] == "failed"
+    r = _run(env, HELD)
+    assert r["status"] == "requested" and r["where"] == "parked (resumed)"
+    row = env.db.get_video(HELD)
+    assert row["state"] == "outdated" and row["reprocess_scope"] == "full"
+    assert not row["error_message"] and not row["error_count"]
+    body = json.loads(repose.queue_path(HELD, env.queue).read_text(encoding="utf-8"))
+    assert Path(body["video_path"]).is_file()
+    assert Path(body["video_path"]).parent.parent.name == rv.PARKED or \
+        Path(body["video_path"]).parent.name == rv.POSED_COPY
+
+
+def test_a_failed_row_with_nothing_parked_is_still_refused(env):
+    env.db.force_state(FILED, "processing", reason="test setup")
+    env.db.mark_failed(FILED, "a step crashed")
+    r = _run(env, FILED)
+    assert r["status"] == "refused" and "failed" in r["why"]
+    assert env.db.get_video(FILED)["state"] == "failed"

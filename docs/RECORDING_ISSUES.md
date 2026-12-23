@@ -45,7 +45,11 @@ says in plain words what was wrong (for example
 `recording issue: 4 frames, 0.08 s -- the recording failed`), the
 measurements, who or what found it (the intake check on a named machine, or a
 person) and when, and which single-mouse sessions the recording was meant to
-hold.
+hold. Its `what_it_means` line is worded for the case: it names the fault the
+automatic check found, or, for a recording a person set aside although the
+check passes it (an over-long one, for example), says that a person set it
+aside and that the check found nothing wrong. Only the first kind is called
+`recording failed`; the second is listed as `recording set aside`.
 
 If a different file of the same name is already in _Problematic, nothing is
 moved or renamed: the recording stays in the intake, is not cut, and after a
@@ -63,7 +67,8 @@ scores, if the trays were scored, are kept as usual.
 * The Pipeline Dashboard: listed under the red panel, one line per recording.
   It is not shown as an alarm: there is nothing left to do in the pipeline.
 * `mousereach-recording-issue --list`: every recording set aside, with its
-  reason.
+  reason, and every single video a person set aside as unusable with the
+  **Bad video, or a segment is missing** button (docs/REVIEW_TOOLS.md).
 * The pipeline census (`mousereach-census`): the sessions of such a recording
   are counted as `recording_issue`, never as waiting.
 * The database tool (mousedb): its Where Is My Data tab and the cohort's
@@ -75,8 +80,10 @@ scores, if the trays were scored, are kept as usual.
 
 ## Setting a recording aside by hand
 
-If you know a recording failed (or the automatic check let one through), on
-any machine with MouseReach:
+If you know a recording failed, or it must not be cut for a reason the automatic
+check does not look for (for example a camera left running, so the recording is
+far too long), on any machine with MouseReach. This has no button in a window;
+it is a command:
 
 ```
 conda activate mousereach
@@ -109,6 +116,106 @@ anything:
 ```
 mousereach-recording-issue "<recording file name>" --check
 ```
+
+## The frame size of a recording
+
+The recording program (for example OBS) must record at **1920 x 1080**: both its
+base (canvas) size and its output size (in OBS: **Settings > Video**). The cut
+step takes each mouse's video from a fixed place in that picture, so a recording
+of any other size would be cut in the wrong places.
+
+The watcher reads the size of every multi-animal recording just before it cuts
+it. Only the size is checked, not what the picture shows.
+
+**The recording program's settings are checked too**, so that a wrong size is
+seen before anything is recorded. When the watcher starts, and every ten minutes
+after that (also while it is paused for recording), it reads the settings of
+OBS's active profile. It only reads them. If the base (canvas) or output size is
+not the expected one:
+
+* a box on that PC, once: **Recording size is wrong** -- "The recording program
+  is set to 1120x1020 (canvas) / 1120x1020 (output). It must be 1920x1080.
+  Recordings made like this cannot be cut. Fix it in the recording program:
+  Settings > Video, then record." (the numbers are the ones found);
+* a line at the top of the Dashboard's red panel and in
+  `mousereach-watch-status`, naming the PC and the profile;
+* a warning in the watcher log.
+
+When the settings are right again the line is removed. The box does not come
+back until the settings go wrong again or the watcher is restarted. At every
+start the watcher log has one line beginning `Recording size check:` that says
+what was read (`-- OK`, `-- WRONG`, or `no recording program settings found on
+this machine`). If which profile is active cannot be told, every profile is
+checked. Nothing is checked while the watcher is not running. To switch this
+settings check off, set `"recording_size_check": false` in the `watcher` section
+(recordings are still checked before they are cut).
+
+### A shrunk recording is brought to the right size
+
+One kind of wrong size can be repaired: the whole picture of eight boxes,
+recorded **shrunk, with black bars** around it. The watcher finds the picture in
+the frames themselves, encodes it again at the right size under the same name,
+and cuts it as usual. A person can do the same for one, some or all recordings:
+
+* window: **Wrong-size recordings...** in the cropping window
+  (`mousereach-crop-window`), or **Resolve... > Bring to the right size...** on
+  the Dashboard's red panel. Press **Find all** (or **Add files...**), then
+  **Check (changes nothing)**, read what each row says, then **Bring to the
+  right size...** and confirm. It takes several minutes per recording.
+* command: `mousereach-fix-recording-size --all --dry-run`, then without
+  `--dry-run`; or name the recordings. `--help` says the rest.
+
+**The original is never deleted or overwritten.** It is moved, unchanged, to
+`Unanalyzed/Multi-Animal_Original_Size` on the same drive (a recording given by
+a path outside the pipeline folder: a `Multi-Animal_Original_Size` folder beside
+it). The new file is checked first (size, number of frames, frame rate, sound,
+it opens). If a file of that name is already kept, nothing is done. If the work
+is stopped half way, the next run (two minutes or more later) finishes it or
+puts the original back. It stops, leaving the recording as it was, when a
+recording starts on that PC; the watcher's repair also stops on its stop flag.
+
+**A recording that was already cut** (in `Analyzed/Multi-Animal`) can be
+repaired too, but the single-animal videos made from the shrunk picture are
+**not replaced**: afterwards use **Redo a recording...** (Dashboard, Pipeline
+Overview tab), or `mousereach-watch-unresolvable --forget-recordings`.
+
+**It is refused, with the reason, when it cannot be told for sure:** no black
+bars, bars that are not clean black, a picture that does not have the shape of
+the expected size (part of the eight boxes may be missing, or a whole side of
+boxes is black), lines between the boxes that are not where a 4x2 grid has them
+or cannot be seen, a black recording, or frames that cannot be counted. Such a
+recording is examined once and not again while the file is unchanged.
+
+**What happens to a recording of the wrong size that cannot be repaired**
+
+* It is **not cut, not moved and not deleted**. It stays in
+  `Unanalyzed/Multi-Animal`.
+* Its recording row on that machine is marked failed with
+  `wrong recording size: <size>, expected 1920x1080 -- the recording program's
+  canvas/output size is wrong. Not cut. Not brought to size: <why>`
+* The Pipeline Dashboard lists it at the top of the red panel, and
+  `mousereach-watch-status` lists it under "Listed by the watchers for a person".
+* The watcher log has a warning with the same words.
+* The watcher tries a failed recording a few times (`max_retries`). Each try
+  reads the size again and again does not cut. After that it is also listed with
+  the recordings that used up their retries.
+
+If the size cannot be read at all, the recording is not cut at that moment; it
+is tried again ten minutes later, and after three tries it is listed for a
+person.
+
+**What to do.** Set the recording program back to 1920 x 1080 so that new
+recordings are right. The wrong recording itself stays where it is for a person
+to decide about.
+
+**To have one cut anyway** (only when the eight pictures really are where the
+cut step looks for them, because the places it cuts do not change with this
+setting): on the machine that cuts, add
+`"collage_expected_size": "<width>x<height>"` to the `watcher` section of
+`~/.mousereach/config.json`, restart its watcher, and, if the recording has used
+up its retries, press **Retry a collage...** in Watcher Control (or run
+`mousereach-watch-reprocess --collage "<recording file name>"`). Take the setting
+out again afterwards: while it is there, recordings of the normal size are held.
 
 ## Recordings sent from a recording PC
 

@@ -13,6 +13,10 @@ A 480 x 540 frame is about 30 kB as a JPEG, so a pellet's stretch of about
 2,000 frames is about 60 MB. The stretch is decoded once, in order (fast),
 and the pictures are kept only while that video is open.
 
+The phone re-segmentation window walks a whole video (about 37,000 frames),
+which is never held: it uses the windowed mode (``prefetch``), which keeps
+only the pictures inside the few stretches asked for.
+
 ASCII-only log text (Windows cp1252 consoles cannot print Unicode).
 """
 from __future__ import annotations
@@ -53,6 +57,12 @@ class FrameSource:
         self._lock = threading.Lock()
         self._fill_stop = threading.Event()
         self._fill_thread: Optional[threading.Thread] = None
+        # windowed mode: the stretches wanted and the one thread decoding them
+        self._want: list = []
+        self._want_gen = 0
+        self._wake = threading.Condition(self._lock)
+        self._worker: Optional[threading.Thread] = None
+        self._closed = False
 
     def picture(self, n: int) -> bytes:
         """Frame ``n`` as a JPEG. Raises IndexError outside the video."""
@@ -118,9 +128,78 @@ class FrameSource:
         if t is not None and t.is_alive() and t is not threading.current_thread():
             t.join(timeout=5)
 
+    # --- windowed mode -----------------------------------------------------
+    def prefetch(self, windows) -> None:
+        """Keep the pictures around each ``(centre, radius)`` of ``windows``,
+        the most wanted first, decoded on a background thread. Pictures outside
+        every window are dropped, and the windows are cut off at the cap, so
+        memory never grows with the video's length."""
+        ranges, held = [], 0
+        for centre, radius in windows:
+            centre = max(0, min(self.n_frames - 1, int(centre)))
+            first = max(0, centre - int(radius))
+            last = min(self.n_frames - 1, centre + int(radius))
+            room = self._max - held
+            if room <= 0:
+                break
+            if last - first + 1 > room:
+                first = max(first, centre - room // 2)
+                last = min(last, first + room - 1)
+            held += last - first + 1
+            ranges.append((first, centre, last))
+        with self._lock:
+            self._want = ranges
+            self._want_gen += 1
+            for n in [n for n in self._pictures
+                      if not any(a <= n <= b for a, _, b in ranges)]:
+                del self._pictures[n]
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._serve, daemon=True,
+                                                name="phone-frames-window")
+                self._worker.start()
+            self._wake.notify_all()
+
+    def held(self) -> int:
+        """How many pictures are in memory."""
+        with self._lock:
+            return len(self._pictures)
+
+    def _serve(self) -> None:
+        """One thread, so one reader of the file, for as long as it is open."""
+        done = 0
+        while True:
+            with self._lock:
+                while not self._closed and self._want_gen == done:
+                    self._wake.wait()
+                if self._closed:
+                    return
+                done, ranges = self._want_gen, list(self._want)
+            for first, centre, last in ranges:
+                # from the centre forward, then what lies before it
+                for n in list(range(centre, last + 1)) + list(range(first, centre)):
+                    with self._lock:
+                        if self._closed or self._want_gen != done:
+                            break
+                        if n in self._pictures:
+                            continue
+                    try:
+                        pic = self._encode(self._video[n])
+                    except Exception as err:
+                        logger.warning("Could not decode frame %d of %s: %s",
+                                       n, self.path.name, err)
+                        break
+                    with self._lock:
+                        if self._want_gen == done:
+                            self._pictures[n] = pic
+
     def close(self) -> None:
         """Stop decoding and let go of the file and the pictures."""
         self.stop_fill()
+        with self._lock:
+            self._closed = True
+            self._wake.notify_all()
+        if self._worker is not None:
+            self._worker.join(timeout=5)
         self._video.close()
         with self._lock:
             self._pictures.clear()

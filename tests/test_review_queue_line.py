@@ -403,6 +403,9 @@ def test_the_tooltip_says_exactly_what_is_counted():
 class _FixWindow:
     _next_video = fsw.FixSegmentationWidget._next_video
 
+    def _drop_videos_that_left(self):   # these paths are only names
+        pass
+
     def __init__(self, bundles, current=None):
         from types import SimpleNamespace
         self._queue = list(bundles)

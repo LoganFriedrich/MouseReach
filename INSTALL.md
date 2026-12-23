@@ -690,6 +690,14 @@ processing machine (processing_server) takes them from there, runs segmentation,
 reach detection, outcomes and kinematics, and files the results in Analyzed. (A
 GPU PC with `watcher.also_process` true does both itself.)
 
+Only one machine of a lab runs the version scan and asks for new poses. The
+processing server does. A single machine (`standalone`, or a GPU PC with
+`also_process`) does it only when the lab profiles file (`lab_profiles.json`,
+where setup looks for it or in the storage root) names no other machine as
+`processing_server`. `watcher.handles_reprocessing` (true or false) in a
+machine's settings overrides this; set it false on a second processing machine
+that no profile lists.
+
 **You can drop new videos at any time**, even while the watchers are running
 on several machines: collages into `Unanalyzed\Multi-Animal`, already-cut
 single-animal videos into `Unanalyzed\Single_Animal`. Copy them straight off
@@ -989,7 +997,8 @@ finished videos in Analyzed. After each look for new work the processing machine
 goes on with the videos that are ready for up to `drain_seconds` (300 by default;
 0 = one video per look), so a backlog is worked through instead of looked at.
 `pipeline_lanes` (1 by default) runs that many videos at once through the
-pipeline steps and filing, each in its own worker process.
+pipeline steps and filing, each in its own worker process. It is also the number
+**Run chosen videos...** and `mousereach-run-videos` start at (changeable there).
 Each look takes back finished reviews from the review queues: it looks at the
 bundles that changed and at a share of the rest, so that every bundle is looked
 at in full at least every `review_return_sweep_seconds` (3600 by default; 0 =
@@ -1021,6 +1030,12 @@ Recording always comes first: a video that drops frames can never be filmed
 again, while any pipeline work can be done later. There are two ways to keep
 this PC from working while you film. On a PC that records, set up the first
 one.
+
+**The size the recording program records at.** A recording of several cameras
+must be **1920 x 1080**: set both the base (canvas) size and the output size of
+your recording program to that (in OBS: **Settings > Video**). A recording of any
+other size is not cut; see [docs/RECORDING_ISSUES.md](docs/RECORDING_ISSUES.md),
+"The frame size of a recording".
 
 **A. Let the PC pause itself whenever the recording program is open (set up once)**
 

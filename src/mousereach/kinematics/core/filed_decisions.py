@@ -304,7 +304,9 @@ def settle_against_filed(filed_doc, pairs) -> List[str]:
                          "answer decides it)" % (a["outcome"], od.get("outcome")))
             od["outcome"] = a["outcome"]
             src = fseg.get("outcome_source")
-            od["outcome_source"] = src if src in HUMAN + ("algo",) else "algo"
+            # "checkers": a filed call of the checkers stays theirs
+            # (mousereach/checker_answers), not relabelled as the algorithm's.
+            od["outcome_source"] = src if src in HUMAN + ("algo", "checkers") else "algo"
             if fseg.get("reviewed_by"):
                 od["reviewed_by"] = fseg.get("reviewed_by")
             od["outcome_kept_as_filed"] = True

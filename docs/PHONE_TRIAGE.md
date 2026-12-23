@@ -19,8 +19,9 @@ is no server, port or password beyond the Remote Desktop login itself.
 It reads the same triage queue as the desktop window, asks the same pellets
 in the same order and saves answers with the window's own save code, so an
 answer given on the phone is the same file as one given at the desk.
-Re-segmentation and deep review are not offered here; a pellet that needs
-them is left for the desktop.
+Boundaries are set in the phone re-segmentation window
+([PHONE_RESEG.md](PHONE_RESEG.md)); "Resegment" here sends the video to that
+queue. Deep review is not offered on the phone.
 
 ---
 
@@ -103,9 +104,13 @@ under the thumb.
   at 0.25x, the desktop window's slowest speed, by its rule: one frame every
   1000 / (fps x 0.25) ms), -100, -1, +1;
 - Reach: "This one did it", "+", "Start here", "End here" (below);
+- answering that nothing did it (the "Untouched" outcome, or the "No reach"
+  row of the reach list) pauses the video and jumps to the frame an untouched
+  call opens on, shortly before the segment's end, to check that the pellet is
+  still on the pillar;
 - the reach list (left column): "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
-  picker, at least three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
+  picker, at least three rows high and scrolled by dragging a finger. A pellet opens with the likely reach selected (the reviewer's earlier answer, else a checker's suggestion, else the algorithm's causal reach, else the candidate nearest the interaction) and the video 2 frames before that reach's start; tapping a reach selects it and jumps to the same place, 2 frames before its start, as the desktop window does; "This one
   did it" names it as the causal reach; double-tapping a reach (a mouse
   double-click through Remote Desktop) does the same, and double-tapping the
   reach marked "DID IT" unmarks it (no reach named), with the button's rules
@@ -173,7 +178,10 @@ same `dashboard_counts.json` tab 1 reads, through `summary.load_counts`), so
 it is instant, and says when that count was made. "Refresh counts" runs the
 dashboard's own count (`summary.recount`: the folder scan, the sheets, the
 focus list and its open pellets, saved to the same file, which tab 1 then
-also shows) on a background thread; triage stays usable meanwhile.
+also shows) on a background thread; triage stays usable meanwhile. Where the
+processing machine runs `mousereach-dashboard-recount` on a schedule
+(docs/REVIEW_TOOLS.md, "The last count is kept"), the saved count is at most
+as old as that schedule's interval without anyone pressing the button.
 
 ---
 
@@ -189,7 +197,8 @@ it through the reviewer's walk (`session.TriageSession`):
 | Whether a bundle is handed to a person | `triage_bundle_eligible` (manifest, not superseded by deep review, not held for segmentation, has triage, not answered or ground-truthed) |
 | The pellets asked and their order, answers already saved | `build_segment_list`, `restore_saved_review`, `open_pellets` |
 | The question, the reach candidates, the default reach and outcome | `candidate_reach_ids` (same pose file), `segment_triage`, `reach_choices`, `outcome_default` |
-| The frame the pellet opens on | `opening_frame` |
+| The frame the pellet opens on, and a chosen reach is shown at | `opening_frame`, `reach_view_frame` (`REACH_RUN_UP`, 2 frames before the reach) |
+| The frame an answer that nothing did it jumps to | `untouched_frame` (`opening_frame`'s untouched case) |
 | The record | `triage_record` |
 | The checks | `answer_check`, `double_check`, `keep_answer` |
 | The save (bundle copy, durable copy, corpus index) | `write_review` |

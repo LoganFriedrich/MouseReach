@@ -118,14 +118,25 @@ the lock is what proves no other process is working on the row. Where the
 lock could not be taken (``LockUnavailable``) nothing is put back, and the
 refusal says so.
 
+SEVERAL VIDEOS AT ONCE. With more than one lane (--lanes, the box beside the
+button, default watcher.pipeline_lanes) the chosen videos share the watcher's
+pipeline lanes: "SEVERAL CHOSEN VIDEOS IN PIPELINE LANES" below.
+
 ASCII-only text (it is printed and logged on Windows consoles).
 """
 from __future__ import annotations
 
+import copy
 import logging
+import re
+import signal
+import threading
+import time
+from collections import deque
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
+from mousereach.config import MAX_PIPELINE_LANES
 from mousereach.pipeline.fsutil import glob_in_folder
 
 logger = logging.getLogger(__name__)
@@ -543,20 +554,48 @@ class _VideoLogRelay(logging.Handler):
             pass
 
 
-def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) -> Dict:
-    """Run one chosen video through the watcher's own steps (module docstring).
+def _take_run_lock():
+    """``(why, lock)``: the guards asked once before anything is opened -- no
+    watcher running here, no stop request, the one-watcher lock. ``why`` is
+    None when the run may go on; ``lock`` is then the lock held, or None where
+    this system has no machine-wide lock."""
+    from mousereach.config import require_processing_root
+    from mousereach.watcher import singleton
+    try:
+        from mousereach.watcher.health import watcher_running
+        import os
+        pid = watcher_running()
+        if pid and pid != os.getpid():
+            return ("A watcher is already running on this machine; it does this video "
+                    "by itself. To have it done first, put its animal first on the Run "
+                    "Pipeline tab (\"Put first\")."), None
+    except Exception as e:
+        logger.debug(f"running-watcher check unavailable: {e}")
+    try:
+        left = singleton.stop_flag_left(require_processing_root() / "watcher_stop.flag")
+    except Exception:
+        left = None
+    if left:
+        return singleton.stop_flag_message(*left), None
+    try:
+        lock = singleton.acquire_watcher_lock()
+        if lock is None:
+            return ("A watcher is already running on this machine (another "
+                    "login or window); it does this video by itself."), None
+    except singleton.LockUnavailable as e:
+        logger.warning(f"Single-instance guard unavailable ({e}); continuing")
+        lock = None
+    return None, lock
 
-    ``video`` is the chosen file (or its id). ``progress(stage, msg)`` is
-    called as the run goes. Returns a summary: ``video``, ``state_before``,
-    ``state_after``, ``stages`` (list of {stage, msg}), ``refused`` (why
-    nothing was run, or None), ``held`` (None, 'triage', 'deep_review' or
-    'processing'), ``hold_reason``, ``error`` and ``done`` (True when the
-    video was filed). Never raises."""
-    video_id = video_id_of(video)
-    result: Dict = {"video": video_id, "state_before": None, "state_after": None,
-                    "stages": [], "refused": None, "held": None, "hold_reason": None,
-                    "error": None, "done": False}
 
+def _new_result(video_id: str) -> Dict:
+    return {"video": video_id, "state_before": None, "state_after": None,
+            "stages": [], "refused": None, "held": None, "hold_reason": None,
+            "error": None, "done": False}
+
+
+def _reporters(result: Dict, progress):
+    """``(_p, _refuse)`` for one video's summary: say a stage; refuse it."""
     def _p(stage: str, msg: str = "") -> None:
         result["stages"].append({"stage": stage, "msg": msg})
         if progress:
@@ -570,44 +609,36 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
         _p("not run", why)
         return result
 
+    return _p, _refuse
+
+
+def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) -> Dict:
+    """Run one chosen video through the watcher's own steps (module docstring).
+
+    ``video`` is the chosen file (or its id). ``progress(stage, msg)`` is
+    called as the run goes. Returns a summary: ``video``, ``state_before``,
+    ``state_after``, ``stages`` (list of {stage, msg}), ``refused`` (why
+    nothing was run, or None), ``held`` (None, 'triage', 'deep_review' or
+    'processing'), ``hold_reason``, ``error`` and ``done`` (True when the
+    video was filed). Never raises."""
+    video_id = video_id_of(video)
+    result = _new_result(video_id)
+    _p, _refuse = _reporters(result, progress)
+
     try:
         why = where_refusal(video)
         if why:
             return _refuse(why)
 
-        from mousereach.config import require_processing_root
         why, cfg, full_cfg, single_machine = _machine_refusal()
         if why:
             return _refuse(why)
 
         from mousereach.watcher import singleton
-        try:
-            from mousereach.watcher.health import watcher_running
-            import os
-            pid = watcher_running()
-            if pid and pid != os.getpid():
-                return _refuse(
-                    "A watcher is already running on this machine; it does this video "
-                    "by itself. To have it done first, put its animal first on the Run "
-                    "Pipeline tab (\"Put first\").")
-        except Exception as e:
-            logger.debug(f"running-watcher check unavailable: {e}")
-        try:
-            left = singleton.stop_flag_left(require_processing_root() / "watcher_stop.flag")
-        except Exception:
-            left = None
-        if left:
-            return _refuse(singleton.stop_flag_message(*left))
+        why, lock = _take_run_lock()
+        if why:
+            return _refuse(why)
         global _run_lock
-        lock = None
-        try:
-            lock = singleton.acquire_watcher_lock()
-            if lock is None:
-                return _refuse("A watcher is already running on this machine (another "
-                               "login or window); it does this video by itself.")
-        except singleton.LockUnavailable as e:
-            logger.warning(f"Single-instance guard unavailable ({e}); continuing")
-            lock = None
         _run_lock = lock
 
         relay = _VideoLogRelay(video_id, _p)
@@ -646,7 +677,6 @@ def run_one_video(video, progress: Optional[Callable[[str, str], None]] = None) 
 
 def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
     """The run itself, under the watcher lock (run_one_video)."""
-    from mousereach.watcher.db import crystallized_refusal
     from mousereach.watcher.db_location import open_watcher_db_or_say_why
     from mousereach.watcher.orchestrator import ProcessingOrchestrator
 
@@ -669,6 +699,35 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
     if not _put_back_interrupted_work(orch):
         orch._score_waits = orch._restore_score_waits()
 
+    if _ready_to_run(video_id, orch, db, result, _p, _refuse) is not None:
+        return result
+
+    stalled = None
+    for _ in range(_MAX_STEPS if not result["error"] else 0):
+        row = db.get_video(video_id) or {}
+        state = row.get("state")
+        work_type = WORK_FOR_STATE.get(state)
+        if work_type is None:
+            break                      # filed, held, failed, or not work for this run
+        if orch._run_once_blocked(f"before its '{work_type}' step"):
+            result["error"] = (f"stopped before its '{work_type}' step: "
+                               f"{_blocked_says(orch)}")
+            break
+        _p(work_type, "running")
+        orch._dispatch_work({"type": work_type, "id": video_id, "data": row})
+        after = db.get_video(video_id) or {}
+        if after.get("state") == state:
+            stalled = (work_type, after)
+            break                      # held where it is, or did not move on
+    return _account(video_id, orch, db, result, _p, stalled)
+
+
+def _ready_to_run(video_id, orch, db, result, _p, _refuse) -> Optional[Dict]:
+    """What one video needs before its steps, always in the process that holds
+    the lock: a finished review taken back, the posed folder looked in, the
+    refusals of its row, a failed video's retries given back. None when its
+    steps may run; else the refused summary."""
+    from mousereach.watcher.db import crystallized_refusal
     # In a review queue: taken back by the watcher's own return scan if its
     # review is finished, refused with the scan's reason if not.
     why = _take_back_from_review(video_id, orch, db)
@@ -729,25 +788,12 @@ def _drive(video_id, video, cfg, result, _p, _refuse) -> Dict:
             else:
                 _p("reset", f"failed before ({row.get('error_message') or '?'}); retries "
                             f"given back, starts again at '{new_state}'")
+    return None
 
-    stalled = None
-    for _ in range(_MAX_STEPS if not result["error"] else 0):
-        row = db.get_video(video_id) or {}
-        state = row.get("state")
-        work_type = WORK_FOR_STATE.get(state)
-        if work_type is None:
-            break                      # filed, held, failed, or not work for this run
-        if orch._run_once_blocked(f"before its '{work_type}' step"):
-            result["error"] = (f"stopped before its '{work_type}' step: "
-                               f"{_blocked_says(orch)}")
-            break
-        _p(work_type, "running")
-        orch._dispatch_work({"type": work_type, "id": video_id, "data": row})
-        after = db.get_video(video_id) or {}
-        if after.get("state") == state:
-            stalled = (work_type, after)
-            break                      # held where it is, or did not move on
 
+def _account(video_id, orch, db, result, _p, stalled) -> Dict:
+    """Where the video ended up, written into its summary. ``stalled`` is
+    ``(work type, row)`` of a step that did not move it on, or None."""
     final = db.get_video(video_id) or {}
     state = final.get("state")
     result["state_after"] = state
@@ -834,10 +880,15 @@ def _posing_half(full_cfg):
     return DLCOrchestrator(pose_cfg, WatcherDB(Path(pose_cfg.db_path)))
 
 
-def _pose_on_this_machine(video_id: str, full_cfg, _p) -> Optional[str]:
+def _pose_on_this_machine(video_id: str, full_cfg, _p,
+                          put_back_first: bool = True) -> Optional[str]:
     """Pose ``video_id`` with the posing half if it has no pose yet. None when
     the processing half can go on (posed and handed on now, or the posing half
-    has nothing to do for it); else why not (nothing more was run)."""
+    has nothing to do for it); else why not (nothing more was run).
+
+    ``put_back_first`` False while a lane is working: the posing half's put-back
+    also sets local copies of finished videos aside, and must not look at the
+    processing folder while another process is filing from it."""
     try:
         orch = _posing_half(full_cfg)
     except Exception as e:
@@ -846,7 +897,8 @@ def _pose_on_this_machine(video_id: str, full_cfg, _p) -> Optional[str]:
     # A pose an interrupted run left 'dlc_running' is put back first, by the
     # posing half's own start-up put-back, which stops a leftover pose worker
     # before it requeues the video (module docstring).
-    put_back = _put_back_interrupted_work(orch)
+    put_back = (_put_back_interrupted_work(orch) if put_back_first
+                else _run_lock is not None)      # done earlier in this run
     row = db.get_video(video_id)
     if row is None:
         # Not known yet: the posing half's own scan registers new videos in the
@@ -983,13 +1035,338 @@ def cut_recording(video, progress: Optional[Callable[[str, str], None]] = None) 
     return out
 
 
-def run_chosen_videos(videos, progress: Optional[Callable[[str, str], None]] = None) -> list:
+# ---------------------------------------------------------------------------
+# SEVERAL CHOSEN VIDEOS IN PIPELINE LANES (watcher/lanes.py).
+#
+# WHY: a chosen list ran one video after another while the machine's other
+# cores waited. The lanes are the watcher's own (ProcessingOrchestrator._lane_
+# pool, _lane_submit, _lane_event: notes, attention lists, a lane that dies or
+# cannot start). This process keeps what lanes.py leaves with the watcher: the
+# lock, every refusal, the take-back of a finished review, the pose and the
+# intake; only 'pipeline' and 'archive' steps of the chosen videos go to a lane.
+# Nothing is ever picked from the watcher's queue, so nothing else can run.
+# ---------------------------------------------------------------------------
+
+def lanes_setting() -> int:
+    """watcher.pipeline_lanes of this machine: what a run of chosen videos
+    uses unless told otherwise. 1 when the settings cannot be read, and with
+    "auto" (which is the watcher's own control of its drain: a run by hand
+    takes more than one only when a number says so)."""
+    try:
+        from mousereach.config import WatcherConfig, pipeline_lanes_from
+        lanes = pipeline_lanes_from(getattr(WatcherConfig.load(), "pipeline_lanes", 1),
+                                    warn=False)
+        return 1 if lanes == "auto" else lanes
+    except Exception:
+        return 1
+
+
+class _LaneLogRelay(logging.Handler):
+    """_VideoLogRelay for several videos at once. It sits on the root logger:
+    that is where a lane's log records are handed to (lanes.LanePool), as
+    well as where this process's own arrive."""
+
+    def __init__(self, reporters: Dict[str, Callable]):
+        super().__init__(level=logging.INFO)
+        # A whole id: the run number must not match the start of a longer one.
+        self._who = [(re.compile(re.escape(vid) + r"(?!\d)"), say)
+                     for vid, say in reporters.items()]
+
+    def emit(self, record):
+        try:
+            msg = record.getMessage()
+            for pattern, say in self._who:
+                if pattern.search(msg):
+                    say("watcher", msg)
+        except Exception:
+            pass
+
+
+class _Interrupt:
+    """Ctrl+C during a run in lanes: the first one stops new steps and lets the
+    ones in hand finish (a lane ignores Ctrl+C, as under the watcher), a second
+    one ends them. Only a main thread can take the signal; a window's run is
+    on another thread and has no Ctrl+C."""
+
+    def __init__(self):
+        self.asked = False
+        self._was = None
+
+    def __enter__(self):
+        if threading.current_thread() is threading.main_thread():
+            self._was = signal.signal(signal.SIGINT, self._handle)
+        return self
+
+    def __exit__(self, *exc):
+        if self._was is not None:
+            signal.signal(signal.SIGINT, self._was)
+
+    def _handle(self, signum, frame):
+        if self.asked:
+            raise KeyboardInterrupt
+        self.asked = True
+        print("Ctrl+C: no new step is started; the steps in hand are finished first. "
+              "Ctrl+C again ends them (their videos are put back).", flush=True)
+
+
+def _run_in_lanes(videos, n_lanes: int, progress) -> list:
+    """Run ``videos`` (at least two different ones) with up to ``n_lanes`` of
+    them in a pipeline lane at once. One run_one_video summary per video, in
+    the order chosen; a video named twice is run once."""
+    items, seen = [], set()
+    for video in videos:
+        video_id = video_id_of(video)
+        result = _new_result(video_id)
+
+        def say(stage, msg, video_id=video_id):
+            if progress:
+                progress(f"{video_id} {stage}", msg)    # several run at once
+
+        _p, _refuse = _reporters(result, say)
+        why = where_refusal(video)
+        if why:
+            _refuse(why)
+        elif video_id.lower() in seen:
+            _p("chosen", "named more than once; it is run once")
+            continue
+        else:
+            seen.add(video_id.lower())
+        items.append({"id": video_id, "video": video, "result": result,
+                      "p": _p, "refuse": _refuse, "steps": 0, "state": None})
+    todo = [it for it in items if not it["result"]["refused"]]
+    results = [it["result"] for it in items]
+    if not todo:
+        return results
+
+    def refuse_all(why):
+        for it in todo:
+            it["refuse"](why)
+        return results
+
+    global _run_lock
+    try:
+        why, cfg, full_cfg, single_machine = _machine_refusal()
+        if why:
+            return refuse_all(why)
+        from mousereach.watcher import singleton
+        why, lock = _take_run_lock()
+        if why:
+            return refuse_all(why)
+        _run_lock = lock
+        # The lanes hand their log records to the root logger's handlers as
+        # they are when the lanes start, so the relay goes on first.
+        relay = _LaneLogRelay({it["id"]: it["p"] for it in todo})
+        root_logger = logging.getLogger()
+        package_logger = logging.getLogger("mousereach")
+        old_levels = root_logger.level, package_logger.level
+        root_logger.addHandler(relay)
+        for each in (root_logger, package_logger):
+            if each.getEffectiveLevel() > logging.INFO:
+                each.setLevel(logging.INFO)
+        try:
+            why = _database_refusal(lock)
+            if why:
+                return refuse_all(why)
+            _drive_in_lanes(todo, cfg, full_cfg, single_machine, n_lanes)
+        finally:
+            root_logger.setLevel(old_levels[0])
+            package_logger.setLevel(old_levels[1])
+            root_logger.removeHandler(relay)
+            _run_lock = None
+            singleton.release_watcher_lock(lock)
+    except Exception as e:
+        logger.exception("run of chosen videos in lanes failed")
+        for it in todo:
+            r = it["result"]
+            if not (r["done"] or r["held"] or r["refused"] or r["error"]):
+                r["error"] = f"the run stopped ({e})"
+                it["p"]("error", r["error"])
+    return results
+
+
+def _drive_in_lanes(todo, cfg, full_cfg, single_machine, n_lanes: int) -> None:
+    """The laned run, under the watcher lock (_run_in_lanes)."""
+    from mousereach.watcher import lanes, singleton
+    from mousereach.watcher.db_location import open_watcher_db_or_say_why
+    from mousereach.watcher.orchestrator import ProcessingOrchestrator
+    from mousereach.config import require_processing_root
+
+    db, _reason, says = open_watcher_db_or_say_why()
+    if db is None:
+        for it in todo:
+            it["refuse"](f"The video was not run: {says}")
+        return
+    cfg = copy.copy(cfg)
+    cfg.pipeline_lanes = min(n_lanes, len(todo))
+    orch = ProcessingOrchestrator(cfg, db)
+    # A run by hand writes no node status (run_one_video writes none either):
+    # it would be left saying "working" after the run had ended.
+    orch._report_node_status = lambda *a, **k: None
+    if orch._run_once_blocked("before starting"):
+        for it in todo:
+            it["refuse"](f"The video was not run: {_blocked_says(orch)}.")
+        return
+    if not _put_back_interrupted_work(orch):
+        orch._score_waits = orch._restore_score_waits()
+
+    pool = None
+    waiting = deque(todo)        # not looked at yet
+    started = deque()            # ready, their next step not yet started
+    in_lane: Dict[str, dict] = {}
+    stop_at = None
+
+    with _Interrupt() as interrupt:
+        def blocked(when):
+            if interrupt.asked:
+                return "Ctrl+C was pressed"
+            return _blocked_says(orch) if orch._run_once_blocked(when) else None
+
+        def lost(it, why):
+            """Ended without the usual account: the step itself did not end."""
+            state = (db.get_video(it["id"]) or {}).get("state")
+            it["result"].update(state_after=state, error=why)
+            it["p"]("failed", why)
+
+        def look_at(it):
+            """A chosen video's turn: everything before its first step."""
+            try:
+                left = singleton.stop_flag_left(require_processing_root() / "watcher_stop.flag")
+            except Exception:
+                left = None
+            if left:
+                it["refuse"](singleton.stop_flag_message(*left))
+                return
+            why = blocked("before starting")
+            if why:
+                it["refuse"](f"The video was not run: {why}.")
+                return
+            if single_machine and not queue_holding(it["id"]):
+                why = _pose_on_this_machine(it["id"], full_cfg, it["p"],
+                                            put_back_first=not in_lane)
+                if why:
+                    it["refuse"](why)
+                    return
+            if _ready_to_run(it["id"], orch, db, it["result"], it["p"], it["refuse"]) is None:
+                started.append(it)
+
+        def end(it, stalled=None):
+            _account(it["id"], orch, db, it["result"], it["p"], stalled)
+
+        def step(it):
+            """Start the next step of a video, as run_one_video's loop does:
+            in a lane if it may run there, else here."""
+            row = db.get_video(it["id"]) or {}
+            state = row.get("state")
+            work_type = WORK_FOR_STATE.get(state)
+            if work_type is None or it["steps"] >= _MAX_STEPS or it["result"]["error"]:
+                return end(it)
+            why = blocked(f"before its '{work_type}' step")
+            if why:
+                it["result"]["error"] = f"stopped before its '{work_type}' step: {why}"
+                return end(it)
+            it["steps"] += 1
+            it["state"] = state
+            it["p"](work_type, "running")
+            work = {"type": work_type, "id": it["id"], "data": row}
+            if work_type in lanes.LANE_WORK_TYPES and orch._pipeline_lanes() > 1:
+                orch._start_picked_item(work)
+                if orch._lane_submit(pool, work):
+                    in_lane[it["id"]] = it
+                    return
+            orch._dispatch_work(work)
+            moved_on(it, work_type)
+
+        def moved_on(it, work_type):
+            after = db.get_video(it["id"]) or {}
+            if after.get("state") == it["state"]:
+                end(it, (work_type, after))
+            else:
+                started.appendleft(it)    # finish a video before the next one
+
+        def take(events):
+            for event in events:
+                res = orch._lane_event(event)
+                it = in_lane.pop(res["work"].get("id"), None)
+                if it is None:
+                    continue
+                if not res["counted"]:
+                    started.appendleft(it)          # not started: it runs here
+                    it["steps"] -= 1
+                elif event.get("kind") == "crashed":
+                    how = ("was ended because it was still busy long after the stop"
+                           if event.get("after_stop") else
+                           f"ended unexpectedly (exit code {event.get('exitcode')})")
+                    lost(it, f"the pipeline lane doing its '{res['work']['type']}' step "
+                             f"{how}; the video was put back to be done again. Run it "
+                             f"here again")
+                elif res["error"]:
+                    lost(it, res["error"].strip().splitlines()[0])
+                else:
+                    moved_on(it, res["work"]["type"])
+
+        try:
+            pool = orch._lane_pool()
+            while waiting or started or in_lane:
+                if pool.busy():
+                    take(pool.poll(0.0))
+                free = orch._pipeline_lanes() <= 1 or pool.free_lanes()
+                if free and (started or waiting):
+                    act, queue = (step, started) if started else (look_at, waiting)
+                    it = queue.popleft()
+                    try:
+                        act(it)
+                    except Exception as e:
+                        logger.exception("chosen video %s", it["id"])
+                        lost(it, str(e))
+                    continue
+                if not in_lane:
+                    continue
+                if interrupt.asked or orch._stop_requested():
+                    # As the watcher's drain: items in hand are waited for, but
+                    # not for ever (lanes.STOP_WAIT_S says why).
+                    stop_at = stop_at or time.monotonic()
+                    if time.monotonic() - stop_at >= lanes.STOP_WAIT_S:
+                        pool.end_after_stop()
+                take(pool.poll(lanes.POLL_S))
+        finally:
+            if pool is not None:
+                if pool.busy():          # left only by an error or a second Ctrl+C
+                    pool.end_after_stop()
+                    while pool.busy():
+                        take(pool.poll(lanes.POLL_S))
+                pool.shutdown()
+
+
+def run_chosen_videos(videos, progress: Optional[Callable[[str, str], None]] = None,
+                      lanes: Optional[int] = None) -> list:
     """Run each chosen file through the watcher's own steps: a recording in the
     intake folder is cut first (single machine) and each of its videos run;
     every other file goes to run_one_video. Returns one run_one_video summary
     per video (a refused recording gives one summary carrying the refusal).
-    The Run Pipeline tab's "Run chosen videos..." calls this."""
+    The Run Pipeline tab's "Run chosen videos..." calls this.
+
+    ``lanes``: how many videos may be in the pipeline at once (None: the
+    watcher.pipeline_lanes setting). With 1, or a single video to run, they
+    run one after another in this process."""
+    from mousereach.config import pipeline_lanes_from
+    n_lanes = lanes_setting() if lanes is None else pipeline_lanes_from(lanes)
     results = []
+    if n_lanes > 1:
+        # Recordings are cut first, one at a time; their videos join the list.
+        chosen = []
+        for v in videos:
+            if not is_recording(v):
+                chosen.append(v)
+                continue
+            cut = cut_recording(v, progress)
+            if cut["refused"]:
+                results.append({"video": Path(str(v)).name, "refused": cut["refused"],
+                                "stages": [], "held": None, "error": None, "done": False})
+            else:
+                chosen.extend(cut["children"])
+        if len({video_id_of(v).lower() for v in chosen}) > 1:
+            return results + _run_in_lanes(chosen, n_lanes, progress)
+        videos = chosen
     for v in videos:
         if is_recording(v):
             cut = cut_recording(v, progress)
@@ -1020,17 +1397,40 @@ def main(argv=None) -> int:
                      "finished is taken back and run. Not run (the reason is printed): a "
                      "filed video (filed is final), a video whose review is not finished, "
                      "a crystallized one, or anything while a watcher runs on this "
-                     "machine. Everything waiting: mousereach-watch --once."))
+                     "machine. Only the chosen videos are run: nothing else waiting is "
+                     "touched. Everything waiting: mousereach-watch --once."))
     ap.add_argument("videos", nargs="+", help="video files (or video names)")
+    ap.add_argument("--lanes", type=_lanes_argument, metavar="N",
+                    help=(f"how many of the chosen videos are in the pipeline and filing "
+                          f"steps at once, 1 to {MAX_PIPELINE_LANES}, each in its own "
+                          f"process (default: the watcher.pipeline_lanes setting, here "
+                          f"{lanes_setting()}). 1, or one video: one after another. Taking "
+                          f"back reviews, posing and taking in stay one at a time. "
+                          f"Ctrl+C: the steps in hand finish, nothing new starts. "
+                          f"Example: mousereach-run-videos --lanes 4 A.mp4 B.mp4 C.mp4"))
     args = ap.parse_args(argv)
     bad = 0
-    for r in run_chosen_videos(args.videos,
+    for r in run_chosen_videos(args.videos, lanes=args.lanes,
                                progress=lambda st, msg: print(f"  {st}: {_ascii(msg)}")):
         line = chosen_summary_line(r)
         print(_ascii(line))
         if not (r.get("done") or r.get("held")):
             bad += 1
     return 1 if bad else 0
+
+
+def _lanes_argument(text: str) -> int:
+    """--lanes: a whole number within watcher.pipeline_lanes' own bounds. A
+    number typed now is refused rather than read as something else."""
+    import argparse
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= MAX_PIPELINE_LANES:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a whole number from 1 to {MAX_PIPELINE_LANES}")
+    return n
 
 
 def chosen_summary_line(r: dict) -> str:
@@ -1072,5 +1472,5 @@ def _ascii(text) -> str:
 
 
 __all__ = ["run_one_video", "run_chosen_videos", "chosen_summary_line", "cut_recording", "is_recording",
-           "where_refusal", "state_refusal", "queue_holding",
+           "where_refusal", "state_refusal", "queue_holding", "lanes_setting",
            "video_id_of", "WORK_FOR_STATE"]

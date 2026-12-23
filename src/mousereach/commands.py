@@ -74,6 +74,8 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
     # Video prep
     "mousereach-crop": ("Video prep (step 0)",
                         "Cut multi-animal recordings into single-animal videos"),
+    "mousereach-fix-recording-size": ("Video prep (step 0)",
+                                      "Bring shrunk recordings back to the right size"),
     "mousereach-crop-window": ("Video prep (step 0)",
                                "Crop Videos in a window of its own"),
     "mousereach-convert": ("Video prep (step 0)", "Convert MKV videos to MP4"),
@@ -144,9 +146,15 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
     "mousereach-phone-triage": ("Review",
                                 "Phone-shaped triage window, for use from a phone over "
                                 "Remote Desktop"),
+    "mousereach-phone-reseg": ("Review",
+                               "Phone-shaped re-segmentation window: set a video's "
+                               "boundaries from a phone over Remote Desktop"),
     "mousereach-fix-segmentation": ("Review",
                                     "Re-segmentation window: set or confirm a video's "
                                     "segment cuts"),
+    "mousereach-save-from-table": ("Review",
+                                   "Save segment cuts or triage answers for many videos "
+                                   "from a CSV table, as the review windows save them"),
     "mousereach-review-release": ("Review",
                                   "List the re-segmentation queue by how finished each video "
                                   "is; --clear releases the finished ones"),
@@ -224,6 +232,9 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
                                            "Run triage-queue videos again from the "
                                            "segmentation step, or through the added "
                                            "outcome and reach steps only"),
+    "mousereach-convert-checker-answers": ("Review",
+                                           "Turn checker answers written the old way into triage answers "
+                                           "decided by the checkers"),
     "mousereach-repose-videos": ("Watcher and pipeline runs",
                                  "Send named videos back to a GPU machine for a new pose"),
     "mousereach-send-recordings": ("Watcher and pipeline runs",
@@ -250,6 +261,9 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
                                        "dashboard reads"),
     "mousereach-version-index-status": ("Versions and checks",
                                         "Show what the per-video version index holds"),
+    "mousereach-dashboard-recount": ("Versions and checks",
+                                     "Count where the videos are and save the count the "
+                                     "dashboard opens with (no window)"),
     "mousereach-backfill-manifest-versions": ("Versions and checks",
                                               "Fill in step versions a processing manifest "
                                               "never recorded"),

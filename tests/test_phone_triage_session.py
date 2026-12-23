@@ -54,7 +54,7 @@ def test_the_page_asks_the_triaged_pellets_in_order(queue):
     # opened a little before it.
     assert st["suggested_reach"] == {"start": 100, "end": 112, "reach_id": 2}
     assert st["default_reach"] == 1 and st["reaches"][1]["likely"]
-    assert st["opening_frame"] == 75
+    assert st["opening_frame"] == 98      # 2 before the reach
     assert st["outcome_choices"] == ["untouched", "displaced_sa", "displaced_outside",
                                      "retrieved", "abnormal"]
     s.answer(1, "retrieved", {"index": 1}, None, "")

@@ -98,6 +98,8 @@ class WrapLabel(QLabel):
     def _apply_text(self):
         text = self._set_text
         if not text:
+            # Cleared text must leave the screen too, not only text().
+            super().setText("")
             return
         if self._selectable():
             super().setText(text)

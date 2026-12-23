@@ -193,23 +193,10 @@ class _BackfillWorker(QObject):
     done = Signal(dict)
 
 
-# The machine roles (watcher mode) whose dashboard counts the pipeline folders by
-# itself when it opens. A graphics-card PC (mode dlc_pc) shares one network
-# session between its watcher and everything else on it, and a walk of the
-# whole pipeline tree from there starves the watcher: it counts only when a
-# person presses "Count". An unknown role is treated as that one.
-AUTO_COUNT_ROLES = ("processing_server", "standalone")
-
-
-def auto_count_allowed() -> bool:
-    """True when this machine's role is one that counts the pipeline folders at
-    launch (the role is read the way the watcher reads it: WatcherConfig.load();
-    unset reads as a graphics-card PC, and so does anything that cannot be read)."""
-    try:
-        from mousereach.config import WatcherConfig
-        return WatcherConfig.load().mode in AUTO_COUNT_ROLES
-    except Exception:
-        return False
+# Which machines count the pipeline folders by themselves: defined with the
+# count (dashboard/summary.py), because the scheduled count asks the same
+# question without this window.
+from mousereach.dashboard.summary import AUTO_COUNT_ROLES, auto_count_allowed  # noqa: E402
 
 
 class _FolderScanWorker(QObject):
@@ -238,11 +225,13 @@ STAGE_INFO = {
     "deep_review":  ("Waiting for re-segmentation", "Held out -- segmentation failed or was escalated; needs its cuts fixed in the re-segmentation tools (Review Queues tab).", "act"),
     "failed":       ("Failed, needs a look",       "Processing errored out -- needs investigation. The 'Stopped: needs a person' tab shows why; Re-run there once the cause is fixed.", "bad"),
     "unresolvable": ("Stopped: no file here",      "This machine has no file for it -- usually another machine holds it, or a person set it aside on purpose. The 'Stopped: needs a person' tab shows the reason.", "act"),
+    "unresolvable_decided": ("Decided: nothing to do", "A row for a video that does not exist or is filed under another name (a name typo, an empty camera position, a duplicate). A person decided it is settled; the reason says why. mousereach-watch-unresolvable --undecide takes the decision back.", "done"),
     "parked_repose_stopped": ("Stopped: re-pose unfinished", "Its bundle was taken out of its review queue for a new pose, but the re-pose run stopped part way. Run mousereach-repose-videos again for it.", "bad"),
     # Folder-scan stages (video's stage = which pipeline folder it sits in)
     "raw_collage":  ("Raw collage, needs cropping", "An 8-camera collage in the intake folder -- not yet cropped into single-mouse videos.", "wait"),
     "cropped":      ("Cropped, waiting for DLC",   "Cropped to a single-mouse video, waiting for DLC (DeepLabCut).", "wait"),
     "parked_for_repose": ("Parked, waiting for a new pose", "Taken out of its review queue to be posed again (mousereach-repose-videos); it sits in Processing/Repose_Queue/_parked/ until a GPU machine has posed it, then it is analyzed again.", "wait"),
+    "set_aside_unusable": ("Decided: not usable", "A person decided this video cannot be used and set it aside for good, with the reason written down (mousereach-recording-issue --list shows it). Nothing is left to do.", "done"),
     "analyzed":     ("Final output (done)",         "Fully processed -- DLC + all 4 MouseReach algorithms + saved to mousedb. This is the final data output.", "done"),
 }
 
@@ -279,6 +268,8 @@ STAGE_FILTERS = [
     ("Failed", {"failed"}),
     ("Stopped: no file on this machine", {"unresolvable", "parked_repose_stopped"}),
     ("Quarantined", {"quarantined"}),
+    ("Decided: not usable", {"set_aside_unusable"}),
+    ("Decided: nothing to do (no such video)", {"unresolvable_decided"}),
 ]
 _STAGE_FILTER_MAP = dict(STAGE_FILTERS)
 
@@ -1793,8 +1784,9 @@ class PipelineDashboard(QWidget):
         import_btn.clicked.connect(self._import_archive)
         btn_layout.addWidget(import_btn)
 
-        setup_btn = QPushButton("Change folders")
-        setup_btn.setToolTip("Set or change where the pipeline lives and looks for files.")
+        setup_btn = QPushButton("Set up this computer")
+        setup_btn.setToolTip("What this computer does, how much of it MouseReach "
+                             "may use, and where the folders are.")
         setup_btn.clicked.connect(self._open_setup)
         btn_layout.addWidget(setup_btn)
 
@@ -1809,6 +1801,14 @@ class PipelineDashboard(QWidget):
         )
         retire_btn.clicked.connect(self._retire_completed_collages)
         btn_layout.addWidget(retire_btn)
+
+        redo_btn = QPushButton("Redo a recording...")
+        redo_btn.setToolTip(
+            "For a recording file that was replaced: delete what is on record "
+            "about it, so it is taken up as new. No video or result file is "
+            "touched. Shows a preview and asks first.")
+        redo_btn.clicked.connect(self._open_redo_recording)
+        btn_layout.addWidget(redo_btn)
 
         # Short label, full sentence in the tooltip: this button's text alone
         # set the minimum width of the whole window's panel area.
@@ -1991,6 +1991,8 @@ class PipelineDashboard(QWidget):
             "in the reason, then press Re-run. 'unresolvable': this computer has no "
             "file for it, usually because another computer holds it or a person set "
             "it aside on purpose; Re-run takes it back only when its file is here. "
+            "Rows a person decided are settled (mousereach-watch-unresolvable "
+            "--decide) are not listed here: nothing is left to do on them. "
             "Other computers' failed videos are counted in the \"Needs your attention\" "
             "section of this dashboard.",
             "Stopped: needs a person"))
@@ -2041,6 +2043,11 @@ class PipelineDashboard(QWidget):
                 table.setRowCount(0)
             return
         self._stopped_rows = rows
+        # The table is "needs a person": rows a person decided are settled
+        # are counted in the note below, not listed (stopped.decide).
+        from mousereach.watcher.stopped import waiting
+        n_decided = len(rows) - len(waiting(rows))
+        rows = waiting(rows)
         if table is not None:
             table.setColumnCount(4)
             table.setRowCount(len(rows))
@@ -2055,8 +2062,12 @@ class PipelineDashboard(QWidget):
                     table.setItem(i, j, item)
         if note is not None:
             n_failed = sum(1 for r in rows if r["state"] == "failed")
-            note.setText(f"{len(rows)} stopped video(s), {n_failed} failed."
-                         if rows else "No stopped videos on this computer.")
+            text = (f"{len(rows)} stopped video(s), {n_failed} failed."
+                    if rows else "No stopped videos on this computer.")
+            if n_decided:
+                text += (f" {n_decided} more row(s) were decided by a person and need "
+                         f"nothing (mousereach-watch-unresolvable --list shows them).")
+            note.setText(text)
         update = getattr(self, "_update_overview_table", None)
         if update is not None and hasattr(self, "overview_table"):
             try:
@@ -2562,6 +2573,13 @@ class PipelineDashboard(QWidget):
                   f"The backup watcher will copy them on its next cycle.")
         self._refresh_data()
 
+    def _open_redo_recording(self):
+        """Forget replaced recordings (dashboard/redo_recording.py)."""
+        from mousereach.dashboard.redo_recording import RedoRecordingDialog
+        self._redo_dialog = RedoRecordingDialog(self, on_forgotten=self._refresh_data)
+        self._redo_dialog.setModal(True)
+        self._redo_dialog.show()
+
     def _import_archive(self):
         """Register every archived video into the tracking DB (background) so the
         dashboard shows the full corpus + reprocess reaches it. Idempotent."""
@@ -2604,13 +2622,10 @@ class PipelineDashboard(QWidget):
         self._refresh_data()
 
     def _open_setup(self):
-        """Open the folder-setup form (also available as the Setup tab) so paths
-        can be set/changed right from the dashboard."""
+        """Open "Set up this computer" from the dashboard."""
         try:
-            from mousereach.setup.setup_widget import SetupWidget
-            self._setup_window = SetupWidget(self.viewer)  # keep a ref so it isn't GC'd
-            self._setup_window.setWindowTitle("MouseReach -- Folders / Setup")
-            self._setup_window.resize(600, 380)
+            from mousereach.setup.setup_widget import SetupWindow
+            self._setup_window = SetupWindow(self, self.viewer)  # keep a ref
             self._setup_window.show()
         except Exception as e:
             show_error(f"Could not open Setup: {e}")
