@@ -214,3 +214,98 @@ def test_the_window_action(tmp_path, quiet):
     app.processEvents()
     assert "1 video(s) saved" in d.out.toPlainText()
     assert (queue(tmp_path) / A / (A + "_deep_review_cleared.json")).exists()
+
+
+# ------------------------------------------------------------ triage answers
+
+HEAD = "video,segment,outcome,reach_start,reach_end,notes\n"
+
+
+@pytest.fixture
+def triage(tmp_path, monkeypatch, quiet):
+    """An invented video in a triage queue; lasting copies and index in temp."""
+    from checker_answers_support import S, make_video
+    from mousereach.review import causal_review_io as io
+    records = tmp_path / "records"
+    monkeypatch.setattr(io, "_default_index_dir", lambda: records)
+    monkeypatch.setattr(io, "durable_review_dir", lambda: records / "reviews")
+    monkeypatch.setattr(io, "datetime", fx.FrozenClock)
+    return S, make_video(tmp_path / "triage" / S)
+
+
+def answers(path, rows):
+    path.write_text(HEAD + "".join(",".join(map(str, r)) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def save_t(root, t, **kw):
+    kw.setdefault("answered_by", "person-a")
+    return sft.save_triage_from_table(t, queue_dir=root / "triage", **kw)
+
+
+def test_a_triage_table_save_is_the_windows_save(tmp_path, triage, monkeypatch):
+    from checker_answers_support import make_video
+    from mousereach.review import causal_review_io as io
+    from mousereach.review import triage_answers as ta
+    stem, bundle_dir = triage
+    [r] = save_t(tmp_path, answers(tmp_path / "a.csv", [(stem, 2, "retrieved", 2000, 2015, "")]))
+    assert r.status == sft.SAVED and not r.refused_segments, r.message
+
+    other = tmp_path / "other"
+    monkeypatch.setattr(io, "_default_index_dir", lambda: other)
+    monkeypatch.setattr(io, "durable_review_dir", lambda: other / "reviews")
+    person = make_video(tmp_path / "window" / stem)
+    algo = ta.load_algo_files(person, stem)
+    segs, _ = ta.build_segment_list(algo["segments"], algo["reaches"], algo["outcomes"],
+                                    algo["assignments"])
+    pick = dict(ta.reach_choices(segs[1], None).ordered[0])
+    kind, _cands = ta.segment_triage(segs[1], None)
+    record = ta.triage_record(segs[1], kind, outcome_text="retrieved", reach_pick=pick,
+                              abnormal_ranges=[], notes="",
+                              bounds={"start": pick["start"], "end": pick["end"]})
+    records = ta.restore_saved_review(stem, [person], segs, algo["segments"]).records
+    records[2] = record
+    ta.write_review(stem, person, person, segs, records, segments_data=algo["segments"],
+                    in_queue_bundle=True, reviewer="person-a")
+
+    def review(folder):
+        import json
+        return json.loads((folder / (stem + "_causal_review.json")).read_text(encoding="utf-8"))
+    assert review(bundle_dir) == review(person)
+
+
+def test_triage_dry_run_refusals_and_replace_own(tmp_path, triage):
+    stem, bundle_dir = triage
+    t = answers(tmp_path / "a.csv", [(stem, 2, "retrieved", 2000, 2015, ""),
+                                     (stem, 3, "untouched", "", "", ""),
+                                     (stem, 4, "displaced_sa", 1, 2, ""),
+                                     (B, 1, "untouched", "", "", ""),
+                                     (C, "x", "untouched", "", "", "")])
+    before = hashes(tmp_path)
+    got = save_t(tmp_path, t, dry_run=True)
+    assert [r.status for r in got] == [sft.WOULD_SAVE, sft.REFUSED, sft.REFUSED]
+    assert got[0].refused_segments == 1 and len(got[0].lines) == 3
+    assert "not in the triage queue" in got[1].message and "row 6" in got[2].message
+    assert hashes(tmp_path) == before
+
+    save_t(tmp_path, t, videos=[stem])
+    again = answers(tmp_path / "b.csv", [(stem, 2, "displaced_sa", 2300, 2310, "")])
+    before = hashes(tmp_path)
+    for kw in ({}, {"answered_by": "person-z", "replace_own": True}):
+        [r] = save_t(tmp_path, again, **kw)
+        assert r.refused and "person" in r.lines[0]
+    assert hashes(tmp_path) == before
+    [r] = save_t(tmp_path, again, replace_own=True)
+    assert r.status == sft.SAVED and not r.refused_segments, r.message
+
+
+def test_the_triage_command(tmp_path, triage, capsys):
+    stem, _ = triage
+    t = answers(tmp_path / "a.csv", [(stem, 3, "untouched", "", "", "")])
+    assert sft.main(["triage", str(t), "--queue-dir", str(tmp_path / "triage"),
+                     "--answered-by", "x"]) == 0
+    assert "1 video(s) saved" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as stop:
+        sft.main(["triage", "--help"])
+    assert stop.value.code == 0
+    assert "video,segment,outcome" in capsys.readouterr().out

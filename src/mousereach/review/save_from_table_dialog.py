@@ -163,6 +163,16 @@ class SaveFromTableDialog(QDialog):
             super().reject()
 
 
+def triage_dialog(parent=None, on_saved=None) -> SaveFromTableDialog:
+    return SaveFromTableDialog(
+        "Save triage answers from a table", sft.save_triage_from_table,
+        "One row per segment: video, segment, outcome, reach_start, reach_end "
+        "(notes, segment_start, segment_end if wanted). Saved as the triage window "
+        "saves; a person's answer is never written over.",
+        "Also replace answers saved earlier under this same name",
+        parent=parent, on_saved=on_saved)
+
+
 def cuts_dialog(parent=None, on_saved=None) -> SaveFromTableDialog:
     return SaveFromTableDialog(
         "Save cuts from a table", sft.save_cuts_from_table,

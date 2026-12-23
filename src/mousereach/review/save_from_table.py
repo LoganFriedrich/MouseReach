@@ -1,13 +1,14 @@
-"""Save a person's review work for many videos from a table.
+"""Save review work (segment cuts, triage answers) for many videos from a table.
 
 WHY THIS EXISTS
 ---------------
-The segmentation fixer saves one video's cuts at a time. When the answers are
-already written down (a spreadsheet of boundary frames), typing them in one
-video at a time adds nothing and invites slips. This reads the table, checks
-each video, and saves it through the fixer's own save
-(hand_cuts.save_fixer_cuts), so a video saved here is the video the fixer would
-have saved: the same marks, the same archive, the same release rule.
+The review windows save one video at a time. When the answers are already
+written down (a spreadsheet of boundary frames, or of outcomes and reaches),
+typing them in one video at a time adds nothing and invites slips. This reads
+the table, checks each video, and saves it through the window's own save --
+cuts by the segmentation fixer's (hand_cuts.save_fixer_cuts), triage answers by
+the triage window's (triage_answers.save_answers) -- so a video saved here is
+the video the window would have saved.
 
 The command (``mousereach-save-from-table``) and the window action on the
 Review Queues tab (save_from_table_dialog.py) call the same functions here.
@@ -24,6 +25,16 @@ A CSV file (Excel: Save As "CSV"), one row per boundary::
 or one row per video, the video and then its 21 frames in order::
 
     video,frame1,frame2, ... ,frame21
+
+THE TRIAGE TABLE
+----------------
+One row per segment::
+
+    video,segment,outcome,reach_start,reach_end,notes,segment_start,segment_end
+
+``notes``, ``segment_start`` and ``segment_end`` may be left out; the last two
+(the segment's first and last frame) refuse the answer if the cuts have changed
+since it was given. An untouched pellet has no reach.
 
 One bad video is refused with its reason; the others are still saved.
 
@@ -59,6 +70,7 @@ class Result:
     status: str
     message: str = ""
     lines: List[str] = field(default_factory=list)   # per segment
+    refused_segments: int = 0    # segments not saved in a video that was not refused
 
     @property
     def refused(self) -> bool:
@@ -377,6 +389,144 @@ def save_cuts_from_table(table_path, answered_by: str, videos=None, dry_run: boo
     return results
 
 
+# ---------------------------------------------------------------- triage
+
+def read_triage_table(path) -> Dict[str, object]:
+    """``{video: [answer for triage_answers.save_answers, ...]}`` in the
+    table's order of videos. A video with a row that cannot be read maps to a
+    ``Refused`` instead."""
+    rows = read_rows(path)
+    if len(rows) < 2:
+        raise TableError("The table has no rows under its heading.")
+    head = [h.lower() for h in rows[0]]
+    if head[0] != "video" or not {"segment", "outcome", "reach_start", "reach_end"} <= set(head):
+        raise TableError("The columns must be video, segment, outcome, reach_start, "
+                         "reach_end (and, if wanted, notes, segment_start, segment_end).")
+    out: Dict[str, object] = {}
+    for line, row in enumerate(rows[1:], start=2):
+        cell = dict(zip(head, row))
+        video = clean_video_name(cell.get("video", ""))
+        if not video:
+            raise TableError("Row %d names no video." % line)
+        answers = out.setdefault(video, [])
+        if isinstance(answers, Refused):
+            continue
+        try:
+            answers.append(_triage_answer(cell))
+        except ValueError as e:
+            out[video] = Refused("row %d: %s" % (line, e))
+    return out
+
+
+def _frames(cell: dict, a: str, b: str):
+    """(first, last) from two cells, None when both are empty."""
+    if not (cell.get(a) or cell.get(b)):
+        return None
+    first, last = _whole(cell.get(a, "")), _whole(cell.get(b, ""))
+    if first is None or last is None or last < first:
+        raise ValueError("%s and %s must be two frame numbers in order, or both empty" % (a, b))
+    return (first, last)
+
+
+def _triage_answer(cell: dict) -> dict:
+    segment = _whole(cell.get("segment", ""))
+    if segment is None:
+        raise ValueError("segment must be a whole number")
+    outcome = cell.get("outcome", "").lower()
+    if not outcome:
+        raise ValueError("no outcome")
+    answer = {"segment_num": segment, "outcome": outcome,
+              "reach": _frames(cell, "reach_start", "reach_end"),
+              "notes": cell.get("notes", "")}
+    span = _frames(cell, "segment_start", "segment_end")
+    if span:
+        answer["frames"] = span
+    return answer
+
+
+def _answer_line(entry: dict) -> str:
+    reach = entry.get("reach")
+    return "segment %2d: %s%s" % (entry["segment_num"], entry["outcome"],
+                                  ", reach frames %d to %d" % tuple(reach) if reach else "")
+
+
+def _triage_one_video(bundle: Path, stem: str, answers: list, by: str,
+                      dry_run: bool, replace_own: bool) -> Result:
+    from . import triage_answers
+    if not bundle.is_dir():
+        raise Refused("not in the triage queue")
+    refusal = None if dry_run else hand_cuts_lock_refusal(stem)
+    if refusal:
+        raise Refused(refusal)
+    got = triage_answers.save_answers(stem, bundle, answers, answerer=by,
+                                      dry_run=dry_run, replace_own=replace_own)
+    if got["could_not_run"]:
+        raise Refused(got["could_not_run"])
+    lines = [_answer_line(e) for e in got["saved"]]
+    lines += [_answer_line(e) + " (already saved like this)" for e in got["unchanged"]]
+    lines += ["segment %s: REFUSED - %s" % (e["segment_num"], e["reason"]) for e in got["set_aside"]]
+    n_new, n_bad = len(got["saved"]), len(got["set_aside"])
+    message = "%d answer(s) %s" % (n_new, "to save" if dry_run else "saved")
+    if got["unchanged"]:
+        message += ", %d already as given" % len(got["unchanged"])
+    if n_bad:
+        message += ", %d refused" % n_bad
+    if got["problems"]:
+        message += ". " + " ".join(got["problems"])
+    if got["index_error"]:
+        message += ". The review index was not updated: %s" % got["index_error"]
+    if n_bad and not (n_new or got["unchanged"]):
+        return Result(stem, REFUSED, message, lines)
+    return Result(stem, WOULD_SAVE if dry_run else SAVED, message, lines, n_bad)
+
+
+def hand_cuts_lock_refusal(stem: str) -> Optional[str]:
+    """Why a video locked for a publication takes no answers, else None."""
+    from mousereach.pipeline.publication_lock import lock_refusal
+    return lock_refusal(stem, "saving answers")
+
+
+def default_triage_queue() -> Optional[Path]:
+    from mousereach.config import Paths
+    queue = getattr(Paths, "TRIAGE_REVIEW", None)
+    return Path(queue) if queue else None
+
+
+def save_triage_from_table(table_path, answered_by: str, videos=None, dry_run: bool = False,
+                           replace_own: bool = False, queue_dir=None,
+                           progress: Optional[Callable[[Result], None]] = None) -> List[Result]:
+    """Check, and unless ``dry_run`` save, the triage answers of each chosen
+    video of the table. One Result per video; a refused video or segment does
+    not stop the others."""
+    by = str(answered_by or "").strip()
+    if not by:
+        raise TableError("Say who these answers are from (the answered-by label).")
+    queue = Path(queue_dir) if queue_dir else default_triage_queue()
+    if queue is None or not queue.is_dir():
+        raise TableError("The triage queue folder was not found (%s)." % queue)
+    in_reseg = None if queue_dir else default_cuts_queue()
+    table = read_triage_table(table_path)
+    results = []
+    for stem in choose(table, videos):
+        try:
+            answers = table.get(stem)
+            if answers is None:
+                raise Refused("not in the table")
+            if isinstance(answers, Refused):
+                raise answers
+            if in_reseg is not None and (in_reseg / stem).is_dir():
+                raise Refused("it is waiting for re-segmentation; answer it after its cuts are set")
+            result = _triage_one_video(queue / stem, stem, answers, by, dry_run, replace_own)
+        except Refused as e:
+            result = Result(stem, REFUSED, str(e))
+        except Exception as e:       # one broken video must not stop the rest
+            result = Result(stem, REFUSED, "could not be saved: %s: %s" % (type(e).__name__, e))
+        results.append(result)
+        if progress:
+            progress(result)
+    return results
+
+
 # ---------------------------------------------------------------- report
 
 def report(results: List[Result], dry_run: bool) -> str:
@@ -385,11 +535,12 @@ def report(results: List[Result], dry_run: bool) -> str:
     out = []
     for r in results:
         out.append("%s: %s%s" % (r.video, r.status.upper(), " - " + r.message if r.message else ""))
-        if dry_run:
-            out += ["    " + line for line in r.lines]
+        out += ["    " + line for line in r.lines if dry_run or "REFUSED" in line]
     refused = sum(1 for r in results if r.refused)
-    out.append("%d video(s) %s, %d refused.%s"
+    segments = sum(r.refused_segments for r in results)
+    out.append("%d video(s) %s, %d refused.%s%s"
                % (len(results) - refused, "would be saved" if dry_run else "saved", refused,
+                  " %d segment(s) refused in the other videos." % segments if segments else "",
                   " Dry run: nothing was written." if dry_run else ""))
     return "\n".join(out)
 
@@ -427,6 +578,34 @@ example:
 """
 
 
+TRIAGE_HELP = """\
+Save triage answers for many videos from a table, as the triage window
+(mousereach-review-tool) saves them one video at a time.
+
+TABLE (CSV; in Excel use Save As "CSV"), one row per segment:
+    video,segment,outcome,reach_start,reach_end,notes,segment_start,segment_end
+    20250101_ABC0101_P1,3,retrieved,5012,5030,,,
+    20250101_ABC0101_P1,4,untouched,,,,,
+outcome: untouched, displaced_sa, displaced_outside, retrieved or abnormal.
+reach_start, reach_end: first and last frame of ONE detected reach of the
+segment; empty for untouched. notes, segment_start, segment_end may be left
+out; the last two refuse the answer if the segment's frames have changed.
+
+A segment is refused, with the reason, when a person has already answered or
+marked it, it is not open in triage, or its frames or reach do not fit the
+video's files. A video is refused when it is not in the triage queue, waits for
+re-segmentation, or a review window has it open. Everything else is still saved.
+Ranges of an abnormal event cannot be given here (use the window).
+
+SAVING CHANGES exactly what the triage window changes: the video's review file,
+its lasting copy and the review index. Nothing else is moved or removed.
+
+example:
+    mousereach-save-from-table triage answers.csv --answered-by "my name" --dry-run
+    mousereach-save-from-table triage answers.csv --answered-by "my name"
+"""
+
+
 def _common_arguments(p) -> None:
     p.add_argument("table", type=Path, help="the CSV table (see above)")
     p.add_argument("--answered-by", required=True, metavar="LABEL",
@@ -444,7 +623,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Save review work for many videos from a table, through the same "
                     "save the review windows use. The same action is on the Review "
                     "Queues tab.")
-    sub = ap.add_subparsers(dest="what", required=True, metavar="{cuts}")
+    sub = ap.add_subparsers(dest="what", required=True, metavar="{cuts,triage}")
     cuts = sub.add_parser("cuts", help="segment cuts (boundary frames)",
                           description=CUTS_HELP,
                           formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -455,6 +634,15 @@ def build_parser() -> argparse.ArgumentParser:
                            "the queue. Another person's are never replaced.")
     cuts.add_argument("--queue-dir", type=Path, default=None,
                       help="the queue folder (default: the re-segmentation queue)")
+    triage = sub.add_parser("triage", help="triage answers (outcome and causal reach)",
+                            description=TRIAGE_HELP,
+                            formatter_class=argparse.RawDescriptionHelpFormatter)
+    _common_arguments(triage)
+    triage.add_argument("--replace-own", action="store_true",
+                        help="also replace answers saved earlier under this same "
+                             "--answered-by label. Another person's are never replaced.")
+    triage.add_argument("--queue-dir", type=Path, default=None,
+                        help="the queue folder (default: the triage queue)")
     return ap
 
 
@@ -464,15 +652,16 @@ def main(argv=None) -> int:
     def say(text):
         print(str(text).encode("ascii", "replace").decode("ascii"))
 
+    save = save_cuts_from_table if args.what == "cuts" else save_triage_from_table
     try:
-        results = save_cuts_from_table(
+        results = save(
             args.table, args.answered_by, videos=args.video, dry_run=args.dry_run,
             replace_own=args.replace_own, queue_dir=args.queue_dir)
     except TableError as e:
         say(e)
         return 2
     say(report(results, args.dry_run))
-    return 1 if any(r.refused for r in results) else 0
+    return 1 if any(r.refused or r.refused_segments for r in results) else 0
 
 
 if __name__ == "__main__":

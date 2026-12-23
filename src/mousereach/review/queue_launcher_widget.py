@@ -81,6 +81,9 @@ or "Run chosen videos..." there (just the one you pick).
 * Open Triage Review -- per-segment questions (which reach, what outcome,
   bench-sheet disagreements). Resolving every flagged segment finishes the
   video; it goes back at the next pass (above).
+* Save answers from a table... -- the same save as Open Triage Review, for
+  many videos at once: choose the CSV table (video, segment, outcome, reach),
+  check it (nothing is written), then save the ticked videos.
 * Open Re-segmentation Review -- full-video walk for videos held for their
   cuts; its "Clear -> re-enter pipeline" button releases one, once its cuts
   were saved in Re-segmentation since it arrived.
@@ -144,6 +147,12 @@ Each tool opens in its own window and has its own ? guide.
         tbtn.setStyleSheet("background:#16405a; color:white; font-weight:bold;")
         tbtn.clicked.connect(self._open_triage)
         tl.addWidget(tbtn)
+        abtn = QPushButton("Save answers from a table...")
+        abtn.setToolTip(
+            "Save the triage answers of many videos from a CSV table, checked "
+            "first, through the same save as Triage Review.")
+        abtn.clicked.connect(self._save_triage_table)
+        tl.addWidget(abtn)
         root.addWidget(tri)
 
         # --- Deep review ---
@@ -487,6 +496,10 @@ Each tool opens in its own window and has its own ? guide.
             show_error(f"Could not open Re-segmentation: {e}")
             logger.exception("open re-segmentation failed")
         self._refresh_counts()
+
+    def _save_triage_table(self):
+        from mousereach.review.save_from_table_dialog import triage_dialog
+        triage_dialog(self, on_saved=self._refresh_counts).exec_()
 
     def _save_cuts_table(self):
         from mousereach.review.save_from_table_dialog import cuts_dialog

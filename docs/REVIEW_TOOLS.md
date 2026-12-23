@@ -1279,6 +1279,28 @@ Nothing routes videos here on the strength of `needs_human` alone. That routing 
 
 A video the tray-chain segmenter left to a person arrives with the cuts it placed (the guided walk's proposals) and a record of each (`boundary_decisions`): the question's tooltip says for each cut whether the segmenter decided it (and how) or left it to the person, a small line under the answer buttons says `The segmenter left this cut to you` where it did, the segment table (under **More**) marks the segments whose first cut it left to the person, and the full reason (the tooltip of the "Here because" line, and the **?** help) says how many cuts are marked, which pellets have no cut and that the tray stopped early (`review/resegmented.py: boundary_marks, boundary_note, segmenter_summary`). Every cut is still walked; the save refuses until each one is accepted, moved or removed.
 
+## Saving triage answers for many videos from a table
+
+For answers that are already written down: the Review Queues tab's **Save
+answers from a table...** button, or `mousereach-save-from-table triage`. Both
+call the same function, which saves each video through the triage window's own
+save (`triage_answers.save_answers`): the review file, its lasting copy, the
+index and the reach calls.
+
+The table is a CSV file with one row per segment and the columns `video`,
+`segment`, `outcome`, `reach_start`, `reach_end`, and if wanted `notes`,
+`segment_start`, `segment_end`. `outcome` is `untouched`, `displaced_sa`,
+`displaced_outside`, `retrieved` or `abnormal`; the reach is the first and last
+frame of one detected reach and is empty for `untouched`.
+
+Use it as for cuts below: check the table first (nothing is written), then save
+the ticked videos. A segment a person has already answered or marked, one that
+is not open, and one whose frames or reach do not fit the files is refused and
+says why; the rest of the video is saved. `--replace-own` also replaces answers
+saved earlier under the same name. Another person's answer is never replaced.
+
+---
+
 ## Saving cuts for many videos from a table
 
 For cuts that are already written down: the Review Queues tab's **Save cuts

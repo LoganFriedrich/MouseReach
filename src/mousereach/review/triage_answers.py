@@ -1336,13 +1336,14 @@ def _claim_holder(folder: Path, video_stem: str) -> Optional[str]:
     return None
 
 
-def persons_words(folder: Path, video_stem: str, spans) -> Tuple[Dict[int, str], set]:
+def persons_words(folder: Path, video_stem: str, spans,
+                  replaceable=(CHECKER_LABEL,)) -> Tuple[Dict[int, str], set]:
     """({segment number: what a person left on its frames}, {segment numbers
     with an open "are you sure?"}) from EVERY copy of the video's review.
     ``spans``: {segment number: (first, last frame)}. A record counts for each
     pellet its frames touch; one without frames for the pellet it numbers. An
-    answer under CHECKER_LABEL is not a person's. Raises when a copy cannot be
-    read."""
+    answer under a name in ``replaceable`` (CHECKER_LABEL unless the caller
+    says otherwise) is not counted. Raises when a copy cannot be read."""
     from .causal_review_io import (_span_of, is_answered, note_only,
                                    open_recheck, review_copies, review_dirs,
                                    segment_reviewer)
@@ -1361,7 +1362,7 @@ def persons_words(folder: Path, video_stem: str, spans) -> Tuple[Dict[int, str],
             elif note_only(rec):
                 what = "a person's note"
             elif (is_answered(rec) and isinstance(rec.get("human"), dict)
-                    and segment_reviewer(rec, doc)[0] != CHECKER_LABEL):
+                    and segment_reviewer(rec, doc)[0] not in replaceable):
                 what = "a person's answer"
             else:
                 continue
@@ -1385,7 +1386,8 @@ def _wanted_reach(answer) -> Optional[Tuple[int, int]]:
 
 def save_answers(video_stem: str, folder, answers, *, answerer: str,
                  dry_run: bool = False, algo: Optional[Dict[str, Any]] = None,
-                 video_path: Optional[Path] = None) -> Dict[str, Any]:
+                 video_path: Optional[Path] = None,
+                 replace_own: bool = False) -> Dict[str, Any]:
     """Save triage answers for chosen pellets of ONE video, by the triage
     window's own save, under the name ``answerer``.
 
@@ -1406,8 +1408,9 @@ def save_answers(video_stem: str, folder, answers, *, answerer: str,
     reach do not fit the files; a person's answer, note, mark, ground truth or
     open "are you sure?" is on it; the video's cuts are in doubt; it is not
     open and holds no earlier answer of the checkers; or the window would not
-    record the answer. An earlier answer under CHECKER_LABEL is replaced; the
-    same answer again changes nothing.
+    record the answer. An earlier answer under CHECKER_LABEL is replaced; with
+    ``replace_own`` so is an earlier answer under ``answerer`` itself. The same
+    answer again changes nothing.
 
     ``dry_run``: judge everything, write nothing. ``algo``: the four algorithm
     documents (load_algo_files) to judge against instead of those in
@@ -1426,7 +1429,7 @@ def save_answers(video_stem: str, folder, answers, *, answerer: str,
         raise ValueError("save_answers needs the name to put on the answers")
     try:
         _save_answers(out, video_stem, Path(folder), list(answers or []),
-                      str(answerer).strip(), dry_run, algo, video_path)
+                      str(answerer).strip(), dry_run, algo, video_path, replace_own)
     except Exception as err:
         logger.warning("%s: answers not saved: %s", video_stem, err,
                        exc_info=not isinstance(err, _CouldNotSave))
@@ -1456,7 +1459,7 @@ def _bundle_video(folder: Path, video_stem: str):
 
 
 def _save_answers(out, video_stem, folder, answers, answerer, dry_run, algo,
-                  video_path) -> None:
+                  video_path, replace_own=False) -> None:
     from . import causal_review_io as io
     from .triage_status import held_for_segmentation, triage_status
     if not folder.is_dir():
@@ -1513,7 +1516,8 @@ def _save_answers(out, video_stem, folder, answers, answerer, dry_run, algo,
     elif getattr(st, "reach_outside", None):
         cuts_in_doubt = "a person's answer names a reach outside its pellet on these cuts"
 
-    said, asked = persons_words(folder, video_stem, spans)
+    replaceable = {CHECKER_LABEL} | ({answerer} if replace_own else set())
+    said, asked = persons_words(folder, video_stem, spans, replaceable)
     candidates = [folder]
     if video_path and video_path.parent not in candidates:
         candidates.append(video_path.parent)
@@ -1541,7 +1545,7 @@ def _save_answers(out, video_stem, folder, answers, answerer, dry_run, algo,
         marked |= {k for r in algo["assignments"].get("reaches") or []
                    if r.get("segment_num") == n for k in _PERSON_MARKS if r.get(k)}
         earlier = records.get(n)
-        ours = bool(io.is_answered(earlier) and earlier.get("reviewer") == CHECKER_LABEL)
+        ours = bool(io.is_answered(earlier) and earlier.get("reviewer") in replaceable)
         if cuts_in_doubt:
             _aside(a, n, WHY_CUTS, cuts_in_doubt)
             continue
