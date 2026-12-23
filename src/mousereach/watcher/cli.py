@@ -3051,29 +3051,21 @@ def _forget_recordings_command(args) -> None:
         print(f"ERROR: could not read {args[i]}: {_ascii(e)}", file=sys.stderr)
         sys.exit(2)
 
-    from mousereach.watcher.coordination import PipelineCoordinator
-    from mousereach.watcher.db import WatcherDB
-    from mousereach.watcher.forget import default_marker_dirs, forget_recordings
+    from mousereach.watcher.forget import ForgetRefused, forget_by_name, report_lines
 
     dry_run = '--dry-run' in args
-    local_only = '--local-only' in args
     db_path = _resolve_db_path()
     if not db_path.exists():
         print(_no_db_yet(db_path), file=sys.stderr)
         sys.exit(1)
-    coordinator = None if local_only else PipelineCoordinator()
-    if coordinator is not None and (coordinator.db_path is None
-                                    or not Path(coordinator.db_path).exists()):
-        print("ERROR: the shared database cannot be reached; nothing changed.", file=sys.stderr)
+    try:
+        counts = forget_by_name(db_path, names, dry_run=dry_run,
+                                local_only='--local-only' in args)
+    except ForgetRefused as e:
+        print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
-    counts = forget_recordings(
-        WatcherDB(db_path), names, coordinator=coordinator,
-        marker_dirs=None if local_only else default_marker_dirs(),
-        dry_run=dry_run, local_only=local_only)
-    print(f"Recordings named: {len(names)}")
-    for label, n in counts.items():
-        print(f"  {label}: {n}")
-    print("DRY RUN -- nothing was written." if dry_run else "Deleted.")
+    for line in report_lines(len(names), counts, dry_run):
+        print(line)
 
 
 def main_unresolvable():
@@ -3119,15 +3111,21 @@ Handle DB rows whose video file this node cannot find anywhere.
               FILE: one recording file name per line. Deletes this machine's
               rows and the shared rows and claim markers for each recording
               and the videos cut from it, so it is taken up as new. No video
-              or result file is touched. Stop the watcher first.
+              or result file is touched. Stop the watcher first and delete
+              the files made from the recording; this command does neither.
+              --dry-run shows the counts and changes nothing. In a window:
+              Pipeline Dashboard > "Every video" > "Redo a recording...",
+              which shows the same preview and refuses while a watcher is
+              running on this computer. Example:
+                mousereach-watch-unresolvable --forget-recordings names.txt --dry-run
   --local-only  With --forget-recordings: this machine's rows only (use it
               once another machine has cleared the shared ones).
   --ids FILE  With --decide/--undecide/--recut: a text file, one video id
               (for --recut: one recording file name) per line.
   --reason T  With --decide: why, in one sentence (kept on the row).
   --by WHO    With --decide: who decided (default: this login).
-  --dry-run   With --sweep/--retry/--decide/--undecide/--recut: show what
-              would change, change nothing.
+  --dry-run   With --sweep/--retry/--decide/--undecide/--recut/
+              --forget-recordings: show what would change, change nothing.
 """)
     args = sys.argv[1:]
     do_list = '--list' in args
@@ -3197,6 +3195,8 @@ Handle DB rows whose video file this node cannot find anywhere.
         print("  --recut RECORDING ...   Cut these recordings again so that their")
         print("              unresolvable children are cut and posed (on the machine")
         print("              that cut them)")
+        print("  --forget-recordings FILE   Take replaced recording files up as new")
+        print("              (see --help; also a button: \"Redo a recording...\")")
         print("  --dry-run   Show what --sweep, --retry, --decide or --recut would do, and change nothing")
         print()
         print("Examples:")

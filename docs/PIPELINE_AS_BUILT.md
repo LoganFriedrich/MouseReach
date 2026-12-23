@@ -618,7 +618,12 @@ What changed:
 - `mousereach-watch-unresolvable --forget-recordings <file of names>` deletes the
   rows and claims of named recordings and of the videos cut from them, so a
   replaced recording file is taken up as new (`--dry-run`, `--local-only`; no
-  file of video or results is touched; `watcher/forget.py`).
+  file of video or results is touched; `watcher/forget.py`). The dashboard's
+  "Redo a recording..." (`dashboard/redo_recording.py`) calls the same
+  `forget_by_name`, shows the dry-run lines and asks. It also holds the
+  one-watcher lock while working (refused when a watcher has it) and deletes
+  nothing when the counts differ from the previewed ones; the command does
+  neither.
 - `mousereach-watch-unresolvable --recut <recording file>` sends a recording
   to the cut step again for its unresolvable children
   (`stopped.recut_recording`). The cut step skips a child whose row is past
