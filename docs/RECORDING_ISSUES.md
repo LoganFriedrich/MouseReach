@@ -217,117 +217,26 @@ up its retries, press **Retry a collage...** in Watcher Control (or run
 `mousereach-watch-reprocess --collage "<recording file name>"`). Take the setting
 out again afterwards: while it is there, recordings of the normal size are held.
 
-## The zoom and aim of each camera
+## The zoom and aim of each camera, and the right camera in each box
 
 The eight boxes of the recording picture come from eight separate cameras. Later
 steps use raw pixel positions and distances, so the apparatus has to look the
-same size and sit in the same place in every box. A camera that was bumped,
-swapped for another kind, or whose source was re-made in the recording program
-still records, and the singles are still cut; they just show the apparatus at
-another size or place than the videos before.
+same size and sit in the same place in every box; and a recording program can
+hand a box the camera of another box after a restart. Neither stops a
+recording or the cut: the videos just show the apparatus at another size or
+place, or under the wrong animal.
 
-**How to check.** On the recording PC, with the trays in front of the boxes,
-the lights as for recording and nothing covering the coloured reference squares:
-
-1. In the recording program save a still of the whole picture at full size
-   (OBS: right-click the preview, *Screenshot*). It must be 1920x1080. A
-   screenshot of the program's window made with the screen-capture key is
-   scaled and is refused.
-2. Window: the cropping window (`mousereach-crop-window`), button
-   **Check camera alignment...**; choose the still(s), and the program's scene
-   file if the new crop and scale are wanted (OBS: `basic/scenes/<name>.json`
-   in its settings folder), then **Check**.
-   Command: `mousereach-check-box-alignment still.png --scene "<scene>.json"`.
-
-**What it measures, per box.** The coloured square is found by colour and shape
-anywhere in the box's picture (a far-off camera is still measured; a square
-that cannot be found for sure is "not found", never guessed). The centre of its
-crosshair is the position mark. The zoom is read from the spacing of the tray's
-cells (the pitch), which repeats over many cells and is exact to a small
-fraction of a pixel; without a tray in view the square's width is used and the
-report says so (less exact: glare and exposure change the width by a few
-pixels, and the squares are not all the same apparent size).
-
-**The target** is one for every box (`video_prep/box_alignment_targets.json`):
-crosshair at x 84, y 452 of the 480x540 box picture, tray pitch 39.5 px, square
-width 49 px; on target within 8 px in position, 1.2 px in pitch (4 px in
-width). These are the medians of filed recordings, the scale and place the pose
-model and the pixel thresholds were built on. A lab names its own file in the
-lab setting `"box_alignment": {"targets_file": "<path>"}`; a file may also give
-single boxes targets of their own.
-
-**What it says, per box.**
-
-* `on target`.
-* `fix in the recording program`: with the scene file, the crop (left, top,
-  right, bottom), scale and position to set are listed for all eight boxes:
-  `now` and `new` for a box that is off, `keep` for one that is on target. Type
-  the crop in, then set the source's size to exactly 480x540, then its position.
-  Zoom is corrected first, the position for the new zoom. The scene file is
-  written by the recording program when a setting changes or it closes; give
-  the file as it is now, or the numbers start from old values.
-* `fix in the recording program, leaving N px at the top EMPTY`: the camera's
-  own picture ends before the wanted view (the apparatus sits too high in it
-  and the top crop is already 0). The picture is then drawn N px lower in its
-  box and cropped that much more at the bottom, so it still ends on the box's
-  lower edge; the strip above stays black. The crosshair is on target and the
-  scale is not touched: set only the crop and the position, not the size. The
-  strip shows nothing the camera had a picture of. (The same for another side.)
-  Moving the camera would fill the strip; the line says by how much, as a note.
-* `CAMERA MUST BE MOVED`: only when that strip would be wider than 60 px.
-* `square not found`: covered, washed out or out of view. Take another still.
-
-It changes nothing in the recording program: it reads the still, the targets and
-the scene file, and the numbers are typed into the recording program by a
-person. Exit code 0 when all eight are on target and no box shows a wrong
-camera, 1 otherwise, 2 when the input cannot be used; `--json` for a
-machine-readable result.
-
-## The right camera in each box
-
-Cameras of one make can share a serial number, so after a restart or a re-plug
-the recording program can hand a source the camera of another box. The picture
-looks fine; every number from it is then filed under the wrong box. The same
-check (window and command above) therefore has a second part, **box identity**.
-
-Each box carries a handwritten mark on the pale strip above its coloured
-square. In the picture it is far too blurred to read, so it is not read: the
-strip of each box is compared with a picture of that strip saved earlier, the
-**reference marks**.
-
-**Save the reference marks once**, on a day the boxes are known to be in order
-and on target: window button **Save marks as reference...**, or
-`mousereach-check-box-alignment still.png --save-references`. They are small
-pictures in a dated folder under this user's MouseReach settings folder
-(`box_identity/<PC>/`), not in the repository; older ones are kept and the
-newest of each box is used. A box that is off target is not saved (`--force`
-saves it anyway), because its strip would be cut at another zoom or place than
-in later checks. Saving lists how far each mark is from the most similar other
-one; a mark reported as "rather like" or "too like" another box should be
-redrawn bolder and different, and the references saved again. Save again also
-after a mark is redrawn or a camera is set anew.
-
-**What it says, per box.**
-
-* `is box N (margin M)`: the strip matches its own reference (likeness at least
-  0.85) and no other reference comes within 0.15 of it.
-* `LOOKS LIKE BOX K - WRONG CAMERA?`: it clearly matches the reference of
-  another box. Two boxes that show each other's camera are reported as swapped;
-  one camera shown in two boxes is reported as used twice. Exit code 1. Put the
-  cameras right in the recording program before recording.
-* `cannot confirm`: no clear match (strip covered, mark changed, box far off
-  target, or two marks too alike). This is not a wrong camera, only no proof of
-  the right one, and does not change the exit code. It never guesses.
-
-`--no-identity` leaves this part out. Without saved references the part says so
-and checks nothing.
-
-What is compared is the grey picture of the strip with slow shading (light,
-exposure) and pixel noise filtered out, searched within 8 px of where the
-crosshair puts it. Measured on stills of two recording PCs: a box against its
-own reference half an hour later 0.99-1.00, after a 3 % zoom change at least
-0.92 in all but one case (0.73, reported as cannot confirm); against the
-reference of another box at most 0.76.
+Both are checked BEFORE recording, from a still of the recording picture, by
+MouseCam (the camera tool), not by MouseReach: command
+`mousecam-check-box-alignment`, described in MouseCam's `docs/ALIGNMENT.md`
+(what to photograph, the common target, the crop, scale and position it gives
+for each box, the reference marks for the box identity). The cropping window
+(`mousereach-crop-window`) has the button **Check camera alignment...**, which
+opens MouseCam's window when MouseCam is installed in the same environment and
+otherwise says how to install it. MouseCam's picture layout (1920x1080, eight
+boxes of 480x540) must be the one the recordings are cut by here; a test
+(`tests/test_camera_alignment_button.py`) compares the two when both are
+installed.
 
 ## Recordings sent from a recording PC
 

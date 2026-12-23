@@ -35,6 +35,15 @@ import napari
 from napari.utils.notifications import show_info, show_error
 
 
+ALIGNMENT_MISSING = (
+    "The camera alignment check is part of MouseCam, which is not installed here "
+    "(or not with what the check needs).\n\n"
+    "Install it into this environment from a folder with MouseCam's source:\n"
+    "    pip install --no-deps \"<MouseCam folder>\"\n"
+    "then open this again, or run:  mousecam-check-box-alignment --window\n\n"
+    "See \"The zoom and aim of each camera\" in docs/RECORDING_ISSUES.md.\n\n(%s)")
+
+
 class WorkerSignals(QObject):
     """Signals for background worker thread"""
     progress = Signal(int, int, str)  # current, total, message
@@ -184,7 +193,8 @@ class VideoPrepWidget(QWidget):
         self.alignment_btn = QPushButton("Check camera alignment...")
         self.alignment_btn.setToolTip(
             "Check from a still of the recording picture that every box is at the same "
-            "zoom and in the same place. Changes nothing.")
+            "zoom and in the same place, and shows its own camera. This is MouseCam's "
+            "check (mousecam-check-box-alignment); it opens when MouseCam is installed.")
         self.alignment_btn.clicked.connect(self._open_alignment)
         layout.addWidget(self.alignment_btn)
 
@@ -208,7 +218,14 @@ class VideoPrepWidget(QWidget):
         ResizeDialog(self).exec_()
 
     def _open_alignment(self):
-        from mousereach.video_prep.alignment_dialog import AlignmentDialog
+        """Open MouseCam's camera alignment window. The check lives in MouseCam
+        (the camera tool); MouseReach only offers it here, and says how to get
+        it when MouseCam is not installed in this environment."""
+        try:
+            from mousecam.alignment.dialog import AlignmentDialog
+        except ImportError as e:
+            QMessageBox.information(self, "Check camera alignment", ALIGNMENT_MISSING % e)
+            return
         AlignmentDialog(self).exec_()
 
     def _connect_signals(self):

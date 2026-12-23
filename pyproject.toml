@@ -92,8 +92,6 @@ mousereach-index-refresh = "mousereach.index.scanner:cli_refresh"
 mousereach-crop = "mousereach.video_prep.cli:main_crop"
 # Bring a shrunk multi-animal recording back to the right size
 mousereach-fix-recording-size = "mousereach.watcher.recording_repair:main"
-# Are the eight cameras of the recording picture zoomed and aimed alike
-mousereach-check-box-alignment = "mousereach.video_prep.box_alignment:main"
 # The window version of the cropper (it is not a tab of the mousereach window)
 mousereach-crop-window = "mousereach.launcher:crop_window"
 mousereach-convert = "mousereach.video_prep.cli:main_convert"
@@ -283,7 +281,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "*" = ["napari.yaml"]
-"mousereach.video_prep" = ["box_alignment_targets.json"]
 "mousereach.reach.v8" = ["models/*.joblib", "models/*.meta.json"]
 "mousereach.segmentation.v3" = ["models/*.pt", "models/*.pkl", "models/*.json"]
 
