@@ -74,6 +74,8 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
     # Video prep
     "mousereach-crop": ("Video prep (step 0)",
                         "Cut multi-animal recordings into single-animal videos"),
+    "mousereach-fix-recording-size": ("Video prep (step 0)",
+                                      "Bring shrunk recordings back to the right size"),
     "mousereach-crop-window": ("Video prep (step 0)",
                                "Crop Videos in a window of its own"),
     "mousereach-convert": ("Video prep (step 0)", "Convert MKV videos to MP4"),

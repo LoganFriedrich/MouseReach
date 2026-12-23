@@ -124,8 +124,13 @@ class WatcherStateManager:
         this machine's rows for those recordings to 'recording_issue'
         (watcher/recording_issue.py says why the reason file is the signal
         every machine shares). Called once per scan, before the intake is
-        read. Never raises."""
-        from mousereach.watcher import recording_issue
+        read. Never raises.
+
+        Also here, for the same reason: a repair of a recording's size that was
+        stopped half way is finished, so the scan finds the recording again."""
+        from mousereach.watcher import recording_issue, recording_repair
+        if intake is not None:
+            recording_repair.recover(intake)
         nas = self._nas_root()
         if not nas:
             return []

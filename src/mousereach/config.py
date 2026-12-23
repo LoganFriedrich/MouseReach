@@ -291,6 +291,13 @@ class Paths:
     # Raw 8-camera collage videos (ARCHIVE - NEVER DELETE)
     MULTI_ANIMAL_SOURCE = NAS_ROOT / "Unanalyzed" / "Multi-Animal" if NAS_ROOT else None
 
+    # The originals of recordings brought to the right size
+    # (watcher/recording_repair.py), kept unchanged. A sibling of the intake,
+    # not inside it or inside a done folder, so nothing cuts or counts them.
+    ORIGINAL_SIZE_FOLDER = "Multi-Animal_Original_Size"
+    ORIGINAL_SIZE_KEPT = (NAS_ROOT / "Unanalyzed" / ORIGINAL_SIZE_FOLDER
+                          if NAS_ROOT else None)
+
     # Cropped single-animal videos waiting for a pose. A folder is a place work
     # RESTS, named for what it waits for: a cut single is waiting to be posed, not
     # being worked, so it lives in Unanalyzed. WHY not Processing/Single_Animal:
