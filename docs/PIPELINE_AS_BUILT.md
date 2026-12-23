@@ -2362,6 +2362,7 @@ through a queue). Only the watcher picks; a video a lane holds is left out of
 every pick (`_held_by_lanes`), so no video is ever in two lanes. A drain waits
 for every lane to finish before it ends, so a scan never runs beside a lane.
 `mousereach-watch --once` and the GUI's run-once pass stay one at a time.
+A chosen list is the one by-hand run that uses lanes (below).
 
 **The rules of the drain are the same.** Before every pick: the shutdown, the
 budget, the stop flag, the shared drive, the pause; right before an item starts:
@@ -2458,6 +2459,33 @@ Tests: `tests/test_watcher_pipeline_lanes.py` (1 lane is today's drain; the same
 files and states serially and with 3 lanes; no video in two lanes at once; a held
 video is never picked; a stop during a laned drain; a lane that dies; lanes that
 cannot start) and `tests/test_pipeline_index_merges_concurrent_saves.py`.
+
+### Chosen videos in lanes
+
+**Run chosen videos...** and `mousereach-run-videos` run a chosen list through
+the same lanes (`watcher/run_one.py`, `_run_in_lanes`; no watcher may be
+running, as before). How many at once: the box beside the button, or
+`--lanes N` (1 to 16); both start at `watcher.pipeline_lanes`. With 1, or with a
+single video, they run one after another in the run's own process.
+
+- The run takes the one-watcher lock once. For each video, when a lane is free,
+  it does itself what stays with the watcher: the refusals, taking back a
+  finished review, posing (single machine), intake. A recording is cut before
+  the run starts. Only the 'pipeline' and 'archive' steps of the chosen videos
+  go to a lane; the watcher's queue is never picked from.
+- A video that is started is filed before the next one is begun. Each ends with
+  the same line as one at a time; one refused, failed or held does not stop the
+  others. A video named twice is run once. Progress lines start with the video.
+- A stop flag, a pause or the shared drive going away: nothing new starts, the
+  steps in hand finish (at most `lanes.STOP_WAIT_S`, then the lane is ended and
+  its video put back). Ctrl+C in a console does the same; a second Ctrl+C ends
+  the steps in hand and puts their videos back.
+- A lane that dies: its video is put back as under the watcher and shown as
+  [FAIL]; it is not tried again in that run. If no lane can start, every video
+  runs one after another.
+- `mousereach-rerun-from-segmentation` still runs its videos one at a time.
+
+Tests: `tests/test_run_chosen_videos_in_lanes.py`.
 
 ## the intake limit counts only intake
 

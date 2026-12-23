@@ -83,7 +83,7 @@ import threading
 
 from qtpy.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QGroupBox,
-    QTableWidget, QTextEdit, QHeaderView
+    QTableWidget, QTextEdit, QHeaderView, QSpinBox
 )
 # WrapLabel and FitCombo stand in for QLabel and QComboBox so this panel's text wraps
 # and its drop-downs do not widen it (ui/panel_fit.py).
@@ -394,7 +394,20 @@ class UnifiedPipelineWidget(WatcherControlWidget):
             "Pick one or more video files; each is run now through the watcher's own "
             "steps (the same as mousereach-run-videos).")
         self.chosen_btn.clicked.connect(self._pick_and_run_chosen)
-        root.addWidget(self.chosen_btn)
+        chosen_row = QHBoxLayout()
+        chosen_row.addWidget(self.chosen_btn, 1)
+        # mousereach-run-videos --lanes (watcher/run_one.py).
+        from mousereach.config import MAX_PIPELINE_LANES
+        from mousereach.watcher.run_one import lanes_setting
+        self.lanes_box = QSpinBox()
+        self.lanes_box.setRange(1, MAX_PIPELINE_LANES)
+        self.lanes_box.setValue(lanes_setting())
+        self.lanes_box.setPrefix("At once: ")
+        self.lanes_box.setToolTip(
+            "How many of the chosen videos are run at the same time (pipeline lanes). "
+            "1 = one after another. Starts at the watcher.pipeline_lanes setting.")
+        chosen_row.addWidget(self.lanes_box)
+        root.addLayout(chosen_row)
         self._chosen_log = QTextEdit()
         self._chosen_log.setReadOnly(True)
         self._chosen_log.setMaximumHeight(140)
@@ -473,12 +486,13 @@ class UnifiedPipelineWidget(WatcherControlWidget):
             self._chosen_log.append("A run of chosen videos is still going; wait for it.")
             return
         relay = self._chosen_relay
+        lanes = self.lanes_box.value()      # read here: the thread touches no widget
 
         def _work():
             from mousereach.watcher.run_one import run_chosen_videos
             try:
                 results = run_chosen_videos(
-                    list(files), progress=lambda st, msg: relay.line.emit(f"  {st}: {msg}"))
+                    list(files), lanes=lanes, progress=lambda st, msg: relay.line.emit(f"  {st}: {msg}"))
                 for r in results:
                     relay.line.emit(chosen_summary_line(r))
             except Exception as e:

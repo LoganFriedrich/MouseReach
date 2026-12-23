@@ -24,6 +24,8 @@ the lane:
       <video>.crash    the lane's process ends in the middle of the analysis,
                        the way a crash of the interpreter would
       <video>.slow     the analysis takes 1.5 s
+      <video>.hold     the analysis waits, having written nothing, until the
+                       test removes the file (at most 60 s)
       <video>.triage   the analysis routes the video to the triage queue
     Each analysis also claims ``<video>.inflight`` beside the video with an
     exclusive create, so two holders of one video at once fail loudly.
@@ -112,6 +114,9 @@ def stand_in_pipeline(self, work):
     try:
         if (marks / f"{vid}.slow").exists():
             time.sleep(1.5)
+        give_up = time.monotonic() + 60
+        while (marks / f"{vid}.hold").exists() and time.monotonic() < give_up:
+            time.sleep(0.05)
         s = _seed(work["data"]["dlc_output_path"])
         _write(proc / f"{vid}_segments.json",
                {"boundaries": [100 + 30 * i + (s % 7) for i in range(21)]})

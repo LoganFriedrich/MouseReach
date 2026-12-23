@@ -556,6 +556,19 @@ files, where the next run erased them. The per-step review screens are still
 opened on their own (`mousereach-segment-review`, `mousereach-review-reaches`,
 `mousereach-review-pellet-outcomes`); see the steps above.
 
+### Running chosen videos
+
+On the **2 - Run Pipeline** tab press **Run chosen videos...** and pick the files
+(or type `mousereach-run-videos <file> <file> ...`). Only those videos are run,
+each through the same steps and checks as the automatic watcher, and the tab
+says for each whether it was filed, held for review, refused or failed.
+
+The box beside the button, **At once** (`--lanes N`), is how many run at the
+same time, 1 to 16. It starts at the setting `watcher.pipeline_lanes`. More at
+once finishes a long list sooner and uses more memory and processor; 1 runs them
+one after another. To stop a run started from a terminal, press Ctrl+C once: the
+steps in hand finish and nothing new starts.
+
 ### Option B: CLI Batch Processing
 
 ```bash

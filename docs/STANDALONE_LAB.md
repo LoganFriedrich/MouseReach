@@ -135,6 +135,8 @@ yet is posed first; a recording is cut first. A video you have finished
 reviewing is taken back from its review queue and run. A video that is already
 filed is not run again (filed results are final), and one whose review is not
 finished waits for it; the tab says so for each, with what is still open.
+The number beside the button ("At once", `--lanes N`) is how many of the chosen
+videos are analysed at the same time; 1 is one after another.
 
 The automatic watcher (`mousereach-watch`, or **Start** on the Watcher Control
 tab) does the same continuously, picking up new videos by itself. You do not
