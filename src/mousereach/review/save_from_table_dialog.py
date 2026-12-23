@@ -5,10 +5,10 @@ dry run, tick the videos, save. It calls the same function as the command
 from __future__ import annotations
 
 import logging
-import threading
 from pathlib import Path
 from typing import Callable
 
+from mousereach.ui.idle_guard import BusyThread
 from qtpy.QtCore import QObject, Qt, Signal
 from qtpy.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
@@ -132,7 +132,7 @@ class SaveFromTableDialog(QDialog):
                 got = e
             self._relay.done.emit(got, dry_run)
 
-        self._thread = threading.Thread(target=job, daemon=True, name="save-from-table")
+        self._thread = BusyThread(target=job, daemon=True, name="save-from-table")
         self._thread.start()
 
     def _finished(self, got, dry_run: bool):

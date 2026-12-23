@@ -8,8 +8,8 @@ shared drive) are read off the GUI thread.
 """
 from __future__ import annotations
 
-import threading
 
+from mousereach.ui.idle_guard import BusyThread
 from qtpy.QtCore import QObject, Qt, Signal
 from qtpy.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QHBoxLayout,
                             QListWidget, QMessageBox, QPlainTextEdit,
@@ -138,7 +138,7 @@ class RedoRecordingDialog(QDialog):
                 result, error = None, e
             relay.done.emit(then, result, error)
 
-        self._thread = threading.Thread(target=work, daemon=True, name="redo-recording")
+        self._thread = BusyThread(target=work, daemon=True, name="redo-recording")
         self._enable()
         self._thread.start()
 

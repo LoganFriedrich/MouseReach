@@ -22,6 +22,7 @@ import numpy as np
 from mousereach.review.causal_review_io import features_segment_span
 import pandas as pd
 from napari.layers import Image, Shapes, Points, Labels
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QProgressBar,
     QGroupBox, QCheckBox, QSlider, QScrollArea
@@ -367,6 +368,7 @@ class DataViewerWidget(QWidget):
             import traceback
             traceback.print_exc()
 
+    @busy_during("loading a video")
     def _load_video(self):
         """Load video frames."""
         import cv2
@@ -770,7 +772,8 @@ def main():
     print("Space=play, 1-5=speed, N/P=segments")
     print()
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Feature Viewer")
 
 
 if __name__ == "__main__":

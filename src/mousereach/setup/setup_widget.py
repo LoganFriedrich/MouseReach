@@ -26,10 +26,10 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
-import threading
 from pathlib import Path
 from typing import Callable, Optional
 
+from mousereach.ui.idle_guard import BusyThread
 from qtpy.QtCore import Qt, QTimer
 from qtpy.QtWidgets import (
     QApplication, QButtonGroup, QDialog, QFileDialog, QFrame, QGroupBox,
@@ -355,7 +355,7 @@ class SetupWidget(QWidget):
             return
         check = self._gpu_check or gpu_usable
         found = []
-        self._gpu_thread = threading.Thread(
+        self._gpu_thread = BusyThread(
             target=lambda: found.append(check()), daemon=True, name="setup-gpu-check")
         self._gpu_note.setText("Looking for a graphics card...")
         self._gpu_thread.start()
@@ -517,7 +517,8 @@ def main():
     import napari
     viewer = napari.Viewer()
     viewer.window.add_dock_widget(SetupWidget(viewer), name="Setup", area="right")
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Setup")
 
 
 if __name__ == "__main__":

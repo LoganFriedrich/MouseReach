@@ -1248,12 +1248,6 @@ boundary is already correctly placed or have corrected it." So:
 - *Save these cuts* on a video that has meanwhile left the queue says so and
   loads the next one. After the last video the panel says the queue is finished
   and the video is taken off the screen.
-- **The window does not keep a video's file open once it is done with it** (an
-  open file cannot be moved on Windows, so the watcher could not take the video
-  back): the file is closed on going to another video, when the queue is
-  finished and when the window is closed. After 30 minutes without use the
-  file is closed too and *Paused - click to continue* shows at the top; the
-  window stays open and unsaved answers stay in it.
   The same rule holds for every way cuts are saved or released
   (`hand_cuts.finished_cuts`, `hand_cuts.incomplete_reason`): a saved set that
   is not 21 boundaries and does not say which segments the video has is not
@@ -1263,6 +1257,12 @@ boundary is already correctly placed or have corrected it." So:
   really stops early is answered with *only some segments are usable*. When a late start
   pushes the first boundary along to make room (it was on frame 0), the person's
   answer about that boundary moves with it.
+- **The window does not keep a video's file open once it is done with it** (an
+  open file cannot be moved on Windows, so the watcher could not take the video
+  back): the file is closed on going to another video, when the queue is
+  finished and when the window is closed. Like every tool it closes itself
+  after 30 minutes without use (below); cuts changed or answered and not yet
+  saved are first kept as unfinished cuts, with nothing asked.
 - **A video with fewer than 20 segments**: set the boundaries it has, then press
   **No more: this is all the video has** (under *Add*). Say which segments they
   are, `1-8` or, when there is no segment 1, `2-9`, and press *Yes, save*. Later
@@ -1440,6 +1440,26 @@ If the old file cannot be archived or the old outputs cannot be removed, nothing
 **The reach and outcome review screens are NOT changed and still save into the algorithm's files.** Outcome review ("Step 3b - Review Outcomes", `mousereach-review-pellet-outcomes`) and reach review ("Step 4b - Review Reaches", `mousereach-review-reaches`, including its "mark as causal reach" button), each also in the napari plugin menu and as the Reaches and Outcomes tabs of "Review Tool (Tabbed)", save into that step's own file and mark it `validation_status: "validated"`. They, and the boundary screen, also still send an entry to the algorithm-versus-human comparison log (`PerformanceLogger`) and to the pipeline index (`PipelineIndex.record_validation_changed`); the retired Review Tool never did either. **Why they stay:** for a person running the steps by hand, without the watcher, a per-step screen's save is the only way to sign off a step that triage marked `needs_review` -- reach detection skips a video whose segmentation still reads `needs_review` (unless run with `--skip-validation-check`), and `mousereach-archive` files only a video whose three steps read `validated` or `auto_approved`. **Their limit is the same as the Review Tool's:** a later run of that step writes the file again from the algorithm, so a correction saved there lasts only until that step is run again, and the watcher's review queues never read it. With the watcher, review from the Review Queues tab. `mousereach-resolve-triage-from-gt` still writes `triage_cleared` into `_reaches.json` and `_pellet_outcomes.json`.
 
 Files that the retired Review Tool already edited keep their marks (`validation_status: "validated"`, `human_corrected`, `human_verified`); the clean-up rules still treat such a file as a person's file. The code that refuses is `review/retired_saves.py`.
+
+---
+
+## Every tool closes itself when it is not used
+
+An open tool that nobody is using still holds memory (a loaded video, a queue of bundles), and on a shared computer that memory is wanted. So every MouseReach window closes itself after **30 minutes without activity**. This applies to the main `mousereach` window and to each tool opened on its own (`mousereach-review-tool`, `mousereach-fix-segmentation`, `mousereach-gt`, `mousereach-unified-review`, `mousereach-segment-review`, the dashboard and the other single-tool windows). The watcher and the commands that open no window are not affected. The code is `src/mousereach/ui/idle_guard.py`.
+
+**What counts as activity.** A key press, a mouse click, the wheel, the mouse moving, or a finger or pen on the screen, in any window of the tool (a review window opened from the Review Queues tab belongs to the same tool). Scrubbing through a video (dragging the frame slider, stepping with the keys or the wheel) and typing a note are therefore activity. So is anything the tool itself is busy with: loading a video, a folder scan, a pipeline run (the Run Pipeline tab, the dashboard's Run pipeline button, a chosen-videos run, a watcher started from Watcher Control), a crop or DLC run, a backup, the dashboard's scans, the Review Queues count. The 30 minutes are counted only while the tool is idle: they start again when the last of that work has finished, so a person who is waiting on the tool is never closed out. A watcher started from Watcher Control keeps its window open for as long as it runs (closing the window would stop it). A video that is only playing, with nobody touching the keyboard or mouse, is not activity.
+
+**The warning.** Two minutes before closing, a window says the tool will close because nobody has used it, how long is left, and that **work that is not saved will be lost**. It has one button, **Keep open**. Using the tool in any way (a key, a click, the mouse) also cancels the warning and starts the 30 minutes again.
+
+**What is lost.** Closing saves no answers. A triage answer given in the review window and not yet filed with its video, a ground-truth entry not yet saved are gone; only what a tool's own save button or "next video" step already wrote is kept. The one exception: the fix-segmentation window first keeps unsaved cuts as unfinished cuts, which come back when the video is opened; they are still not saved and the video is not released. Save as you go; the warning is the last chance.
+
+**When it does not close.** While a question of the tool's own is open on the screen and waiting for an answer (a dialog that must be answered before the tool goes on), the tool does not close; the 30 minutes start again once it is answered.
+
+**The log.** When a tool closes for inactivity it writes one line saying so to its log: `MouseReach <tool> closed for inactivity: no activity for 30 minutes.` The line goes to the tool's log output and to `~/.mousereach/idle_close.log` (next to the person's own `config.json`).
+
+**Settings.** Two lab settings, in the person's own `config.json` or the shared lab settings file (see the README, "Lab settings file"): `idle_timeout_minutes` (default 30; **0 turns closing for inactivity off**) and `idle_warning_minutes` (default 2, kept between 10 seconds and half the time-out). A value that is not a number or is negative is read as the default. They are read when a tool opens.
+
+**How a new tool takes part.** A tool's entry point ends with `idle_guard.run_app(<name>)` instead of `napari.run()`; work that takes a while is marked with `idle_guard.busy(...)`, `@idle_guard.busy_during(...)` or `idle_guard.BusyThread` (a thread that is busy from `start()` until its function returns). `tests/test_idle_guard_wiring.py` fails when an entry point calls `napari.run()` directly or a window command is left without the guard, and `tests/test_idle_guard_busy_marks.py` fails when a worker thread is started without the mark. `tests/test_idle_guard_in_use.py` shows the rule on real windows with the default times: dragging a video's frame slider, typing and a running worker keep a tool open for hours; an unused tool warns at 28 minutes and closes at 30; closing saves nothing; and no window file starts a plain worker thread. The phone triage window (`mousereach-phone-triage`) is not a napari window and keeps its own 30-minute rule (docs/PHONE_TRIAGE.md).
 
 ---
 

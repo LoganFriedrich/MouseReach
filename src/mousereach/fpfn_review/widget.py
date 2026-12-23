@@ -41,6 +41,7 @@ from typing import Any, Dict, List, Optional
 import napari
 import numpy as np
 from napari.layers import Image, Points, Shapes
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtCore import Qt, QTimer
 from qtpy.QtGui import QColor, QFont
 from qtpy.QtWidgets import (
@@ -702,6 +703,7 @@ class FPFNReviewWidget(QWidget):
             return
         self._load_video(Path(path))
 
+    @busy_during("loading a video")
     def _load_video(self, path: Path) -> None:
         # Tear down any existing video, DLC overlay, and marker layers from a
         # previous video, since they were built against the old image's dims.
@@ -2542,7 +2544,8 @@ def main() -> None:  # pragma: no cover - manual entry-point
     viewer.window.add_dock_widget(widget, name="FP/FN Reach Review", area="right")
     # After docking, like the launcher does -- Space/S/E are dead code otherwise.
     widget._setup_keybindings()
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("FP/FN Reach Review")
 
 
 if __name__ == "__main__":  # pragma: no cover

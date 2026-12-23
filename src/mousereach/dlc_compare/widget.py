@@ -22,6 +22,7 @@ import napari
 import numpy as np
 import pandas as pd
 from napari.layers import Image, Points
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGroupBox, QCheckBox, QRadioButton, QButtonGroup, QScrollArea,
     QFileDialog
@@ -396,6 +397,7 @@ class DLCCompareWidget(QWidget):
             return
         self._load_video(Path(path))
 
+    @busy_during("loading a video")
     def _load_video(self, path: Path):
         from mousereach.lazy_video import LazyVideoArray
 
@@ -718,7 +720,8 @@ def main():
         if args.model_b and args.model_b.exists():
             QTimer.singleShot(900, lambda: widget._load_h5(args.model_b, 'b'))
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("DLC Model Comparison")
 
 
 if __name__ == "__main__":

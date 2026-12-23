@@ -39,7 +39,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -65,9 +64,10 @@ from .hand_cuts import (invalidate_stale_downstream, mark_as_hand_cuts,  # noqa:
                         is_released, suggest_to_recording, login_name)
 
 
-from qtpy.QtCore import Qt, QTimer
+from mousereach.ui.idle_guard import busy_during
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QGroupBox, QMessageBox,
     QCheckBox, QSpinBox, QGridLayout, QFrame, QSizePolicy, QPlainTextEdit,
 )
@@ -82,7 +82,6 @@ from .queue_count import (CHECKED_TOOLTIP, RESEG_QUEUE, make_queue_line_label,
 CHIP_COLUMNS = 3
 
 from . import filming_problem
-from .phone_common import _INPUT, IDLE_CLOSE_S
 from .keyboard import keep_typing_in_panel, review_keys_on_layer
 
 from .reseg_state import (SAME_BOUNDARY_FRAMES, find_video_file, load_state,  # noqa: F401
@@ -125,9 +124,6 @@ UNFINISHED_LINE = "Unfinished work loaded: %d of %d boundaries."
 # switch (the last Yes, or the None that removed the last boundary) lands where
 # the Add button now is, and must not add a boundary.
 ADD_DELAY_MS = 500
-# Shown after IDLE_CLOSE_S without input. The window is not closed (cuts not
-# yet saved would be lost); it lets go of the video file.
-PAUSED_TEXT = "Paused - click to continue"
 
 # Small, dim text for what must not compete with the answer buttons.
 DIM = "color: #999; font-size: 11px; border: none;"
@@ -276,8 +272,9 @@ class FixSegmentationWidget(QWidget):
         self._adding: bool = False         # the panel asks to add, not to answer
         self._gw_frame: Optional[int] = None   # the cut the question shows
         self._lazy = None                  # the video on screen (holds its file)
-        self._last_input = time.time()
+        self._as_opened = None             # _work() when the video was opened
 
+        from qtpy.QtCore import QTimer
         self.is_playing = False
         self.playback_direction = 1
         self.playback_speed = 1.0
@@ -286,8 +283,6 @@ class FixSegmentationWidget(QWidget):
 
         self._build_ui()
         self._load_queue()
-        self.idle_timer = QTimer(self)
-        self.idle_timer.timeout.connect(self.idle_check)
 
     # ---------------------------------------------------------------- ui
 
@@ -475,14 +470,6 @@ is opened.
         self.why.setStyleSheet(DIM)
         sv.addWidget(self.why)
         outer.insertWidget(0, strip)
-        self.paused_button = QPushButton(PAUSED_TEXT)
-        self.paused_button.setToolTip(
-            "Not used for %d minutes, so the video file was let go. Your "
-            "answers are still here." % (IDLE_CLOSE_S // 60))
-        self.paused_button.setMinimumHeight(48)
-        self.paused_button.setVisible(False)
-        self.paused_button.clicked.connect(lambda: self.paused_button.setVisible(False))
-        outer.insertWidget(0, self.paused_button)
 
         # --- block 1: the question and the three answers, PINNED ------------
         # Outside the scroll area, so the question and its answer buttons are
@@ -562,7 +549,7 @@ is opened.
         self.gw_status.setWordWrap(True)
         self.gw_status.setStyleSheet(DIM + " color: #e08020;")
         qv.addWidget(self.gw_status)
-        outer.insertWidget(2, quick)
+        outer.insertWidget(1, quick)
 
         # --- block 2: play and step controls -------------------------------
         # SAME controls and keys as the causal/triage review tool, so
@@ -901,6 +888,7 @@ is opened.
         """Nothing is left to open: take the last video off the screen, so it
         is not taken for one still to be done."""
         self._release_video()
+        self._as_opened = None
         if self.seg_path:
             from . import review_claims
             review_claims.release(Path(self.seg_path).parent)
@@ -937,29 +925,10 @@ is opened.
             return
         self._stop_play()
         self._video_ok = False
-        self.paused_button.setVisible(False)
         video.close(for_good=True)
         layer = self._video_layer
         if layer is not None and layer in self.viewer.layers:
             layer.visible = False
-
-    def idle_check(self, now: Optional[float] = None) -> None:
-        """After IDLE_CLOSE_S without input, close the video's file until the
-        person comes back (playing counts as use)."""
-        now = time.time() if now is None else now
-        if self.is_playing:
-            self._last_input = now
-        elif self._lazy is not None and now - self._last_input >= IDLE_CLOSE_S:
-            self._lazy.close()              # the next frame asked for reopens it
-            self.paused_button.setVisible(True)
-
-    # Watching for input starts when the panel is first shown: a panel that was
-    # never on screen has nobody to be idle.
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._last_input = time.time()
-        QApplication.instance().installEventFilter(self)
-        self.idle_timer.start(30 * 1000)
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -967,17 +936,30 @@ is opened.
         # no closeEvent then, and the program may stay running.
         if not event.spontaneous() and not self.window().isVisible():
             self._let_go_on_close()
-            self._stop_watching()
 
-    def _stop_watching(self) -> None:
-        self.idle_timer.stop()
-        QApplication.instance().removeEventFilter(self)
+    def _work(self) -> tuple:
+        """The cuts and the person's calls on them, to compare."""
+        return (sorted(self.boundaries),
+                {f: r.get("action") for f, r in self._calls.items()},
+                len(self._removed_calls), self._problem)
 
-    def eventFilter(self, obj, e):
-        if e.type() in _INPUT:
-            self._last_input = time.time()
-            self.paused_button.setVisible(False)
-        return False
+    def before_idle_close(self) -> None:
+        """What happens before the idle guard closes the tool (ui/idle_guard.py):
+        cuts changed or answered since the video was opened are kept as
+        unfinished, as "Save as unfinished" keeps them, with nothing asked or
+        said; then the video is let go."""
+        worked = bool(self._calls or self._removed_calls
+                      or sorted(self.boundaries) != self.original_boundaries)
+        if self._as_opened is not None and worked and self._work() != self._as_opened:
+            bundle = Path(self.seg_path).parent
+            if bundle.is_dir():             # it may have left the queue
+                save_unfinished(
+                    bundle, self.video_stem, self.seg, self.boundaries,
+                    [self._calls[f] for f in sorted(self._calls)
+                     if f in self.boundaries],
+                    self._removed_calls, login_name(), self._problem)
+        self._let_go_on_close()
+        self._release_video()
 
     def _let_go_on_close(self) -> None:
         self._keep_note()
@@ -1026,6 +1008,7 @@ is opened.
     def _load_bundle(self, bundle: Path):
         stem = bundle.name
         self._release_video()           # whatever comes next, this one is left
+        self._as_opened = None
         # One review window per video (review_claims): two people
         # re-cutting the same video at once would each save over the other's
         # cuts. The video left is let go; one another window holds is skipped.
@@ -1091,11 +1074,11 @@ is opened.
                 self._gw_show_adding()          # where it was left: add the next
             self.gw_status.setText(UNFINISHED_LINE % (len(self.boundaries), FULL_BOUNDARIES))
         self._mark_cut_list()
+        self._as_opened = self._work()
 
     def closeEvent(self, event):
         """Closing the window lets its video go (file and review_claims)."""
         self._let_go_on_close()
-        self._stop_watching()
         super().closeEvent(event)
 
     # ------------------------------------------------------------ guided walk
@@ -1473,6 +1456,7 @@ is opened.
             _say(self, "Set aside: %s." % stem)
             self._next_video()
 
+    @busy_during("loading a video")
     def _load_video(self, bundle: Path, stem: str):
         """Decode-on-demand layer, added once (swapping layers crashes the
         renderer -- see the causal review tool, which learned this the hard way)."""
@@ -1870,6 +1854,7 @@ is opened.
              "Back to the algorithm's cuts. Walk every boundary again.")
         self._refresh_candidates(); self._refresh_segments()
 
+    @busy_during("saving cuts")
     def _save(self):
         if not self.seg_path or not self.boundaries:
             _say(self, NOTHING_TO_SAVE_LINE)
@@ -2065,7 +2050,8 @@ def main(argv=None):
     dock = viewer.window.add_dock_widget(widget, name="Fix segmentation",
                                          area="right")
     fit_review_window(viewer, widget, dock)
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Fix Segmentation")
     return 0
 
 

@@ -1,8 +1,8 @@
 """The re-segmentation window holds no video file it is done with: an open file
 cannot be moved on Windows, so the watcher could not take the video back. Built
 under tmp_path with tiny generated videos and invented ids."""
+import json
 import os
-import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,9 +13,10 @@ pytest.importorskip("qtpy")
 
 import fixseg_support as fx
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QDockWidget, QMainWindow
+from qtpy.QtWidgets import QApplication, QDockWidget, QMainWindow
 
 import mousereach.review.fix_segmentation_widget as fsw
+from mousereach.review.hand_cuts import UNFINISHED_SUFFIX
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="only Windows refuses the move")
 
@@ -115,17 +116,45 @@ def test_the_file_is_free_when_the_window_holding_the_panel_is_closed(open_panel
     p.setParent(None)                # or Qt deletes it with the dock
 
 
-def test_after_thirty_idle_minutes_the_file_is_let_go_and_nothing_is_lost(open_panel):
+def _idle_close(p):
+    """The panel docked in a window, closed by the idle guard after 30 unused
+    minutes."""
+    from mousereach.ui import idle_guard
+    app = QApplication.instance()
+    window = QMainWindow()
+    dock = QDockWidget()
+    dock.setWidget(p)
+    window.addDockWidget(Qt.RightDockWidgetArea, dock)
+    window.show()
+    clock = [1000.0]
+    guard = idle_guard.IdleGuard(
+        "Fix Segmentation", 1800, 120, clock=lambda: clock[0],
+        busy_counter=idle_guard.BusyCounter(),
+        close_fn=lambda g: idle_guard.close_all_windows(app))
+    for minutes in (28.5, 2):
+        clock[0] += minutes * 60
+        guard.tick()
+    assert guard.closed and not window.isVisible()
+    p.setParent(None)                # or Qt deletes it with the dock
+
+
+def test_the_idle_close_frees_the_file_and_keeps_unsaved_cuts(open_panel, monkeypatch):
     p, mp4 = open_panel()
     fx.button(p, "Yes").click()
-    _read(p, 2)
-    p.idle_check(now=time.time() + fsw.IDLE_CLOSE_S - 60)
-    assert p.paused_button.isHidden()
-    p.idle_check(now=time.time() + fsw.IDLE_CLOSE_S + 1)
-    assert not p.paused_button.isHidden() and p.paused_button.text() == fsw.PAUSED_TEXT
+    bundle = p.seg_path.parent
+    monkeypatch.setattr(fsw.QMessageBox, "information",
+                        lambda *a: pytest.fail("nothing is asked or said"))
+    _idle_close(p)
     _assert_free(mp4)
-    from qtpy.QtTest import QTest
-    QTest.mouseClick(p.paused_button, Qt.LeftButton)
-    assert p.paused_button.isHidden()
-    assert len(p._calls) == 1 and p.video_stem == A
-    assert _read(p, 4).any()         # and the video is read again
+    kept = json.loads((bundle / (A + UNFINISHED_SUFFIX)).read_text())
+    assert [c["action"] for c in kept["calls"]] == ["accepted"]
+    assert kept["boundaries"] == p.boundaries
+
+
+def test_the_idle_close_of_an_untouched_video_writes_nothing(open_panel):
+    p, mp4 = open_panel()
+    bundle = p.seg_path.parent
+    before = sorted(f.name for f in bundle.iterdir())
+    _idle_close(p)
+    _assert_free(mp4)
+    assert sorted(f.name for f in bundle.iterdir()) == before
