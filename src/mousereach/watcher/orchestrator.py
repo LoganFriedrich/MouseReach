@@ -1874,6 +1874,8 @@ class BaseOrchestrator:
             # must win); otherwise keep the old behaviour, which was to work.
             reason = (_ascii(f"cannot check whether to pause: {type(e).__name__}: {e}")
                       if guard.enabled else None)
+        if not reason:
+            reason = self._blocked_reason()
 
         previous = getattr(self, '_pause_reason', None)
         self._pause_reason = reason
@@ -1914,6 +1916,8 @@ class BaseOrchestrator:
             return 'hand'
         if reason.startswith('cannot check'):
             return 'unchecked'
+        if reason.startswith('not ready'):
+            return 'not_ready'
         return 'recording'
 
     @staticmethod
@@ -1923,7 +1927,16 @@ class BaseOrchestrator:
         if kind == 'unchecked':
             return ("it stays paused until the check works, because recording "
                     "must win")
+        if kind == 'not_ready':
+            return ("work starts on its own once what is missing is there "
+                    "(mousereach-watch-status --ready lists it)")
         return "work resumes on its own once the recording program has been closed"
+
+    def _blocked_reason(self) -> Optional[str]:
+        """Why this role may start no work for a cause of its own, or None.
+        Nothing on the base role; the processing role asks whether the machine
+        is ready for pipeline work (watcher/readiness.py)."""
+        return None
 
     def _refresh_recording_settings(self) -> None:
         """Follow edits to the two recording settings without a restart.
@@ -3014,6 +3027,9 @@ class BaseOrchestrator:
             return ("a stop was requested: the file watcher_stop.flag is in this machine's "
                     "processing folder. It is left by a stop or an update; delete it when "
                     "that is finished, then run again")
+        if kind == "pause" and (detail or "").startswith("not ready"):
+            return (f"this machine is {detail}. mousereach-watch-status --ready lists "
+                    f"every input; run again once it is there")
         if kind == "share":
             return ("the shared pipeline drive is not answering"
                     + (f" ({detail})" if detail else "")
@@ -7802,6 +7818,18 @@ class ProcessingOrchestrator(BaseOrchestrator):
 
     # True only in a lane's own process (lanes.LaneWorkerOrchestrator).
     _is_lane_worker = False
+
+    def _blocked_reason(self) -> Optional[str]:
+        """No pipeline work while a required input is missing, rather than
+        analysing videos without it (watcher/readiness.py)."""
+        if self._is_lane_worker or getattr(self, 'config', None) is None:
+            return None
+        gate = getattr(self, '_readiness', None)
+        if gate is None:
+            from mousereach.watcher.readiness import ReadinessGate
+            gate = self._readiness = ReadinessGate(
+                self.config, getattr(self, 'hostname', None) or socket.gethostname())
+        return gate.reason()
 
     def _pipeline_lanes(self) -> int:
         """watcher.pipeline_lanes in force: 1 when unset, and 1 for good after

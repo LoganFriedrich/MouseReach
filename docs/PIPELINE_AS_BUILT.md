@@ -8629,3 +8629,20 @@ are current. The processing log gets a 'pipeline' / 'stopped' line. The checks
 and kinematics are one stage and are not stopped between. A machine with no
 recording settings is unchanged.
 Tests: `tests/test_pipeline_stops_in_recording_window.py`.
+
+## a machine that is not ready takes no pipeline work
+
+A step whose input is missing records "could not run" and the video goes on
+without it, so a machine short of an input would give worse results than
+another. The processing watcher (and the processing half of a single machine)
+asks first (`watcher/readiness.py`): the shared pipeline folder (when one is set), the shared lab
+settings file (readable), the watcher database, the shared record, a configured
+external database, and, when the settings have an `added_steps` section that is
+on: the frozen chain and its hash lists, the programs that start it, its working
+folder and video lists. While anything required is missing no pipeline work is
+taken: the watcher reports itself paused with the reason, logs it once, and
+lists each missing input in `attention/<host>_not_ready.json` (the dashboard's
+"Needs your attention"). Posing is not affected. The answer is kept for 10
+minutes. `mousereach-watch-status --ready` lists every input as present or
+missing and exits 1 when a required one is missing.
+Tests: `tests/test_pipeline_readiness.py`.

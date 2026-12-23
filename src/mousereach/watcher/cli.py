@@ -594,6 +594,27 @@ from ~/.mousereach/config.json; run mousereach-setup to configure).
 # STATUS COMMAND
 # =============================================================================
 
+def _print_readiness():
+    """mousereach-watch-status --ready (watcher/readiness.py)."""
+    from mousereach.config import WatcherConfig
+    from mousereach.watcher import readiness
+    try:
+        config = WatcherConfig.load()
+    except Exception as e:
+        print(f"ERROR: Failed to load the watcher settings: {e}", file=sys.stderr)
+        sys.exit(1)
+    items = readiness.check(config)
+    print("Inputs of pipeline work on this machine:")
+    for line in readiness.lines(items):
+        print(line)
+    why = readiness.reason_of(items)
+    print()
+    print("READY for pipeline work." if not why else "NOT READY: no pipeline work is taken "
+          "until the missing inputs are there.")
+    if why:
+        sys.exit(1)
+
+
 def main_status():
     """Show current pipeline state.
 
@@ -607,7 +628,7 @@ def main_status():
     # generated CLI reference recorded this machine's live state (its videos,
     # counts and the other machines' names) instead of the usage.
     _maybe_print_help("""
-usage: mousereach-watch-status [--by-animal] [--json] [--log N]
+usage: mousereach-watch-status [--by-animal] [--json] [--log N] [--ready]
 
 Show this node's pipeline state: counts by state; the videos held after a
 failed filing attempt, the failed and unresolvable videos with their reasons, and what the
@@ -617,9 +638,15 @@ status every node last reported.
   --by-animal   Per-animal breakdown with QC.
   --json        JSON output.
   --log N       Show the last N log entries (default 10).
+  --ready       List every input of pipeline work as present or missing, and
+                nothing else. Exit 1 when something required is missing: the
+                watcher then takes no pipeline work.
 """)
     # Parse args
     args = sys.argv[1:]
+    if '--ready' in args:
+        _print_readiness()
+        return
     json_output = '--json' in args
     by_animal = '--by-animal' in args
     log_limit = 10
