@@ -181,6 +181,13 @@ class VideoPrepWidget(QWidget):
         self.resize_btn.clicked.connect(self._open_resize)
         layout.addWidget(self.resize_btn)
 
+        self.alignment_btn = QPushButton("Check camera alignment...")
+        self.alignment_btn.setToolTip(
+            "Check from a still of the recording picture that every box is at the same "
+            "zoom and in the same place. Changes nothing.")
+        self.alignment_btn.clicked.connect(self._open_alignment)
+        layout.addWidget(self.alignment_btn)
+
         # === Results ===
         self.results_group = QGroupBox("Results")
         results_layout = QVBoxLayout()
@@ -199,6 +206,10 @@ class VideoPrepWidget(QWidget):
     def _open_resize(self):
         from mousereach.video_prep.resize_dialog import ResizeDialog
         ResizeDialog(self).exec_()
+
+    def _open_alignment(self):
+        from mousereach.video_prep.alignment_dialog import AlignmentDialog
+        AlignmentDialog(self).exec_()
 
     def _connect_signals(self):
         self.signals.progress.connect(self._on_progress)

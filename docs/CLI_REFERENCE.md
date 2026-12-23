@@ -36,7 +36,7 @@ walkthroughs of the review tools themselves.
 - [Main launcher](#main-launcher) -- `mousereach`
 - [Configuration and setup](#configuration-and-setup) -- `mousereach-setup`, `mousereach-fix-powershell`
 - [Pipeline Index (fast startup)](#pipeline-index-fast-startup) -- `mousereach-index-rebuild`, `mousereach-index-status`, `mousereach-index-refresh`
-- [Step 0 - Video Prep](#step-0-video-prep) -- `mousereach-crop`, `mousereach-convert`, `mousereach-prep`, `mousereach-compress`, `mousereach-fix-recording-size`
+- [Step 0 - Video Prep](#step-0-video-prep) -- `mousereach-crop`, `mousereach-convert`, `mousereach-prep`, `mousereach-compress`, `mousereach-fix-recording-size`, `mousereach-check-box-alignment`
 - [Step 1 - DLC](#step-1-dlc) -- `mousereach-dlc-batch`, `mousereach-dlc-quality`, `mousereach-dlc-compare`, `mousereach-fpfn-review`
 - [Step 2 - Segmentation](#step-2-segmentation) -- `mousereach-segment`, `mousereach-triage`, `mousereach-advance`, `mousereach-segment-review`, `mousereach-review`, `mousereach-reject-tray`
 - [Step 3 - Reach Detection](#step-3-reach-detection) -- `mousereach-detect-reaches`, `mousereach-triage-reaches`, `mousereach-advance-reaches`, `mousereach-review-reaches`
@@ -392,6 +392,66 @@ options:
 examples:
   mousereach-fix-recording-size --all --dry-run
   mousereach-fix-recording-size "20250101_CNT0101,CNT0102,CNT0103,CNT0104,CNT0105,CNT0106,CNT0107,CNT0108_P1.mkv"
+```
+
+### `mousereach-check-box-alignment`
+
+```
+usage: mousereach-check-box-alignment [-h] [--pc PC] [--scene JSON]
+                                      [--targets JSON] [--json]
+                                      PICTURE [PICTURE ...]
+
+Check that each of the eight cameras of the recording picture is zoomed and aimed alike, from the coloured reference square and the tray in each box, and say what to change in the recording program or on the camera.
+
+positional arguments:
+  PICTURE         one or more full-size frames of the recording picture (or
+                  exactly eight 480x540 box pictures, in box order)
+
+options:
+  -h, --help      show this help message and exit
+  --pc PC         which recording PC the picture is from. Only matters when
+                  the targets file has targets of their own for some PC (the
+                  shipped one has a single target for every box). Default
+                  'auto': from this computer's name, through the lab setting
+                  "box_alignment": {"hosts": {"<computer name>": "<PC name>"}}
+  --scene JSON    the recording program's scene collection file (OBS:
+                  <settings folder>/basic/scenes/<name>.json). Read only. With
+                  it, the new scale and crop of each box that is off are
+                  printed
+  --targets JSON  a targets file to use instead of the lab's or the one
+                  shipped with MouseReach
+  --json          print the result as JSON instead of the table
+
+what it needs:
+  A picture of the whole recording picture at its full size (1920x1080). On the recording
+  PC, in OBS: right-click the preview > "Screenshot (Preview)" (or the same under a
+  source or scene), which saves the canvas at full size. A frame saved from a
+  recording, or a recording itself (its middle frame is used), also works. Two or
+  three stills give steadier numbers. Take them with the trays in front of the boxes
+  and the lights as for recording, nothing covering the squares: the zoom is then
+  judged by the spacing of the tray's cells, which is far more exact than the square.
+  NOT a screenshot of the recording program's window made with the screen-capture
+  key: that is scaled, and is refused when its size differs.
+
+what it says per box:
+  on target | fix in the recording program (with --scene: the new crop and scale) |
+  CAMERA MUST BE MOVED (the camera's own picture ends before the wanted view, so no
+  crop can do it; it says how far the apparatus must come in which direction; tilt
+  the camera, take a new still, run again until it says "fix in the recording
+  program") | square not found (covered, washed out, out of view).
+
+what it changes:
+  Nothing. It reads the picture(s), the targets file and, when given, the recording
+  program's scene collection (the OBS .json), and prints. The new scale and crop are
+  for a person to type into the recording program.
+
+exit code: 0 when every box is on target, 1 when any is off or not found, 2 when the
+input cannot be used.
+
+examples:
+  mousereach-check-box-alignment still.png
+  mousereach-check-box-alignment still1.png still2.png --scene "Multi.json"
+  mousereach-check-box-alignment still.png --pc PC2 --json
 ```
 
 ### `mousereach-convert`

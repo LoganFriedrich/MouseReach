@@ -217,6 +217,64 @@ up its retries, press **Retry a collage...** in Watcher Control (or run
 `mousereach-watch-reprocess --collage "<recording file name>"`). Take the setting
 out again afterwards: while it is there, recordings of the normal size are held.
 
+## The zoom and aim of each camera
+
+The eight boxes of the recording picture come from eight separate cameras. Later
+steps use raw pixel positions and distances, so the apparatus has to look the
+same size and sit in the same place in every box. A camera that was bumped,
+swapped for another kind, or whose source was re-made in the recording program
+still records, and the singles are still cut; they just show the apparatus at
+another size or place than the videos before.
+
+**How to check.** On the recording PC, with the trays in front of the boxes,
+the lights as for recording and nothing covering the coloured reference squares:
+
+1. In the recording program save a still of the whole picture at full size
+   (OBS: right-click the preview, *Screenshot*). It must be 1920x1080. A
+   screenshot of the program's window made with the screen-capture key is
+   scaled and is refused.
+2. Window: the cropping window (`mousereach-crop-window`), button
+   **Check camera alignment...**; choose the still(s), and the program's scene
+   file if the new crop and scale are wanted (OBS: `basic/scenes/<name>.json`
+   in its settings folder), then **Check**.
+   Command: `mousereach-check-box-alignment still.png --scene "<scene>.json"`.
+
+**What it measures, per box.** The coloured square is found by colour and shape
+anywhere in the box's picture (a far-off camera is still measured; a square
+that cannot be found for sure is "not found", never guessed). The centre of its
+crosshair is the position mark. The zoom is read from the spacing of the tray's
+cells (the pitch), which repeats over many cells and is exact to a small
+fraction of a pixel; without a tray in view the square's width is used and the
+report says so (less exact: glare and exposure change the width by a few
+pixels, and the squares are not all the same apparent size).
+
+**The target** is one for every box (`video_prep/box_alignment_targets.json`):
+crosshair at x 84, y 452 of the 480x540 box picture, tray pitch 39.5 px, square
+width 49 px; on target within 8 px in position, 1.2 px in pitch (4 px in
+width). These are the medians of filed recordings, the scale and place the pose
+model and the pixel thresholds were built on. A lab names its own file in the
+lab setting `"box_alignment": {"targets_file": "<path>"}`; a file may also give
+single boxes targets of their own.
+
+**What it says, per box.**
+
+* `on target`.
+* `fix in the recording program`: with the scene file, the new crop (left, top,
+  right, bottom), scale and position of that box's source are listed beside the
+  present ones. Type the crop in, then set the source's size to exactly 480x540,
+  then its position. Zoom is corrected first, the position for the new zoom.
+* `CAMERA MUST BE MOVED`: the camera's own picture ends before the wanted view,
+  so no crop can do it. The line says how far the apparatus must come in which
+  direction in the picture (and about how many mm at the tray). Tilt or shift
+  the camera, save a new still, check again; repeat until the line reads "fix in
+  the recording program".
+* `square not found`: covered, washed out or out of view. Take another still.
+
+It changes nothing: it reads the still, the targets and the scene file, and the
+numbers are typed into the recording program by a person. Exit code 0 when all
+eight are on target, 1 otherwise, 2 when the input cannot be used; `--json` for
+a machine-readable result.
+
 ## Recordings sent from a recording PC
 
 A recording PC that sends recordings to the shared drive (see

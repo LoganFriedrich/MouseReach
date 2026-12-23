@@ -1,0 +1,22 @@
+{
+  "_comment": [
+    "Targets for mousereach-check-box-alignment, in pixels of a box's 480x540 picture.",
+    "ONE common target for every box of every recording PC: the apparatus must look",
+    "the same size and sit in the same place in all of them.",
+    "  x, y     = the centre of the crosshair on the box's coloured reference square;",
+    "  pitch    = the spacing of the tray's cells (the zoom standard when a tray is in view);",
+    "  pitch_mm = that spacing on the real tray, only used to say distances in mm;",
+    "  width    = the reference square's width (the zoom standard when no tray is in view).",
+    "The values are the medians of filed recordings: the scale and place the pose model",
+    "and the pixel thresholds of the later steps were built on.",
+    "tolerance: how far off still counts as on target.",
+    "pcs: optional targets of their own, per recording PC and box (1-4 top row left to",
+    "right, 5-8 bottom row), each replacing the common values it names, for example",
+    "  \"pcs\": {\"PC1\": {\"3\": {\"y\": 440, \"tol_y\": 12}}}",
+    "A lab uses its own file by naming it in the lab setting",
+    "\"box_alignment\": {\"targets_file\": \"<path>\"}, or with --targets."
+  ],
+  "target": {"x": 84, "y": 452, "pitch": 39.5, "pitch_mm": 10.0, "width": 49},
+  "tolerance": {"x": 8, "y": 8, "width": 4, "pitch": 1.2},
+  "pcs": {}
+}

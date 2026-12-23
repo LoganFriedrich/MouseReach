@@ -82,6 +82,8 @@ util_Tools/
 *.json
 # But track config/setup JSON files in the package
 !src/mousereach/setup/*.json
+# But track the camera alignment targets shipped with the package
+!src/mousereach/video_prep/box_alignment_targets.json
 # But track Obsidian vault template config (Improvement Process framework)
 !src/mousereach/improvement/lib/vault_template/.obsidian/*.json
 # But track production model metadata sidecars (v8 reach detector etc.)
