@@ -617,6 +617,7 @@ def stamp_segment_reviewers(
     recut: Optional[datetime] = None,
     carried=(),
     replaced=None,
+    asked_again=(),
 ) -> List[Dict[str, Any]]:
     """Give every answered record its own "reviewer" and "reviewed_at"
     (see the comment block above for why). For each record:
@@ -647,6 +648,13 @@ def stamp_segment_reviewers(
     restamping it would credit it to whoever saved next. Without
     ``replaced`` no earlier answer can be shown to be kept, and it is
     restamped as above.
+
+    ``asked_again``: segment numbers a re-cut sent back to be asked
+    (recut_voided_segments). A record for one that carries no time of its own
+    was made from the screen now, so it is this save's, even when it says what
+    the earlier answer said. WHY: keeping the earlier time left the answer
+    "given before the re-cut", and the pellet was asked for ever. A record
+    put back from a file carries its time and keeps it.
 
     Returns new record dicts; the caller's are not changed."""
     prev_doc = previous or {}
@@ -685,6 +693,11 @@ def stamp_segment_reviewers(
             who, when = rec["reviewer"], rec["reviewed_at"]
             source = rec
         else:
+            who, when = reviewer, timestamp
+        if (rec.get("segment_num") is not None
+                and int(rec["segment_num"]) in asked_again
+                and int(rec["segment_num"]) not in carried
+                and not rec.get("reviewed_at")):
             who, when = reviewer, timestamp
         if (recut is not None and when and rec.get("segment_num") is not None
                 and int(rec["segment_num"]) not in carried
@@ -726,6 +739,7 @@ def save_causal_review(
     cuts_set_at: Optional[str] = None,
     cuts_replaced: Optional[List[int]] = None,
     create_folder: bool = True,
+    asked_again=(),
 ) -> Path:
     """Write (or overwrite) the per-video causal review JSON.
 
@@ -751,6 +765,9 @@ def save_causal_review(
     durable copy must not be overwritten with whatever the window held, or an
     answer the window had not loaded would be replaced by a "not reviewed"
     placeholder and lost from every copy.
+
+    ``asked_again``: the pellets a re-cut sent back to be asked
+    (stamp_segment_reviewers).
 
     Parameters
     ----------
@@ -804,7 +821,7 @@ def save_causal_review(
     segments = stamp_segment_reviewers(
         segments, _previous_reviews(earlier), reviewer, timestamp,
         recut=_when(cuts_set_at) if cuts_set_at else None, carried=set(kept),
-        replaced=cuts_replaced)
+        replaced=cuts_replaced, asked_again=asked_again)
 
     doc: Dict[str, Any] = {
         "type": "causal_review",

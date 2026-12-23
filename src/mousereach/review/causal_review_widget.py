@@ -1357,9 +1357,11 @@ The notes box travels with the video.
         self._restore_notes = list(restored.notes)
         self._review_records = restored.records
         self._unmatched_answers = restored.unmatched
+        self._asked_again = restored.asked_again
 
         def _done(seg):
-            return segment_answered(seg, self._review_records)
+            return (seg["segment_num"] not in restored.asked_again
+                    and segment_answered(seg, self._review_records))
 
         # Triage walks only the pellets still OPEN when the video loads. A video
         # comes back (the nightly hand-score check) for new pellets, but its
@@ -2598,6 +2600,12 @@ The notes box travels with the video.
 
     def _save_segment_and_advance(self):
         """Save current segment's answers and advance."""
+        # A pellet a re-cut sent back shows its earlier answer. Saving it here
+        # is a new answer even when nothing on the panel was changed; stepping
+        # past it with Prev / Next still is not (_collect_answers).
+        shown = getattr(self, "_restored_panel", None)
+        if shown is not None and shown[0] in getattr(self, "_asked_again", ()):
+            self._restored_panel = None
         record = self._collect_answers()
         if record is None and getattr(self, "_answer_problem", None):
             # Stay on this segment: the reviewer fixes the answer or escalates.

@@ -156,6 +156,12 @@ def resolved_segments(review_doc: Optional[Dict[str, Any]],
                       seg_doc: Optional[Dict[str, Any]] = None) -> Set[int]:
     """Segment numbers a human review has actively resolved.
 
+    A pellet a re-cut sends back to be asked again
+    (causal_review_io.recut_voided_segments) is not resolved although an answer
+    is applied to it. WHY: the review gate asks it (review_gate.evaluate_gate);
+    counted as resolved here, the return scan took the video back, the gate
+    sent it to triage again, and the review windows offered nothing.
+
     A record counts as resolved when it is a person's answer
     (``causal_review_io.is_answered``): not an explicit ``reviewed: False``
     placeholder, and not a pellet saved with its outcome left undecided.
@@ -168,11 +174,13 @@ def resolved_segments(review_doc: Optional[Dict[str, Any]],
         return set()
     if seg_doc is not None:
         from .causal_review_io import (answered_segments, cuts_taken_as_made,
+                                       recut_voided_segments,
                                        segments_from_segmentation)
         current = segments_from_segmentation(seg_doc)
         if current:
-            return answered_segments(review_doc, current,
-                                     human_segmentation=cuts_taken_as_made(seg_doc))
+            human = cuts_taken_as_made(seg_doc)
+            return (answered_segments(review_doc, current, human_segmentation=human)
+                    - recut_voided_segments(review_doc, current, human_segmentation=human))
     from .causal_review_io import is_answered
     out: Set[int] = set()
     for rec in review_doc.get("segments", []):
