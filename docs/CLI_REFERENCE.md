@@ -369,8 +369,9 @@ The watcher does the same before it cuts; the window way is the button
 It changes: the recording (encoded again under the same name).
 It keeps: the original, unchanged, in Unanalyzed/Multi-Animal_Original_Size.
 It leaves alone: a recording of the right size, anything it cannot be sure of
-(it says why), and every single-animal video already cut from a recording --
-for those, use the redo-a-recording action afterwards.
+(it says why), and every single-animal video already cut from a recording.
+For those, afterwards: 'Redo a recording...' (Dashboard, Pipeline Overview
+tab) or mousereach-watch-unresolvable --forget-recordings.
 
 positional arguments:
   recording    one or more recordings: file names (looked for in the intake

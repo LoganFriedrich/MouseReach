@@ -8535,8 +8535,10 @@ black bars, tile seams and a countable frame number required), encodes it to
 `<name>.resizing.tmp` (libx264 crf 14, audio copied), checks it, moves the original to
 `Unanalyzed/Multi-Animal_Original_Size` (`Paths.ORIGINAL_SIZE_KEPT`) and gives the new file the
 name; the cut then runs in the same pass. A stop between the two moves is finished or undone by
-`recover`, called once per scan before the intake is read. A recording program starting stops it
-like a cut. "Cannot tell" is remembered by file size and time and not examined again. Not repaired:
+`recover`, called once per scan before the intake is read; it leaves a temporary file written in
+the last two minutes alone (another machine is between its moves). A recording program starting
+stops the repair like a cut, and the stop flag stops it too (a cut finishes first). It needs
+ffmpeg 5.1 or newer (`-fps_mode`); an older one ends as failed, original untouched. "Cannot tell" is remembered by file size and time and not examined again. Not repaired:
 the file is neither cut nor moved, the claim is released, the row goes to `failed` with
 `wrong recording size: ...`, and it is listed in `attention/<host>_recording_size.json`. The
 usual failed-collage retries read the size again. A size that cannot be read: not cut, asked

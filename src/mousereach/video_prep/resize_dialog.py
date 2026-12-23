@@ -23,8 +23,8 @@ INTRO = (
     "A recording made shrunk, with black bars around the picture, is encoded again at "
     "the right size. The original is kept unchanged in Unanalyzed/"
     "Multi-Animal_Original_Size. Anything that cannot be told for sure is left alone. "
-    "Single-animal videos already cut are not replaced: use the redo-a-recording action "
-    "for those. 'Check' only looks; 'Bring to the right size' works on the ticked rows "
+    "Single-animal videos already cut are not replaced: for those, use 'Redo a "
+    "recording...' (Dashboard, Pipeline Overview tab) afterwards. 'Check' only looks; 'Bring to the right size' works on the ticked rows "
     "that passed the check and takes several minutes each.")
 
 

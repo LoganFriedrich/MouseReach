@@ -164,12 +164,14 @@ and cuts it as usual. A person can do the same for one, some or all recordings:
 a path outside the pipeline folder: a `Multi-Animal_Original_Size` folder beside
 it). The new file is checked first (size, number of frames, frame rate, sound,
 it opens). If a file of that name is already kept, nothing is done. If the work
-is stopped half way, the next run finishes it or puts the original back. It
-stops, leaving the recording as it was, when a recording starts on that PC.
+is stopped half way, the next run (two minutes or more later) finishes it or
+puts the original back. It stops, leaving the recording as it was, when a
+recording starts on that PC; the watcher's repair also stops on its stop flag.
 
 **A recording that was already cut** (in `Analyzed/Multi-Animal`) can be
 repaired too, but the single-animal videos made from the shrunk picture are
-**not replaced**: use the redo-a-recording action afterwards.
+**not replaced**: afterwards use **Redo a recording...** (Dashboard, Pipeline
+Overview tab), or `mousereach-watch-unresolvable --forget-recordings`.
 
 **It is refused, with the reason, when it cannot be told for sure:** no black
 bars, bars that are not clean black, a picture that does not have the shape of

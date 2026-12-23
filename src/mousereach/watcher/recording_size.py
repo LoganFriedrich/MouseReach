@@ -209,10 +209,7 @@ def intake_check(node, name: str, data: dict) -> Optional[bool]:
     cannot = lasting = _known_refusal(node, name, sig)
     if cannot is None:
         from mousereach.watcher import recording_repair as repair
-        abort = (node._recording_abort_reason
-                 if getattr(getattr(node, "config", None), "pause_while_running", None)
-                 else None)
-        result = repair.repair(source, expected, should_abort=abort)
+        result = repair.repair(source, expected, should_abort=lambda: _why_stop(node))
         if result.outcome == repair.REPAIRED:
             logger.warning("Collage %s: %s", _ascii(name), result.message)
             try:
@@ -246,6 +243,18 @@ def intake_check(node, name: str, data: dict) -> Optional[bool]:
           "collage (mousereach-watch-reprocess --collage)."
           % (_ascii(name), why, _ascii(node.hostname)), sig=sig, cannot=lasting)
     return True
+
+
+def _why_stop(node) -> Optional[str]:
+    """Why the repair must stop now, or None. A recording starting, as for a
+    cut; and the stop flag too, which a cut only meets when it is done: a
+    repair takes longer than a stop should have to wait, and stopping it loses
+    nothing."""
+    if node._stop_requested():
+        return "the watcher was asked to stop"
+    if getattr(getattr(node, "config", None), "pause_while_running", None):
+        return node._recording_abort_reason()
+    return None
 
 
 def _file_sig(path: Path) -> Optional[list]:

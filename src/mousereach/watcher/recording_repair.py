@@ -406,6 +406,9 @@ def repair(path, expected: Optional[Tuple[int, int]] = None, dry_run: bool = Fal
         kept.parent.mkdir(parents=True, exist_ok=True)
         if kept.exists():
             raise _Stop(FAILED, "a file of this name appeared in %s" % kept.parent)
+        # Just written = still being worked on: another machine's ``recover``
+        # must not step in between the two moves (the check above takes long).
+        os.utime(new)
         os.rename(path, kept)
         try:
             os.rename(new, path)
@@ -446,10 +449,14 @@ def recover(folder, expected: Optional[Tuple[int, int]] = None) -> List[str]:
             target = new.with_name(new.name[:-len(TMP_SUFFIX)])
             kept = kept_folder(target) / target.name
             # With the recording still under its name, the leftover is a repair
-            # still running or one the next repair starts over.
-            if target.exists() or not kept.exists():
+            # still running or one the next repair starts over. A just-written
+            # one without it is between another machine's two moves.
+            if (target.exists() or not kept.exists()
+                    or time.time() - new.stat().st_mtime < TMP_BUSY_S):
                 continue
             why = _check_new(new, _measure(kept), expected)
+            if target.exists():         # another machine finished it meanwhile
+                continue
             if why:
                 os.rename(kept, target)
                 _remove(new)
@@ -564,8 +571,9 @@ def _was_cut(path: Path, claim: dict) -> bool:
 
 
 CUT_NOTE = (" NOTE: this recording was already cut. The single-animal videos made from "
-            "the old picture are NOT replaced; the next step is the redo-a-recording "
-            "action, which makes them again.")
+            "the old picture are NOT replaced; the next step is 'Redo a recording...' "
+            "(Dashboard, Pipeline Overview tab; mousereach-watch-unresolvable "
+            "--forget-recordings).")
 
 
 def repair_one(name, dry_run: bool = False) -> Tuple[Optional[Path], Result]:
@@ -585,8 +593,9 @@ def repair_one(name, dry_run: bool = False) -> Tuple[Optional[Path], Result]:
             return path, Result(REPAIRED, "an interrupted repair was finished. The original "
                                           "is kept in %s" % kept_folder(path))
     if not path.is_file():
-        return path, Result(FAILED, "a repair of it was interrupted; run without --dry-run "
-                                    "to finish it" if dry_run else "the file is not there")
+        return path, Result(FAILED, "a repair of it was interrupted or is running; in %d "
+                                    "minutes run it without --dry-run to finish it"
+                                    % (TMP_BUSY_S // 60))
     claim = _claim_state(path.name)
     if claim.get("state") == "cropping" and claim.get("hostname") != host:
         return path, Result(FAILED, "%s is cutting it right now; try again afterwards"
@@ -639,8 +648,9 @@ def main(argv=None) -> int:
             "It changes: the recording (encoded again under the same name).\n"
             "It keeps: the original, unchanged, in Unanalyzed/Multi-Animal_Original_Size.\n"
             "It leaves alone: a recording of the right size, anything it cannot be sure of\n"
-            "(it says why), and every single-animal video already cut from a recording --\n"
-            "for those, use the redo-a-recording action afterwards."),
+            "(it says why), and every single-animal video already cut from a recording.\n"
+            "For those, afterwards: 'Redo a recording...' (Dashboard, Pipeline Overview\n"
+            "tab) or mousereach-watch-unresolvable --forget-recordings."),
         epilog=("examples:\n"
                 "  mousereach-fix-recording-size --all --dry-run\n"
                 "  mousereach-fix-recording-size "

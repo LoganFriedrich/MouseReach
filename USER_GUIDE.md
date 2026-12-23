@@ -111,8 +111,8 @@ is. The watcher brings it to the right size by itself and keeps the original in
 window (`mousereach-crop-window`), press **Wrong-size recordings...**, then
 **Find all**, **Check (changes nothing)**, and **Bring to the right size...**.
 The command is `mousereach-fix-recording-size --all --dry-run`, then without
-`--dry-run`. Videos already cut from such a recording are not replaced: use the
-redo-a-recording action afterwards. Details:
+`--dry-run`. Videos already cut from such a recording are not replaced: use
+**Redo a recording...** (Dashboard, Pipeline Overview tab) afterwards. Details:
 [docs/RECORDING_ISSUES.md](docs/RECORDING_ISSUES.md#the-frame-size-of-a-recording).
 
 ### Output

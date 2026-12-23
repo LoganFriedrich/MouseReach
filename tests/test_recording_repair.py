@@ -249,6 +249,12 @@ def _crash_between_the_moves(video, monkeypatch):
         with pytest.raises(_Crash):
             rr.repair(video, EXPECTED)
     assert not video.exists()
+    _age(video.with_name(video.name + rr.TMP_SUFFIX))
+
+
+def _age(path):
+    old = time.time() - 3600
+    os.utime(path, (old, old))
 
 
 def test_a_stop_between_the_moves_is_finished_later(nas, monkeypatch):
@@ -274,11 +280,38 @@ def test_finding_an_interrupted_repair_changes_nothing(nas, monkeypatch):
     assert rs.read_frame_size(video) == EXPECTED
 
 
+def test_another_machine_between_the_two_moves_is_left_alone(nas, monkeypatch):
+    video = _video(nas / COLLAGE)
+    _crash_between_the_moves(video, monkeypatch)
+    os.utime(video.with_name(video.name + rr.TMP_SUFFIX))     # written just now
+    before = _contents(nas)
+    monkeypatch.setattr(rr, "_measure", lambda p: pytest.fail("read the file"))
+    assert rr.recover(nas, EXPECTED) == []
+    assert _contents(nas) == before
+
+
+def test_an_ffmpeg_too_old_for_the_encode_fails_and_leaves_the_original(nas, monkeypatch):
+    video = _video(nas / COLLAGE)
+    before = _contents(nas)
+    real = subprocess.Popen
+
+    def old_ffmpeg(cmd, *args, **kwargs):
+        # What a version without the option does: refuse the command line.
+        cmd = ["-no_such_option" if c == "-fps_mode" else c for c in cmd]
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(rr.subprocess, "Popen", old_ffmpeg)
+    result = rr.repair(video, EXPECTED)
+    assert result.outcome == rr.FAILED and "no_such_option" in result.message
+    assert _contents(nas) == before
+
+
 def test_a_damaged_new_file_gives_the_original_back(nas, monkeypatch):
     video = _video(nas / COLLAGE)
     before = video.read_bytes()
     _crash_between_the_moves(video, monkeypatch)
     (nas / (COLLAGE + rr.TMP_SUFFIX)).write_bytes(b"half")
+    _age(nas / (COLLAGE + rr.TMP_SUFFIX))
 
     assert rr.recover(nas, EXPECTED) == [COLLAGE]
 
@@ -318,7 +351,7 @@ def test_the_command_says_cut_singles_are_not_replaced(nas, capsys):
     done = nas.parent.parent / "Analyzed" / "Multi-Animal"
     video = _video(done / COLLAGE)
     assert rr.main([COLLAGE]) == 0
-    assert "redo-a-recording" in capsys.readouterr().out
+    assert "Redo a recording..." in capsys.readouterr().out
     assert rs.read_frame_size(video) == EXPECTED
 
 
@@ -340,7 +373,7 @@ def test_the_help_says_what_it_does(capsys):
     with pytest.raises(SystemExit):
         rr.main(["--help"])
     out = capsys.readouterr().out
-    for word in ("--dry-run", "--all", "examples", "keeps", "redo-a-recording"):
+    for word in ("--dry-run", "--all", "examples", "keeps", "Redo a recording...", "--forget-recordings"):
         assert word in out
 
 
@@ -429,6 +462,17 @@ def test_a_recording_starting_leaves_it_waiting(env, monkeypatch):
     assert calls == []
     assert env.db.get_collage(COLLAGE)["state"] == "stable"
     assert rs.read_frame_size(env.multi_animal_source / COLLAGE) == (1120, 1020)
+
+
+def test_the_stop_flag_stops_the_repair(env, monkeypatch):
+    calls = _fake_crop(monkeypatch)
+    work = _intake(env, monkeypatch)
+    env.o._stop_requested = lambda: True
+    assert env.o._process_collage(work) is False
+    assert calls == []
+    assert env.db.get_collage(COLLAGE)["state"] == "stable"
+    assert rs.read_frame_size(env.multi_animal_source / COLLAGE) == (1120, 1020)
+    assert _items(env) == []
 
 
 def test_a_repair_by_hand_lets_the_watcher_cut_it(env, monkeypatch):
