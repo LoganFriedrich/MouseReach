@@ -2005,7 +2005,7 @@ Before it starts working it checks two things (watcher/singleton.py):
 *Run chosen videos now through the watcher's own steps (the command-line twin of "Run chosen videos..." on the Run Pipeline tab). Written by hand; a regenerated file must keep it.*
 
 ```
-usage: mousereach-run-videos [-h] videos [videos ...]
+usage: mousereach-run-videos [-h] [--lanes N] videos [videos ...]
 
 Run chosen videos now, through the watcher's own steps and checks (take in,
 segmentation, reaches, outcomes, causal reach, quality check, hand-score
@@ -2014,15 +2014,25 @@ single machine a video with no pose yet is posed first, and a multi-animal
 recording in the intake folder is cut first. A video in a review queue whose
 review is finished is taken back and run. Not run (the reason is printed): a
 filed video (filed is final), a video whose review is not finished, a
-crystallized one, or anything while a watcher runs on this machine. Everything
-waiting: mousereach-watch --once.
+crystallized one, or anything while a watcher runs on this machine. Only the
+chosen videos are run: nothing else waiting is touched. Everything waiting:
+mousereach-watch --once.
 
 positional arguments:
   videos      video files (or video names)
 
 options:
   -h, --help  show this help message and exit
+  --lanes N   how many of the chosen videos are in the pipeline and filing
+              steps at once, 1 to 16, each in its own process (default: the
+              watcher.pipeline_lanes setting). 1, or one video: one after
+              another. Taking back reviews, posing and taking in stay one at a
+              time. Ctrl+C: the steps in hand finish, nothing new starts.
+              Example: mousereach-run-videos --lanes 4 A.mp4 B.mp4 C.mp4
 ```
+
+A step changes what it changes one video at a time or in lanes: see "Chosen
+videos in lanes" in `PIPELINE_AS_BUILT.md`.
 
 No automatic watcher has to be running; this command and `mousereach-watch --once`
 are the two by-hand ways to run the pipeline, and both run the watcher's own code.

@@ -138,7 +138,7 @@ def test_a_recording_is_not_cut_off_a_single_machine(tmp_path, monkeypatch):
 
 def test_the_command_prints_a_line_per_video(monkeypatch, capsys):
     from mousereach.watcher import run_one
-    monkeypatch.setattr(run_one, "run_chosen_videos", lambda vids, progress=None: [
+    monkeypatch.setattr(run_one, "run_chosen_videos", lambda vids, progress=None, lanes=None: [
         {"video": "A", "done": True}, {"video": "B", "refused": "filed"}])
     assert run_one.main(["A.mp4", "B.mp4"]) == 1
     out = capsys.readouterr().out

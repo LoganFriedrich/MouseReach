@@ -179,7 +179,7 @@ def test_chosen_videos_run_through_the_watchers_own_steps(tab, monkeypatch):
     from mousereach.watcher import run_one
     got = []
 
-    def _run(files, progress=None):
+    def _run(files, progress=None, lanes=None):
         got.append(list(files))
         progress("pipeline", "running")
         return [{"video": "A", "done": True}, {"video": "B", "refused": "filed"},
