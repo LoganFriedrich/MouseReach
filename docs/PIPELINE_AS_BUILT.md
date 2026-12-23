@@ -615,6 +615,10 @@ What changed:
   behind it (left by a rename): the marker goes into the row's error text, the
   status command counts it as "Decided, no such recording" and the retry list
   omits it (`stopped.undecided_failed_recordings`).
+- `mousereach-watch-unresolvable --forget-recordings <file of names>` deletes the
+  rows and claims of named recordings and of the videos cut from them, so a
+  replaced recording file is taken up as new (`--dry-run`, `--local-only`; no
+  file of video or results is touched; `watcher/forget.py`).
 - `mousereach-watch-unresolvable --recut <recording file>` sends a recording
   to the cut step again for its unresolvable children
   (`stopped.recut_recording`). The cut step skips a child whose row is past

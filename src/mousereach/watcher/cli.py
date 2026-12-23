@@ -3038,6 +3038,44 @@ def _pathless_working_rows(db):
     return out
 
 
+def _forget_recordings_command(args) -> None:
+    """mousereach-watch-unresolvable --forget-recordings FILE"""
+    i = args.index('--forget-recordings') + 1
+    if i >= len(args) or args[i].startswith('--'):
+        print("ERROR: --forget-recordings needs a file of recording names.", file=sys.stderr)
+        sys.exit(2)
+    try:
+        names = [ln.strip() for ln in Path(args[i]).read_text(encoding='utf-8-sig').splitlines()
+                 if ln.strip() and not ln.startswith('#')]
+    except OSError as e:
+        print(f"ERROR: could not read {args[i]}: {_ascii(e)}", file=sys.stderr)
+        sys.exit(2)
+
+    from mousereach.watcher.coordination import PipelineCoordinator
+    from mousereach.watcher.db import WatcherDB
+    from mousereach.watcher.forget import default_marker_dirs, forget_recordings
+
+    dry_run = '--dry-run' in args
+    local_only = '--local-only' in args
+    db_path = _resolve_db_path()
+    if not db_path.exists():
+        print(_no_db_yet(db_path), file=sys.stderr)
+        sys.exit(1)
+    coordinator = None if local_only else PipelineCoordinator()
+    if coordinator is not None and (coordinator.db_path is None
+                                    or not Path(coordinator.db_path).exists()):
+        print("ERROR: the shared database cannot be reached; nothing changed.", file=sys.stderr)
+        sys.exit(1)
+    counts = forget_recordings(
+        WatcherDB(db_path), names, coordinator=coordinator,
+        marker_dirs=None if local_only else default_marker_dirs(),
+        dry_run=dry_run, local_only=local_only)
+    print(f"Recordings named: {len(names)}")
+    for label, n in counts.items():
+        print(f"  {label}: {n}")
+    print("DRY RUN -- nothing was written." if dry_run else "Deleted.")
+
+
 def main_unresolvable():
     """List, sweep, or retry videos this node has no file for."""
     _maybe_print_help("""
@@ -3047,6 +3085,7 @@ usage: mousereach-watch-unresolvable [--list | --sweep | --retry] [--dry-run]
        mousereach-watch-unresolvable --undecide ID [ID ...]
        mousereach-watch-unresolvable --recut RECORDING [RECORDING ...] [--dry-run]
        mousereach-watch-unresolvable --recut --ids FILE [--dry-run]
+       mousereach-watch-unresolvable --forget-recordings FILE [--dry-run] [--local-only]
 
 Handle DB rows whose video file this node cannot find anywhere.
 
@@ -3076,6 +3115,13 @@ Handle DB rows whose video file this node cannot find anywhere.
               filed, in a review queue, decided by a person or held by a
               machine are left alone; nothing is moved or deleted. Use
               --dry-run first.
+  --forget-recordings FILE
+              FILE: one recording file name per line. Deletes this machine's
+              rows and the shared rows and claim markers for each recording
+              and the videos cut from it, so it is taken up as new. No video
+              or result file is touched. Stop the watcher first.
+  --local-only  With --forget-recordings: this machine's rows only (use it
+              once another machine has cleared the shared ones).
   --ids FILE  With --decide/--undecide/--recut: a text file, one video id
               (for --recut: one recording file name) per line.
   --reason T  With --decide: why, in one sentence (kept on the row).
@@ -3091,6 +3137,10 @@ Handle DB rows whose video file this node cannot find anywhere.
     do_decide = '--decide' in args
     do_undecide = '--undecide' in args
     do_recut = '--recut' in args
+
+    if '--forget-recordings' in args:
+        _forget_recordings_command(args)
+        return
 
     def _value(flag):
         """The one word or quoted text after ``flag``, or None."""

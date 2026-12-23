@@ -2416,6 +2416,7 @@ usage: mousereach-watch-unresolvable [--list | --sweep | --retry] [--dry-run]
        mousereach-watch-unresolvable --undecide ID [ID ...]
        mousereach-watch-unresolvable --recut RECORDING [RECORDING ...] [--dry-run]
        mousereach-watch-unresolvable --recut --ids FILE [--dry-run]
+       mousereach-watch-unresolvable --forget-recordings FILE [--dry-run] [--local-only]
 
 Handle DB rows whose video file this node cannot find anywhere.
 
@@ -2452,6 +2453,21 @@ Handle DB rows whose video file this node cannot find anywhere.
   --dry-run   With --sweep/--retry/--decide/--undecide/--recut: show what
               would change, change nothing.
 ```
+
+**Forgetting recordings.** When a recording file is replaced (for example it
+was recorded at the wrong frame size and every video cut from it is wrong),
+stop the watcher, delete the files made from it, then:
+
+```
+mousereach-watch-unresolvable --forget-recordings recordings.txt --dry-run
+mousereach-watch-unresolvable --forget-recordings recordings.txt
+```
+
+It deletes the recording's row, the rows and log lines of the videos cut from
+it, and their claims, and prints a count for each. The replaced file in
+`Unanalyzed/Multi-Animal` is then taken up as new. After one machine has done
+this and the file is back in the queue, run it on the other machines with
+`--local-only`, so the shared records of the new cut are not deleted.
 
 **Deciding a row.** An `unresolvable` row normally means "this machine has no
 file for the video, another machine has it". Some rows are for a video that
