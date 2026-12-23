@@ -103,6 +103,10 @@ under the thumb.
   at 0.25x, the desktop window's slowest speed, by its rule: one frame every
   1000 / (fps x 0.25) ms), -100, -1, +1;
 - Reach: "This one did it", "+", "Start here", "End here" (below);
+- answering that nothing did it (the "Untouched" outcome, or the "No reach"
+  row of the reach list) pauses the video and jumps to the frame an untouched
+  call opens on, shortly before the segment's end, to check that the pellet is
+  still on the pillar;
 - the reach list (left column): "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
   picker, at least three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
@@ -193,6 +197,7 @@ it through the reviewer's walk (`session.TriageSession`):
 | The pellets asked and their order, answers already saved | `build_segment_list`, `restore_saved_review`, `open_pellets` |
 | The question, the reach candidates, the default reach and outcome | `candidate_reach_ids` (same pose file), `segment_triage`, `reach_choices`, `outcome_default` |
 | The frame the pellet opens on | `opening_frame` |
+| The frame an answer that nothing did it jumps to | `untouched_frame` (`opening_frame`'s untouched case) |
 | The record | `triage_record` |
 | The checks | `answer_check`, `double_check`, `keep_answer` |
 | The save (bundle copy, durable copy, corpus index) | `write_review` |

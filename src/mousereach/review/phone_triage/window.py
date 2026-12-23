@@ -787,6 +787,7 @@ class TriagePanel(QWidget):
         self.selected = key
         if key == "none":
             self.causal, self.bounds = None, None
+            self.show_frame(self.S["untouched_frame"])
         else:
             f = (self._reach_frames(self.causal) if key == "typed"
                  else self.S["reaches"][key])
@@ -883,6 +884,8 @@ class TriagePanel(QWidget):
         self.outcome = None if (self.outcome == o and self.S["outcome_required"]) else o
         if self._no_reach():
             self.causal, self.bounds, self.selected = None, None, "none"
+            self.stop()
+            self.show_frame(self.S["untouched_frame"])
         for k, b in self.out_buttons.items():
             b.setChecked(k == self.outcome)
         self._render_reaches()

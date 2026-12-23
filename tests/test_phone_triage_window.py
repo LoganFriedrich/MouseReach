@@ -86,6 +86,31 @@ def test_the_window_claims_the_video_and_shows_the_frame_it_names(win, app):
     assert review_claims.holder(b) is None          # closing lets the video go
 
 
+@pytest.mark.parametrize("how", ["untouched", "no_reach_row"])
+def test_answering_that_nothing_did_it_jumps_to_the_segments_end(win, app, how):
+    w, _ = win
+    t = w.triage
+    assert t.cur != t.S["end_frame"] - 30
+    t.toggle_play()
+    if how == "untouched":
+        t.out_buttons["untouched"].click()
+        assert t.outcome == "untouched"
+    else:
+        row = next(t.reach_list.item(i) for i in range(t.reach_list.count())
+                   if t.reach_list.item(i).data(Qt.UserRole) == "none")
+        t._reach_tapped(row)
+    assert t.cur == t.S["end_frame"] - 30 and t.selected == "none"
+    assert abs(_shown_value(t.view) - frame_value(t.cur)) <= 4
+    assert not t.play_timer.isActive() and t.play_btn.text() == "Play"
+
+
+def test_another_outcome_leaves_the_video_where_it_is(win, app):
+    t = win[0].triage
+    before = t.cur
+    t.out_buttons["retrieved"].click()
+    assert t.cur == before
+
+
 def test_it_lays_itself_out_for_portrait_and_landscape(win, app):
     w, _ = win
     t = w.triage

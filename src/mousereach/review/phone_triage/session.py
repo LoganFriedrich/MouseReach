@@ -296,6 +296,7 @@ class TriageSession:
                 "start_frame": seg["start_frame"],
                 "end_frame": seg["end_frame"],
                 "opening_frame": ta.opening_frame(seg, rec, cand_ids, n),
+                "untouched_frame": ta.untouched_frame(seg, n),
                 "n_frames": n,
                 "fps": self.frames.fps if self.frames is not None else 60.0,
                 "kind": kind,

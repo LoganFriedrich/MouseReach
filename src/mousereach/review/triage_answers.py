@@ -460,6 +460,14 @@ def opening_frame(seg: Dict[str, Any], record, cand_ids, n_frames: int,
     return max(lo, min(hi, target))
 
 
+def untouched_frame(seg: Dict[str, Any], n_frames: int) -> int:
+    """The frame an untouched call opens on (opening_frame), for a pellet
+    whatever it was called: where the view goes when the reviewer answers
+    that nothing did it."""
+    as_untouched = {**seg, "outcome": "untouched", SUGGESTION_KEY: None}
+    return opening_frame(as_untouched, None, None, n_frames)
+
+
 # ---------------------------------------------------------------------------
 # An answer that cannot count
 # ---------------------------------------------------------------------------
