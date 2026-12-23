@@ -34,6 +34,16 @@ Run under the shared claim, before a collage is cut:
 * size unreadable -- NOT cut this time; asked again later (never at the loop's
                     full speed), and listed for a person when it goes on.
 
+THE SETTINGS CHECK (``periodic_settings_check``)
+------------------------------------------------
+So that it is put right before anything is recorded, the watcher also reads the
+recording program's own settings (OBS: the active profile's base/canvas and
+output resolution) at start and every few minutes, also while it is paused.
+READ ONLY: nothing there is ever written, locked or created. A difference is a
+WARNING, a line in ``<NAS root>/attention/<host>_recording_settings.json`` and
+one message on that PC's screen per episode. Settings that are not there or
+cannot be read are not an alarm.
+
 A person releases one on purpose by changing the expected size setting,
 restarting the watcher, and running the normal retry of a failed collage. The
 cut places do not follow that setting, so it is right only when they fit.
@@ -44,7 +54,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -53,12 +65,23 @@ from typing import Optional, Tuple
 logger = logging.getLogger(__name__)
 
 KIND = "recording_size"                 # one item per collage not cut
+SETTINGS_KIND = "recording_settings"    # this PC's recording program is set wrong
+
+# Seconds between two looks at the recording program's settings.
+CHECK_EVERY_S = 600
 
 # How often a collage whose size cannot be read is asked about again when the
 # watcher has no interval of its own.
 RETRY_UNREADABLE_S = 600
 # Unreadable this many times in one run of the watcher: listed for a person.
 LIST_UNREADABLE_AFTER = 3
+
+BOX_TITLE = "Recording size is wrong"
+BOX_TEXT = ("The recording program is set to %s (canvas) / %s (output). It must be "
+            "%s. Recordings made like this cannot be cut. Fix it in the recording "
+            "program: Settings > Video, then record.")
+NOTHING_FOUND_LINE = ("Recording size check: no recording program settings found on this "
+                      "machine; nothing to check")
 
 Size = Tuple[int, int]
 
@@ -225,3 +248,207 @@ def _unlist(node, name: str) -> None:
     from mousereach.watcher import attention
     attention.change_list(_nas_root(), node.hostname, KIND,
                           lambda items: [i for i in items if i.get("collage") != name])
+
+
+# =============================================================================
+# THE RECORDING PROGRAM'S SETTINGS (read only)
+# =============================================================================
+
+def obs_config_dir() -> Optional[Path]:
+    """OBS's settings folder, or None where there is none to look in."""
+    if sys.platform != "win32":
+        return None
+    appdata = os.environ.get("APPDATA")
+    return Path(appdata) / "obs-studio" if appdata else None
+
+
+def _read_ini(path: Path) -> dict:
+    """{section: {key: value}} of one of OBS's files, {} when it cannot be
+    read. Read by hand: the files may start with a byte-order mark and are not
+    strict INI, and a half-written or damaged one must not raise."""
+    try:
+        with open(path, "rb") as f:
+            text = f.read(1000000).decode("utf-8-sig", "replace")
+    except OSError as e:
+        logger.debug("not read: %s (%s)", _ascii(path), _ascii(e))
+        return {}
+    out: dict = {}
+    section = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = out.setdefault(line[1:-1], {})
+        elif section is not None and "=" in line:
+            key, value = line.split("=", 1)
+            section[key.strip()] = value.strip()
+    return out
+
+
+def _read_profile(folder: Path) -> Optional[dict]:
+    """{name, base, output} of one profile folder, None when it does not say
+    both sizes."""
+    ini = _read_ini(folder / "basic.ini")
+    video = ini.get("Video", {})
+    base = parse_size((video.get("BaseCX"), video.get("BaseCY")))
+    output = parse_size((video.get("OutputCX"), video.get("OutputCY")))
+    if base is None or output is None:
+        return None
+    return {"name": ini.get("General", {}).get("Name") or folder.name,
+            "base": base, "output": output}
+
+
+def read_profiles(root) -> list:
+    """The active profile of the settings folder ``root``; every profile when
+    which one is active cannot be told. [] when there is nothing readable.
+    Never raises."""
+    try:
+        if root is None or not Path(root).is_dir():
+            return []
+        root = Path(root)
+        active: dict = {}
+        # user.ini is where newer versions keep it; an older global.ini beside
+        # it can be out of date, so it is asked second.
+        for name in ("user.ini", "global.ini"):
+            basic = _read_ini(root / name).get("Basic", {})
+            if basic.get("ProfileDir") or basic.get("Profile"):
+                active = basic
+                break
+        profiles = root / "basic" / "profiles"
+        for folder in (active.get("ProfileDir"), active.get("Profile")):
+            if folder and (profiles / folder / "basic.ini").is_file():
+                one = _read_profile(profiles / folder)
+                return [one] if one else []
+        if not profiles.is_dir():
+            return []
+        every = [p for p in (_read_profile(d) for d in sorted(profiles.iterdir())
+                             if d.is_dir()) if p]
+        named = [p for p in every if p["name"] == active.get("Profile")]
+        return named or every
+    except Exception as e:
+        logger.debug("could not read the recording program's settings: %s", _ascii(e))
+        return []
+
+
+def settings_line(profile: dict, expected: Size) -> str:
+    ok = profile["base"] == expected and profile["output"] == expected
+    return ("Recording size check: recording program profile '%s' base %s, output %s, "
+            "expected %s -- %s" % (_ascii(profile["name"]), fmt(profile["base"]),
+                                   fmt(profile["output"]), fmt(expected),
+                                   "OK" if ok else "WRONG"))
+
+
+def periodic_settings_check(node) -> None:
+    """For the watcher's loop (``node`` is the watcher): at its first call, and
+    then every CHECK_EVERY_S, check the recording program's settings and take
+    finished collages off this machine's list. Never raises."""
+    try:
+        now = time.monotonic()
+        last = getattr(node, "_size_check_at", None)
+        if last is not None and now - last < CHECK_EVERY_S:
+            return
+        node._size_check_at = now
+        config = getattr(node, "config", None)
+        if getattr(config, "recording_size_check", True):
+            _check_settings(node, expected_size(config), starting=last is None)
+        elif last is None:
+            logger.info("Recording size check: off (watcher.recording_size_check is false)")
+        _on_share(_prune, node)
+    except Exception as e:
+        logger.debug("recording size check: %s", _ascii(e))
+
+
+def _on_share(fn, *args):
+    """A shared-drive call with a time limit: this runs in the watcher's loop."""
+    from mousereach import shared_drive
+    return shared_drive.call_bounded(fn, *args, timeout=shared_drive.STATUS_WRITE_TIMEOUT_S,
+                                     what="recording size list")
+
+
+def _check_settings(node, expected: Size, starting: bool) -> None:
+    profiles = read_profiles(obs_config_dir())
+    if starting:
+        for profile in profiles:
+            logger.info(settings_line(profile, expected))
+        if not profiles:
+            logger.info(NOTHING_FOUND_LINE)
+    if not profiles:
+        return
+    wrong = [p for p in profiles if p["base"] != expected or p["output"] != expected]
+    if wrong:
+        _raise_alert(node, wrong[0], expected)
+    else:
+        _clear_alert(node, profiles[0], expected)
+
+
+def _raise_alert(node, profile: dict, expected: Size) -> None:
+    from mousereach.watcher import attention, record_notice
+    base, output = fmt(profile["base"]), fmt(profile["output"])
+    says = ("%s: the recording program is set to %s (canvas) / %s (output), profile '%s'. "
+            "It must be %s. Recordings made like this cannot be cut. Fix it on that PC in "
+            "the recording program: Settings > Video."
+            % (_ascii(node.hostname), base, output, _ascii(profile["name"]), fmt(expected)))
+    if not getattr(node, "_size_settings_wrong", False):
+        node._size_settings_wrong = True
+        logger.warning(settings_line(profile, expected))
+        record_notice.notify(BOX_TITLE, BOX_TEXT % (base, output, fmt(expected)))
+    nas = _nas_root()
+    if not nas or says == getattr(node, "_size_alert_says", None):
+        return
+    item = {"kind": SETTINGS_KIND, "needs_person": True, "video_id": None,
+            "cohort_id": None, "machine": node.hostname,
+            "profile": _ascii(profile["name"]), "base": base, "output": output,
+            "expected": fmt(expected),
+            "flagged_at": datetime.now().isoformat(timespec="seconds"), "says": says}
+    if _on_share(attention.write_list, nas, node.hostname, SETTINGS_KIND, [item]):
+        node._size_alert_says = says
+
+
+def _listed(path: Path) -> bool:
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("items"))
+    except FileNotFoundError:
+        return False
+
+
+def _clear_alert(node, profile: dict, expected: Size) -> None:
+    """Take back an alert of this run, or one an earlier run left."""
+    from mousereach.watcher import attention, record_notice
+    nas = _nas_root()
+    was_wrong = getattr(node, "_size_settings_wrong", False)
+    if was_wrong:
+        record_notice.dismiss(BOX_TITLE)
+    listed = bool(nas) and _on_share(
+        _listed, Path(nas) / "attention" / ("%s_%s.json" % (node.hostname, SETTINGS_KIND)))
+    if not (was_wrong or listed):
+        return
+    if listed and not _on_share(attention.write_list, nas, node.hostname, SETTINGS_KIND, []):
+        return                          # tried again at the next check
+    node._size_settings_wrong = False
+    node._size_alert_says = None
+    logger.info("Recording size check: the recording program's settings are right again "
+                "(profile '%s', %s)", _ascii(profile["name"]), fmt(expected))
+
+
+def _prune(node) -> None:
+    """Take off this machine's list the collages that need no line any more:
+    the file left the intake, or its row says it was cut or set aside."""
+    from mousereach.watcher import attention
+    nas = _nas_root()
+    if not nas:
+        return
+
+    def wanted(item) -> bool:
+        path = Path(item.get("path") or "")
+        try:
+            if item.get("path") and path.parent.is_dir() and not path.exists():
+                return False
+        except OSError:
+            pass
+        try:
+            row = node.db.get_collage(item.get("collage")) or {}
+        except Exception:
+            return True
+        return row.get("state") not in ("cropped", "archived", "recording_issue")
+
+    attention.change_list(nas, node.hostname, KIND,
+                          lambda items: [i for i in items if wanted(i)])

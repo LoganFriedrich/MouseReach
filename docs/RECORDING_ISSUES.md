@@ -121,6 +121,29 @@ of any other size would be cut in the wrong places.
 The watcher reads the size of every multi-animal recording just before it cuts
 it. Only the size is checked, not what the picture shows.
 
+**The recording program's settings are checked too**, so that a wrong size is
+seen before anything is recorded. When the watcher starts, and every ten minutes
+after that (also while it is paused for recording), it reads the settings of
+OBS's active profile. It only reads them. If the base (canvas) or output size is
+not the expected one:
+
+* a box on that PC, once: **Recording size is wrong** -- "The recording program
+  is set to 1120x1020 (canvas) / 1120x1020 (output). It must be 1920x1080.
+  Recordings made like this cannot be cut. Fix it in the recording program:
+  Settings > Video, then record." (the numbers are the ones found);
+* a line at the top of the Dashboard's red panel and in
+  `mousereach-watch-status`, naming the PC and the profile;
+* a warning in the watcher log.
+
+When the settings are right again the line is removed. The box does not come
+back until the settings go wrong again or the watcher is restarted. At every
+start the watcher log has one line beginning `Recording size check:` that says
+what was read (`-- OK`, `-- WRONG`, or `no recording program settings found on
+this machine`). If which profile is active cannot be told, every profile is
+checked. Nothing is checked while the watcher is not running. To switch this
+settings check off, set `"recording_size_check": false` in the `watcher` section
+(recordings are still checked before they are cut).
+
 **What happens to a recording of the wrong size**
 
 * It is **not cut, not moved and not deleted**. It stays in

@@ -2551,6 +2551,11 @@ class BaseOrchestrator:
                     break
                 self._loop_turn_at = time.monotonic()
 
+                # The recording program's frame size (watcher/recording_size.py).
+                # Before the share and pause checks: it must run while paused.
+                from mousereach.watcher import recording_size
+                recording_size.periodic_settings_check(self)
+
                 # The shared drive is away: no shared-drive work this turn at
                 # all -- no scan, no claim, no pick, no pause upkeep (which
                 # touches the drive too). Claims and local files stay as they

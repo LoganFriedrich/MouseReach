@@ -8529,4 +8529,9 @@ the file is neither cut nor moved, the claim is released, the row goes to `faile
 `wrong recording size: ...`, and it is listed in `attention/<host>_recording_size.json`. The
 usual failed-collage retries read the size again. A size that cannot be read: not cut, asked
 again after ten minutes. Cutting by hand (the prep window and command) does not check the size.
+The main loop also calls `periodic_settings_check` (before the shared-drive and pause checks, so
+it runs while paused): at the first turn and every ten minutes it reads OBS's active profile
+(read only), lists a wrong size in `attention/<host>_recording_settings.json` and shows one
+message box per episode (`watcher.recording_size_check`, default true).
+
 Operator's description: docs/RECORDING_ISSUES.md. Tests: `tests/test_recording_size.py`.

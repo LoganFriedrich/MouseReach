@@ -166,6 +166,15 @@ def _recording_size_passes(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_recording_program_settings(monkeypatch):
+    """No test reads this machine's recording program settings (%APPDATA%),
+    whose sizes would decide whether a test's watcher raises an alarm. A test
+    of the settings check points obs_config_dir at its own folder."""
+    from mousereach.watcher import recording_size
+    monkeypatch.setattr(recording_size, "obs_config_dir", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _any_number_of_boundaries_is_a_full_video(request, monkeypatch):
     """The re-segmentation tool saves only a full video's 21 boundaries; tests
     use videos of a few. A test of that rule is marked ``real_full_count``."""
