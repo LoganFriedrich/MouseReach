@@ -359,8 +359,18 @@
    "covers": [
     "deploy/MouseReach-Phone-Triage.bat",
     "src/mousereach/review/phone_triage",
+    "src/mousereach/review/phone_common.py",
     "src/mousereach/review/triage_answers.py",
     "src/mousereach/review/video_frames.py"
+   ]
+  },
+  {
+   "doc": "docs/PHONE_RESEG.md",
+   "what": "The phone re-segmentation window: setting a video's boundaries from a phone",
+   "covers": [
+    "deploy/MouseReach-Phone-Reseg.bat",
+    "src/mousereach/review/phone_reseg",
+    "src/mousereach/review/phone_common.py"
    ]
   }
  ]

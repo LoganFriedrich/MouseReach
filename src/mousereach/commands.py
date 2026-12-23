@@ -146,6 +146,9 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
     "mousereach-phone-triage": ("Review",
                                 "Phone-shaped triage window, for use from a phone over "
                                 "Remote Desktop"),
+    "mousereach-phone-reseg": ("Review",
+                               "Phone-shaped re-segmentation window: set a video's "
+                               "boundaries from a phone over Remote Desktop"),
     "mousereach-fix-segmentation": ("Review",
                                     "Re-segmentation window: set or confirm a video's "
                                     "segment cuts"),

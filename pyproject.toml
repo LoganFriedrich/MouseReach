@@ -131,6 +131,7 @@ mousereach-review-outcomes = "mousereach.outcomes.cli:main_review"  # Deprecated
 mousereach-review-tool = "mousereach.review.causal_review_widget:main"
 # Phone triage: a phone-shaped desktop window for answering triage pellets
 mousereach-phone-triage = "mousereach.review.phone_triage.window:main"
+mousereach-phone-reseg = "mousereach.review.phone_reseg.window:main"
 # Bulk release check for deep-review bundles (human-invoked; every segment answered)
 mousereach-review-release = "mousereach.review.release_cli:main"
 # Save review work (segment cuts) for many videos from a table

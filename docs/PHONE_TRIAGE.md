@@ -19,8 +19,9 @@ is no server, port or password beyond the Remote Desktop login itself.
 It reads the same triage queue as the desktop window, asks the same pellets
 in the same order and saves answers with the window's own save code, so an
 answer given on the phone is the same file as one given at the desk.
-Re-segmentation and deep review are not offered here; a pellet that needs
-them is left for the desktop.
+Boundaries are set in the phone re-segmentation window
+([PHONE_RESEG.md](PHONE_RESEG.md)); "Resegment" here sends the video to that
+queue. Deep review is not offered on the phone.
 
 ---
 

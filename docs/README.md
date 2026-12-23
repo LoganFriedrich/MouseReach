@@ -20,6 +20,7 @@
 | [../USER_GUIDE.md](../USER_GUIDE.md), [../QUICKSTART.md](../QUICKSTART.md) | Using the windows |
 | [REVIEW_TOOLS.md](REVIEW_TOOLS.md) | Triage and re-segmentation, including the **Bad video, or a segment is missing** button |
 | [PHONE_TRIAGE.md](PHONE_TRIAGE.md) | The phone-shaped triage window |
+| [PHONE_RESEG.md](PHONE_RESEG.md) | The phone-shaped re-segmentation window |
 | [SENDING_RECORDINGS.md](SENDING_RECORDINGS.md), [RECORDING_ISSUES.md](RECORDING_ISSUES.md) | Getting recordings in; recordings that failed |
 | [WORK_PRIORITY.md](WORK_PRIORITY.md) | Choosing which videos come first |
 | [RESULTS_EXPORT.md](RESULTS_EXPORT.md), [SYNC_TO_DATABASE.md](SYNC_TO_DATABASE.md) | Getting results out |
