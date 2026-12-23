@@ -421,10 +421,22 @@ def opens_at_end(seg: Dict[str, Any], record) -> bool:
     return outcome in OUTCOMES_WITHOUT_A_REACH
 
 
-# Frames shown either side of the relevant reach, and how far before its start
-# a pellet opens (the reviewer sees the pellet's state before the reach).
+# Frames shown either side of the relevant reach.
 WINDOW_PAD = 45
-OPEN_LEAD = 25
+# How many frames before a reach's start every view of it lands: opening a
+# pellet, tapping the reach on the phone, selecting it on the desktop. Short on
+# purpose: a long run-up can put other reaches in front of the one that matters.
+REACH_RUN_UP = 2
+
+
+def reach_view_frame(reach_start, seg: Dict[str, Any], n_frames: int) -> int:
+    """The frame a reach is shown at: REACH_RUN_UP frames before its start,
+    kept inside the segment and the video."""
+    last = int(seg["end_frame"])
+    if n_frames > 0:
+        last = min(last, n_frames - 1)
+    first = max(0, int(seg["start_frame"]))
+    return max(first, min(last, int(reach_start) - REACH_RUN_UP))
 
 
 def segment_window(seg: Dict[str, Any], record, cand_ids, n_frames: int,
@@ -444,20 +456,17 @@ def segment_window(seg: Dict[str, Any], record, cand_ids, n_frames: int,
 
 
 def opening_frame(seg: Dict[str, Any], record, cand_ids, n_frames: int,
-                  lead: int = OPEN_LEAD, pad: int = WINDOW_PAD) -> int:
-    """The frame a pellet opens on: a little before the relevant reach (the
-    reviewer sees the pellet's state before the reach and watches it happen),
-    or ~30 frames before the segment's end for an untouched call or a segment
+                  pad: int = WINDOW_PAD) -> int:
+    """The frame a pellet opens on: the relevant reach's view
+    (reach_view_frame, the same frame choosing that reach shows), or ~30 frames before the segment's end for an untouched call or a segment
     with no reaches; inside the segment's window (segment_window)."""
+    reach = None if opens_at_end(seg, record) else relevant_reach(seg, record, cand_ids)
+    if reach is not None:
+        return reach_view_frame(reach["start"], seg, n_frames)
     lo, hi = segment_window(seg, record, cand_ids, n_frames, pad)
     lo = max(0, int(lo))
     hi = max(lo, min(n_frames - 1, int(hi)))
-    reach = None if opens_at_end(seg, record) else relevant_reach(seg, record, cand_ids)
-    if reach is not None:
-        target = int(reach["start"]) - lead
-    else:
-        target = int(seg["end_frame"]) - 30
-    return max(lo, min(hi, target))
+    return max(lo, min(hi, int(seg["end_frame"]) - 30))
 
 
 def untouched_frame(seg: Dict[str, Any], n_frames: int) -> int:
@@ -921,16 +930,16 @@ class ReachChoices(NamedTuple):
     suggested: Optional[int] = None  # index of the checker's suggested reach
 
 
-def reach_choices(seg: Dict, cand_ids) -> ReachChoices:
+def reach_choices(seg: Dict, cand_ids, record=None) -> ReachChoices:
     """The reaches the picker lists and what it starts on.
 
     Candidates = reaches algo-4's reduction could not rule out as misses; the
     reviewer normally only needs these. But the narrowing can be wrong (it
     ruled out the TRUE reach), so the ruled-out reaches are listed too, after
-    them. The likely causal reach is the candidate nearest the known
-    interaction frame: highlighted and picked when the panel opens, so the
-    reviewer confirms or overrides rather than starting from nothing --
-    unless the outcome on record cannot have a causal reach (then "no reach")."""
+    them. ``best`` is the candidate nearest the known interaction frame.
+    ``default``, picked when the pellet opens, is the reach the view opens on
+    (relevant_reach), so what is selected is what is shown; none when the
+    pellet opens at the segment's end (opens_at_end)."""
     all_reaches = seg.get("all_reaches", []) or []
     if cand_ids is not None:
         candidate = [r for r in all_reaches if r.get("reach_id") in cand_ids]
@@ -947,9 +956,13 @@ def reach_choices(seg: Dict, cand_ids) -> ReachChoices:
         best = min(range(n_cand),
                    key=lambda j: min(abs(candidate[j]["start"] - ifr),
                                      abs(candidate[j]["end"] - ifr)))
-    default = None if seg.get("outcome") in OUTCOMES_WITHOUT_A_REACH else best
-    # A checker's suggestion decides what the picker starts on: its reach, or
-    # "no reach" for a suggested untouched.
+    default = None
+    chosen = (None if opens_at_end(seg, record)
+              else relevant_reach(seg, record, cand_ids))
+    if chosen is not None:
+        default = next((i for i, r in enumerate(ordered)
+                        if (r.get("start"), r.get("end")) == (chosen["start"], chosen["end"])),
+                       None)
     sug = seg.get(SUGGESTION_KEY)
     suggested = None
     if sug:
@@ -957,7 +970,6 @@ def reach_choices(seg: Dict, cand_ids) -> ReachChoices:
         if sr is not None:
             suggested = next((i for i, r in enumerate(ordered) if r is sr or (
                 r.get("start"), r.get("end")) == (sr.get("start"), sr.get("end"))), None)
-        default = suggested
     return ReachChoices(ordered, n_cand, best, default, suggested)
 
 

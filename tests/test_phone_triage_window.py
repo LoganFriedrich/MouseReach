@@ -81,7 +81,7 @@ def test_the_window_claims_the_video_and_shows_the_frame_it_names(win, app):
     row = next(t.reach_list.item(i) for i in range(t.reach_list.count())
                if t.reach_list.item(i).data(Qt.UserRole) == 0)
     t._reach_tapped(row)
-    assert t.cur == t.S["reaches"][0]["start"] and t.selected == 0
+    assert t.cur == t.S["reaches"][0]["start"] - 2 and t.selected == 0
     w.close()
     assert review_claims.holder(b) is None          # closing lets the video go
 

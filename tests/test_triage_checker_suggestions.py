@@ -61,7 +61,7 @@ def test_the_pickers_start_on_the_suggestion():
     c = ta.reach_choices(seg, None)
     assert (c.default, c.suggested, c.best) == (0, 0, 1)
     assert ta.relevant_reach(seg, None, None) == {"start": 80, "end": 95}
-    assert ta.opening_frame(seg, None, None, 400) == 80 - ta.OPEN_LEAD
+    assert ta.opening_frame(seg, None, None, 400) == 80 - ta.REACH_RUN_UP
     assert "Suggested by checker (3 of 3)" in ta.suggestion_label(seg)
 
 
@@ -187,7 +187,7 @@ def test_the_phone_window_shows_it_and_the_pellet_stays_open(queue, tmp_path):
     assert st["default_reach"] == 0 and st["reaches"][0]["suggested"]
     assert not st["reaches"][1]["suggested"] and st["reaches"][1]["likely"]
     assert st["checker_suggestion"].startswith("Suggested by checker (3 of 3)")
-    assert st["opening_frame"] == 55
+    assert st["opening_frame"] == 78      # 2 before the suggested reach
     s.release()
     # Shown, nothing saved: no review file, the pellet is as open as before.
     assert _review(b) is None

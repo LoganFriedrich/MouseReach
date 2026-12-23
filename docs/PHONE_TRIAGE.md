@@ -109,7 +109,7 @@ under the thumb.
   still on the pillar;
 - the reach list (left column): "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
-  picker, at least three rows high and scrolled by dragging a finger. Tapping a reach jumps to its first frame and selects it; "This one
+  picker, at least three rows high and scrolled by dragging a finger. A pellet opens with the likely reach selected (the reviewer's earlier answer, else a checker's suggestion, else the algorithm's causal reach, else the candidate nearest the interaction) and the video 2 frames before that reach's start; tapping a reach selects it and jumps to the same place, 2 frames before its start, as the desktop window does; "This one
   did it" names it as the causal reach; double-tapping a reach (a mouse
   double-click through Remote Desktop) does the same, and double-tapping the
   reach marked "DID IT" unmarks it (no reach named), with the button's rules
@@ -196,7 +196,7 @@ it through the reviewer's walk (`session.TriageSession`):
 | Whether a bundle is handed to a person | `triage_bundle_eligible` (manifest, not superseded by deep review, not held for segmentation, has triage, not answered or ground-truthed) |
 | The pellets asked and their order, answers already saved | `build_segment_list`, `restore_saved_review`, `open_pellets` |
 | The question, the reach candidates, the default reach and outcome | `candidate_reach_ids` (same pose file), `segment_triage`, `reach_choices`, `outcome_default` |
-| The frame the pellet opens on | `opening_frame` |
+| The frame the pellet opens on, and a chosen reach is shown at | `opening_frame`, `reach_view_frame` (`REACH_RUN_UP`, 2 frames before the reach) |
 | The frame an answer that nothing did it jumps to | `untouched_frame` (`opening_frame`'s untouched case) |
 | The record | `triage_record` |
 | The checks | `answer_check`, `double_check`, `keep_answer` |

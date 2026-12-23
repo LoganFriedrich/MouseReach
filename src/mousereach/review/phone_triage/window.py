@@ -49,6 +49,7 @@ from qtpy.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, QG
                             QPinchGesture, QPlainTextEdit, QPushButton, QScrollArea,
                             QScroller, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
+from mousereach.review import triage_answers as ta
 from .session import IDLE_RELEASE_S, PhoneTriageError, TriageSession
 
 # The lab's tools close themselves after 30 minutes without use, warning first;
@@ -648,7 +649,11 @@ class TriagePanel(QWidget):
         rs = "no reach suggested"
         if r:
             rs = "reach %s (%s-%s)" % (r.get("reach_id", "?"), r["start"], r["end"])
-            if not st["suggestion_is_algo_call"]:
+            if st.get("suggestion_is_earlier_answer"):
+                rs += ", the earlier answer"
+            elif st.get("checker_suggestion"):
+                pass
+            elif not st["suggestion_is_algo_call"]:
                 rs += ", nearest the interaction"
         text = "Algorithm: outcome %s; %s" % (algo, rs)
         if st.get("flag_reason"):
@@ -660,8 +665,11 @@ class TriagePanel(QWidget):
         self.outcome = st.get("outcome_preselected") or None
         d = st.get("default_reach")
         self.causal = None if d is None else {"index": d}
+        if st.get("default_typed"):
+            self.causal = {"typed": list(st["default_typed"])}
         self.bounds = self._reach_frames(self.causal)
-        self.selected = (self.causal["index"] if self.causal
+        self.selected = ("typed" if self.causal and self.causal.get("typed")
+                         else self.causal["index"] if self.causal
                          else ("none" if self._no_reach() else None))
         self.notes.setPlainText("")
         self.view.reset()
@@ -791,7 +799,7 @@ class TriagePanel(QWidget):
         else:
             f = (self._reach_frames(self.causal) if key == "typed"
                  else self.S["reaches"][key])
-            self.show_frame(f["start"])
+            self.show_frame(ta.reach_view_frame(f["start"], self.S, self.S["n_frames"]))
         self._render_reaches()
 
     def _make_causal(self, key):
