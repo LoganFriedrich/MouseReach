@@ -296,7 +296,7 @@ def create_processing_manifest(
         _ran = _out.get('added_steps_run') if isinstance(_out, dict) else None
         if isinstance(_ran, dict):
             manifest['added_steps'] = {k: _ran.get(k) for k in ('chain', 'chain_sha256', 'ran_at', 'open_pellets', 'decided')}
-        # ... and one that carries answers of the blind AI checkers
+        # ... and one that carries answers of the checkers
         # (mousereach/checker_answers): the writer, the answers file(s) and
         # how many segments were written as decided by checkers.
         _chk = _out.get('checker_answers_run') if isinstance(_out, dict) else None

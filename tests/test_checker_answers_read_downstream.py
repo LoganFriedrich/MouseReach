@@ -1,4 +1,4 @@
-"""How a segment decided by the blind AI checkers reads downstream: its own source, "checkers" -- never a person's, never the algorithms'.
+"""How a segment decided by the checkers reads downstream: its own source, "checkers" -- never a person's, never the algorithms'.
 
 What is pinned, per reader:
   * review/truth_resolver.py (the truth layering the feature extractor calls): ``outcome_source`` "checkers";

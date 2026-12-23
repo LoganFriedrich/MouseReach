@@ -430,7 +430,7 @@ RERUN_MARKER_SUFFIX = "_rerun_from_segmentation.json"
 # The second run marker: a person's take-back ordered this video through the added steps of the pellet outcome algorithm and the causal reach assignment
 # algorithm (mousereach/added_steps; it makes them run whatever the settings' switch says). It belongs to the run and never leaves Processing with the video's files.
 ADDED_STEPS_MARKER_SUFFIX = "_run_added_steps.json"
-# The third run marker: a person's take-back ordered the answers of the blind AI checkers written into this video's outcome and assignment files
+# The third run marker: a person's take-back ordered the answers of the checkers written into this video's outcome and assignment files
 # (mousereach/checker_answers; the marker carries the video's rows of the answers file). It belongs to the run and never leaves Processing with the video's files.
 CHECKER_ANSWERS_MARKER_SUFFIX = "_run_checker_answers.json"
 RUN_MARKER_SUFFIXES = (RERUN_MARKER_SUFFIX, ADDED_STEPS_MARKER_SUFFIX, CHECKER_ANSWERS_MARKER_SUFFIX)

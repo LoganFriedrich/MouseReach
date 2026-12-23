@@ -41,7 +41,7 @@ outcomes):
 Provenance is stamped on every element:
     outcome_source in {"algo","checkers","human_review","ground_truth"}     (per segment)
         "checkers": no person and no algorithm step decided the segment; the
-        blind AI checkers did (mousereach/checker_answers wrote their answer
+        checkers did (mousereach/checker_answers wrote their answer
         into the outcomes file with a ``checkers`` block). It is its own
         source: never "human_review", and any person's answer or ground truth
         on the segment replaces it, as it replaces an algorithm's call.
@@ -393,7 +393,7 @@ def _apply_outcome_layers(outcomes_data: dict, layers: List[Dict[int, dict]],
     from mousereach.checker_answers import decided_by_checkers, SOURCE as _CHECKERS
     for seg in out.get("segments", []):
         if decided_by_checkers(seg):
-            # Decided by the blind AI checkers (mousereach/checker_answers): its
+            # Decided by the checkers (mousereach/checker_answers): its
             # own source, below every person's answer (a layer below replaces
             # it) and apart from the algorithms' own calls. Derived from the
             # block the writer left, whatever the file says in this field.

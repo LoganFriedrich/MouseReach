@@ -10516,7 +10516,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # manifest, the quality check, the hand-score check and the gate below
         # read the files as they read any other.
         #
-        # Just before them: the answers of the blind AI checkers
+        # Just before them: the answers of the checkers
         # (mousereach/checker_answers), for a video a person's take-back
         # ordered them for (its run marker carries the rows). They are written
         # as decided by checkers -- their own source, no algorithm version
@@ -10585,7 +10585,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                           keep_filed_decisions=_reuses_analysis)
 
     def _checker_answers(self, video_id: str) -> None:
-        """The turn of the blind AI checkers' answers
+        """The turn of the checkers' answers
         (checker_answers.run_step_status says what is written and when). Never
         raises and never fails or parks the video: answers that cannot be
         written leave the files as the steps before wrote them and say why in

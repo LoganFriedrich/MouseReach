@@ -3,8 +3,8 @@
 WHAT IS WRITTEN, AND ONLY THIS (write_answers)
     For a segment with an answer (answers.row_refusal: a case of a passed batch on which the checkers of its stage agreed) that passes every rule below:
       * outcomes file, that segment: ``outcome`` = the answer ("displaced" is written as displaced_sa, as the added steps write it),
-        ``flagged_for_review`` false, the flag reason removed, ``stage`` = ``checkers:<stage>``, and a ``checkers`` block: ``decided_by`` (the blind AI
-        checkers), ``stage`` ("three agreed" / "two stronger agreed"), ``batch`` and ``item``, ``answers_file`` and ``answers_sha256``, ``outcome_said``
+        ``flagged_for_review`` false, the flag reason removed, ``stage`` = ``checkers:<stage>``, and a ``checkers`` block: ``decided_by`` (the words "decided by the
+        checkers"), ``stage`` ("three agreed" / "two stronger agreed"), ``batch`` and ``item``, ``answers_file`` and ``answers_sha256``, ``outcome_said``
         (the checkers' word), ``reach`` and its label, ``segment_frames`` (as the checkers saw them), ``before`` (the previous call: everything the
         segment and its reaches said before), ``written_at`` and ``writer_version``;
       * assignments file, that segment's reaches: the named reach ``causal_<outcome>`` / ``is_causal``, every other reach of the segment "miss", each
@@ -62,7 +62,7 @@ from . import answers as A
 logger = logging.getLogger(__name__)
 
 ARCHIVE_KIND = "outcomes_before_checker_answers"
-DECIDED_BY = "blind AI checkers"
+DECIDED_BY = "decided by the checkers"
 _KEPT_FIELDS = ("outcome", "stage", "flagged_for_review", "flag_reason", "interaction_frame", "outcome_known_frame", "added_steps")
 _KEPT_REACH_FIELDS = ("reach_id", "start_frame", "end_frame", "label", "is_causal", "segment_outcome", "segment_ifr", "triage_reason", "added_steps")
 _PERSON_FLAGS = ("human_verified", "human_corrected", "triage_cleared")
@@ -396,7 +396,7 @@ def write_answers(folder, video_id: str, marker: dict, archive_dir=None) -> dict
         files = sorted({(r.get("file"), r.get("sha256")) for r in rows if r.get("file")}, key=str)
         files = [{"path": f, "sha256": s} for f, s in files]
     out_doc[RUN_KEY] = {"writer": "mousereach.checker_answers", "writer_version": WRITER_VERSION, "ran_at": now,
-                        "marker_requested_at": marker.get("requested_at"), "requested_by": marker.get("requested_by"),
+                        "marker_requested_at": marker.get("requested_at"),
                         "starts_at": marker.get("starts_at") or STARTS_AT_STEPS, "answers_files": files, "rows": p["n_rows"],
                         "written": len(summary["written"]), "segments_written": [x["segment_num"] for x in summary["written"]],
                         "not_written": p["not_written"], "kept_in": summary["kept_in"]}

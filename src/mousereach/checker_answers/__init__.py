@@ -1,7 +1,7 @@
-"""Answers of the blind AI checkers, written into a waiting triage video's own outcome and reach-assignment files as DECIDED BY CHECKERS.
+"""Answers of the checkers, written into a waiting triage video's own outcome and reach-assignment files as DECIDED BY CHECKERS.
 
 WHAT A CHECKER ANSWER IS
-    Open triage segments are shown, in batches with hidden test pellets (controls), to independent AI checkers that see pictures and nothing else. A
+    Open triage segments are shown, in batches with hidden test pellets (controls), to independent checkers that see pictures and nothing else. A
     segment counts as answered when all three checkers gave the same outcome and the same causal reach and the batch passed every test pellet (stage
     "three agreed"); or, at a second stage, when two stronger checkers agreed and that batch passed (stage "two stronger agreed"). The scoring is done
     outside this package; its result is a table of answers (``answers_all.csv``; answers.py says which columns are read).

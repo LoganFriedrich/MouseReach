@@ -1,4 +1,4 @@
-"""The answers of the blind AI checkers, written into a video's own files as DECIDED BY CHECKERS (mousereach/checker_answers).
+"""The answers of the checkers, written into a video's own files as DECIDED BY CHECKERS (mousereach/checker_answers).
 
 What is pinned:
   * an answer is written only when its row is a case of a passed batch on which the checkers agreed, its frames are exactly a segment of the video's
@@ -83,7 +83,7 @@ def test_an_agreed_answer_of_a_passed_batch_is_written_as_decided_by_checkers(vi
     s1 = segment(video, 1)
     assert (s1["outcome"], s1["flagged_for_review"], s1["stage"]) == ("displaced_sa", False, "checkers:three_agreed") and "flag_reason" not in s1
     block = s1["checkers"]
-    assert block["decided_by"] == "blind AI checkers" and block["stage"] == "three agreed" and block["batch"] == "b00006" and block["item"] == "C01"
+    assert block["decided_by"] == "decided by the checkers" and block["stage"] == "three agreed" and block["batch"] == "b00006" and block["item"] == "C01"
     assert block["answers_sha256"] == hashlib.sha256(table.read_bytes()).hexdigest() and block["answers_file"] == str(table)
     assert block["outcome_said"] == "displaced" and block["reach"] == [400, 412] and block["reach_label"] == "R2"
     assert block["segment_frames"] == [BOUNDS[0], BOUNDS[1]] and block["writer_version"] == checker_answers.WRITER_VERSION

@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from mousereach.config import Paths
 
-# The sources that are a PERSON's answer. "checkers" (the blind AI checkers,
+# The sources that are a PERSON's answer. "checkers" (the checkers,
 # mousereach/checker_answers) and "algo" are not: human_corrected is false there.
 PERSON_SOURCES = ("human_review", "ground_truth")
 
@@ -56,7 +56,7 @@ STATIC_COLUMNS: List[str] = [
     "flag_reason",
     # Reconciliation provenance (final answer resolved GT > review > algo, per
     # element). outcome_source in {algo, checkers, human_review, ground_truth}
-    # ("checkers": decided by the blind AI checkers, mousereach/checker_answers --
+    # ("checkers": decided by the checkers, mousereach/checker_answers --
     # no person and no algorithm step); reach_source in {algo, ground_truth};
     # algo_outcome is what the algo originally said when a human overrode it;
     # human_corrected is the convenience bool: true only for a PERSON's answer
@@ -130,7 +130,7 @@ def _row_from_reaches_json(
 ) -> Dict[str, Any]:
     """Flatten one reach record from the legacy reaches.json schema (no extended).
     ``outcome_source``: who made the outcomes file's call for the segment --
-    "algo", or "checkers" for a segment the blind AI checkers decided."""
+    "algo", or "checkers" for a segment the checkers decided."""
     extent_ruler = reach.get("max_extent_ruler")
     extent_mm = extent_ruler * 9.0 if extent_ruler is not None else None
     return {
@@ -327,7 +327,7 @@ def main() -> None:
               "yet gets basic rows from its _reaches.json and "
               "_pellet_outcomes.json: the ALGORITHM'S OWN CALLS before any "
               "person's answer (outcome_source 'algo', or 'checkers' for a "
-              "segment the blind AI checkers decided); the command names "
+              "segment the checkers decided); the command names "
               "those videos. Takes no options; runs immediately.")
         return
     processing = Paths.PROCESSING

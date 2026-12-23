@@ -48,7 +48,7 @@ visit, and a video that disagrees never gets kinematics first.
 What a person answered is never compared: a person's answer is the truth
 for that pellet, whatever the bench says.
 
-What the blind AI checkers decided is not compared either
+What the checkers decided is not compared either
 (checker_answers.decided_by_checkers: the segment carries their block and
 nothing has reopened it). WHY: their answer is the look at the footage that
 a bench disagreement asks for -- three independent checkers agreed, with
@@ -828,7 +828,7 @@ def check(video_id: str, folder: Path) -> Verdict:
         if n is None or n in answered:
             continue
         if decided_by_checkers(seg):
-            continue          # settled by the blind AI checkers (module text)
+            continue          # settled by the checkers (module text)
         a, h = ALGO_CLASS.get(seg.get("outcome")), hand.get(int(n))
         if a is None or h is None or a == h:
             continue

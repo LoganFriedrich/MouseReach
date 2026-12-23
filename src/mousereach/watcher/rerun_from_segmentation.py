@@ -76,11 +76,11 @@ still asks 'are you sure?'" do not apply (nothing is replaced and the question s
 an unreadable copy of its review, a watcher at work on it, a crystallized video) is the same with and without the flag, and the plain command without the
 flag refuses as it always did; a filed video is never taken (it is not in a queue).
 
-WITH THE ANSWERS OF THE BLIND AI CHECKERS (--checker-answers FILE_OR_FOLDER, off by default)
+WITH THE ANSWERS OF THE CHECKERS (--checker-answers FILE_OR_FOLDER, off by default)
 ------------------------------------------------------------------------------------------
     mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt [--preview]
     mousereach-rerun-from-segmentation --lot-report --checker-answers answers_all.csv --list videos.txt      (after the watcher has passed)
-Open triage segments that the blind AI checkers answered (mousereach/checker_answers says when an answer counts) are written into the video's own
+Open triage segments that the checkers answered (mousereach/checker_answers says when an answer counts) are written into the video's own
 outcome and assignment files as DECIDED BY CHECKERS -- never as a person's answer, never as a review record, and told apart from the added steps' calls.
 Each named video that is taken back carries a run marker with its rows of the answers table (pipeline/fsutil.CHECKER_ANSWERS_MARKER_SUFFIX); its run
 writes them after reach assignment, before the added steps, the checks and the gate. The entry is chosen as for --added-steps (entry_for):
@@ -559,11 +559,10 @@ def _write_checker_marker(bundle: Path, video_id: str, entry: str, rows, files) 
     from mousereach.pipeline.fsutil import write_json_atomic, CHECKER_ANSWERS_MARKER_SUFFIX
     from mousereach.checker_answers import answers as _answers
     path = Path(bundle) / ("%s%s" % (video_id, CHECKER_ANSWERS_MARKER_SUFFIX))
-    write_json_atomic(path, {"what": "write the answers of the blind AI checkers for this video's open segments as decided by checkers, ordered by a person",
+    write_json_atomic(path, {"what": "write the answers of the checkers for this video's open segments as decided by checkers, ordered by a person",
                              "starts_at": entry,
                              "answers_files": [{"path": f.get("path"), "sha256": f.get("sha256")} for f in (files or [])],
                              "answers": _answers.marker_rows(rows or []),
-                             "requested_by": os.environ.get("USERNAME", os.environ.get("USER", "unknown")),
                              "requested_at": datetime.now().isoformat(timespec="microseconds")}, indent=2)
     return path
 
@@ -1024,7 +1023,7 @@ def main(argv=None) -> int:
                           "is one of the pellet's reaches, and no input file changed after the stored run scored the video. Otherwise the chain is run. "
                           "--preview says which"))
     ap.add_argument("--checker-answers", dest="checker_answers", metavar="FILE_OR_FOLDER",
-                    help=("write the answers of the BLIND AI CHECKERS for the named triage videos (use with --list or video names, and --preview first): the "
+                    help=("write the answers of the CHECKERS for the named triage videos (use with --list or video names, and --preview first): the "
                           "checkers' answers table (answers_all.csv) or a folder holding it (also one answers_all.csv per folder directly inside). A segment "
                           "is written, as DECIDED BY CHECKERS (its own source: never a person's answer, never a review record, no algorithm version raised), "
                           "only when its row is a case of a batch that passed every test pellet on which the checkers agreed; its frames are exactly a "

@@ -3421,7 +3421,7 @@ def apply_review_overrides(
     NON-DESTRUCTIVE: returns a deep copy. The algo's originals are preserved on
     each segment as ``algo_outcome`` / ``algo_causal_reach_id``; provenance is
     recorded as ``outcome_source`` ("human_review", "algo", or "checkers" for a
-    segment the blind AI checkers decided).
+    segment the checkers decided).
 
     - A touched human outcome (retrieved / displaced_sa / displaced_outside)
       sets ``causal_reach_id`` to the human's causal-reach id.
@@ -3437,7 +3437,7 @@ def apply_review_overrides(
     by_seg = {int(k): v for k, v in (review_by_seg or {}).items()}
     from mousereach.checker_answers import decided_by_checkers, SOURCE as _CHECKERS
     for seg in out.get("segments", []):
-        # "checkers": decided by the blind AI checkers, not by an algorithm
+        # "checkers": decided by the checkers, not by an algorithm
         # step (mousereach/checker_answers); a person's answer below replaces it.
         seg["outcome_source"] = _CHECKERS if decided_by_checkers(seg) else "algo"
         sn = seg.get("segment_num")
