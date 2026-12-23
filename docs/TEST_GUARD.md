@@ -93,18 +93,37 @@ What to do: the test (not the guard) is wrong. It must point every folder it
 uses at its own temporary folder (`tmp_path`). The line tells you which folder
 it forgot.
 
-## Isolated runs
+## Every run is isolated
 
-The safest way to run the tests is *isolated*: the home folder variables
-(`USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`) point at a scratch folder,
-and every `MOUSEREACH_`, `MOUSEDB_`, `MOUSEBRAIN_` and `CONNECTOME_ROOT`
-variable is removed -- in any letter case. Then the tests cannot even find the
-real settings.
+Once the real roots are known, the test run points itself at empty scratch
+settings, so that no test reads your lab's folders or your own settings and the
+results do not depend on the machine:
 
-The guard still protects an isolated run: it reads the settings file in the
-account's real home folder (Windows keeps that location separately from the
-`USERPROFILE` variable), so the real roots are known and refused even though
-the tests themselves no longer see them.
+- the home folder variables (`USERPROFILE`, `HOME`, `APPDATA`,
+  `LOCALAPPDATA`) point at a scratch folder;
+- every `MOUSEREACH_`, `MOUSEDB_`, `MOUSEBRAIN_` and `CONNECTOME_ROOT`
+  variable is removed, in any letter case;
+- the scratch `config.json` names empty scratch folders for the shared
+  pipeline folder, the processing folder and the network drive.
+
+The real roots stay refused. On Windows the run also uses the system's fonts
+for Qt's offscreen platform (`QT_QPA_PLATFORM=offscreen`), which has none of
+its own.
+
+## Which copy of MouseReach is tested
+
+The run stops before the first test when the `mousereach` it imports is not the
+`src` folder next to `tests`, and says which copy it found. Without this a run
+from one copy of the repository silently tests whatever copy is installed. Set
+`PYTHONPATH` to that `src` folder before running (Windows Command Prompt, in the
+MouseReach folder):
+
+```
+set PYTHONPATH=%CD%\src
+python -m pytest tests
+```
+
+`python -I` ignores `PYTHONPATH`, so it cannot be used for this.
 
 ## Telling the guard about more folders
 

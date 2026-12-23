@@ -8,6 +8,10 @@ rows and claim marker files). No video or result file is touched.
 machine has cleared them and the recording is in the queue again, another
 machine may already have claimed and cut it; clearing the shared records a
 second time would delete that live work.
+
+``forget_by_name`` is the whole action, checks included: the command
+(``mousereach-watch-unresolvable --forget-recordings``) and the dashboard's
+"Redo a recording" window both call it, so they cannot differ.
 """
 from __future__ import annotations
 
@@ -118,3 +122,101 @@ def default_marker_dirs() -> list:
     if getattr(Paths, "REVIEW_ROOT", None):
         dirs.append((Path(Paths.REVIEW_ROOT) / ".return_claims", ".claim"))
     return dirs
+
+
+class ForgetRefused(RuntimeError):
+    """Not done, and why, in words for a person. Nothing was changed."""
+
+
+def _open_shared(local_only: bool):
+    """The shared records, or None when they are not to be touched."""
+    if local_only:
+        return None
+    from mousereach.watcher.coordination import PipelineCoordinator
+    coordinator = PipelineCoordinator()
+    if coordinator.db_path is None or not Path(coordinator.db_path).exists():
+        raise ForgetRefused("the shared database cannot be reached; nothing changed.")
+    return coordinator
+
+
+def _open_local(db_path):
+    from mousereach.watcher.db import WatcherDB
+    # WatcherDB creates a missing file: an empty one would "forget" nothing
+    # and look like success.
+    if not Path(db_path).exists():
+        raise ForgetRefused(f"Watcher database not found at {db_path}.")
+    return WatcherDB(Path(db_path))
+
+
+def forget_by_name(db_path, recordings: Iterable[str], dry_run: bool = False,
+                   local_only: bool = False, expect: Optional[dict] = None,
+                   require_stopped: bool = False) -> dict:
+    """``forget_recordings`` on this machine's records. Returns its counts.
+
+    ``expect``: the counts a preview showed; when they differ now, nothing is
+    deleted, so a person never deletes something other than what they read.
+    ``require_stopped``: hold the one-watcher-per-machine lock while working,
+    and refuse when a watcher has it (it works from the same rows).
+    """
+    from mousereach.watcher import singleton
+
+    names = list(recordings)
+    lock = None
+    if require_stopped:
+        try:
+            lock = singleton.acquire_watcher_lock()
+        except singleton.LockUnavailable:
+            pass  # not checkable here (not Windows), as for every other start
+        else:
+            if lock is None:
+                raise ForgetRefused(
+                    "A watcher (or a run of the pipeline) is working on this computer. "
+                    "Stop it, then try again. Nothing was changed.")
+    try:
+        coordinator = _open_shared(local_only)
+        db = _open_local(db_path)
+        kwargs = dict(coordinator=coordinator,
+                      marker_dirs=None if local_only else default_marker_dirs(),
+                      local_only=local_only)
+        if expect is not None and forget_recordings(db, names, dry_run=True, **kwargs) != expect:
+            raise ForgetRefused(
+                "The records changed since the preview, so nothing was deleted. "
+                "Press Preview again and read the new counts.")
+        return forget_recordings(db, names, dry_run=dry_run, **kwargs)
+    finally:
+        singleton.release_watcher_lock(lock)
+
+
+def report_lines(n_named: int, counts: dict, dry_run: bool) -> List[str]:
+    """What the command prints, and the window shows, for one run."""
+    return ([f"Recordings named: {n_named}"]
+            + [f"  {label}: {n}" for label, n in counts.items()]
+            + ["DRY RUN -- nothing was written." if dry_run else "Deleted."])
+
+
+def known_recordings(db_path, local_only: bool = False) -> List[str]:
+    """Recording file names this machine (and, unless ``local_only``, the
+    shared records) has on record, sorted. Names the tool cannot read as a
+    recording's are left out: it could not forget them."""
+    coordinator = _open_shared(local_only)
+    db = _open_local(db_path)
+    conn = db._get_connection()
+    try:
+        found = {r[0] for r in conn.execute("SELECT filename FROM collages").fetchall()}
+        # A machine that did not cut a recording knows it only from its videos.
+        children = {r[0] for r in conn.execute(
+            "SELECT DISTINCT collage_id FROM videos WHERE collage_id IS NOT NULL").fetchall()}
+    finally:
+        conn.close()
+    if coordinator is not None:
+        found.update(coordinator.get_all_collage_states())
+    stems = {Path(n).stem for n in found}
+    found.update(c for c in children if c and Path(c).stem not in stems)
+
+    def readable(name):
+        try:
+            single_stems(name)
+        except ValueError:
+            return False
+        return True
+    return sorted(n for n in found if readable(n))

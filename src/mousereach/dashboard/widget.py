@@ -1798,6 +1798,14 @@ class PipelineDashboard(QWidget):
         retire_btn.clicked.connect(self._retire_completed_collages)
         btn_layout.addWidget(retire_btn)
 
+        redo_btn = QPushButton("Redo a recording...")
+        redo_btn.setToolTip(
+            "For a recording file that was replaced: delete what is on record "
+            "about it, so it is taken up as new. No video or result file is "
+            "touched. Shows a preview and asks first.")
+        redo_btn.clicked.connect(self._open_redo_recording)
+        btn_layout.addWidget(redo_btn)
+
         # Short label, full sentence in the tooltip: this button's text alone
         # set the minimum width of the whole window's panel area.
         restart_btn = QPushButton("Restart processor")
@@ -2556,6 +2564,13 @@ class PipelineDashboard(QWidget):
         show_info(f"Retired {res.get('retired', 0)} collage(s) to {res.get('dest', '')}. "
                   f"The backup watcher will copy them on its next cycle.")
         self._refresh_data()
+
+    def _open_redo_recording(self):
+        """Forget replaced recordings (dashboard/redo_recording.py)."""
+        from mousereach.dashboard.redo_recording import RedoRecordingDialog
+        self._redo_dialog = RedoRecordingDialog(self, on_forgotten=self._refresh_data)
+        self._redo_dialog.setModal(True)
+        self._redo_dialog.show()
 
     def _import_archive(self):
         """Register every archived video into the tracking DB (background) so the
