@@ -60,6 +60,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
+from . import filming_problem
+
 # Outputs computed from a video's cuts. Every one describes the OLD cuts once
 # the cuts change.
 DOWNSTREAM_SUFFIXES = ("_reaches.json", "_pellet_outcomes.json",
@@ -161,6 +163,177 @@ def uncalled_reason(seg: dict) -> str:
     shown = ", ".join(str(f) for f in left[:10]) + (" ..." if len(left) > 10 else "")
     return ("%d of %d boundaries were saved without being explicitly accepted or "
             "moved (frames %s)" % (len(left), n, shown))
+
+
+# ---------------------------------------------------------------------------
+# Are these a video's finished cuts?
+# A full video has 21 boundaries: the last one closes segment 20 as the tray
+# moves out. Fewer (or more) is finished only when a filming problem says which
+# pellets the video has (filming_problem.py). Every way of saving or releasing
+# hand cuts asks here, so an unfinished set is never taken as finished.
+# ---------------------------------------------------------------------------
+
+def _full_words(n: int) -> str:
+    return ("A full video has %d boundaries: one at the start of each of the 20 segments "
+            "and one at the end of segment 20, where the tray moves out to the right. "
+            "This one has %d." % (filming_problem.FULL_BOUNDARIES, n))
+
+
+def finished_cuts(boundaries, problem: Optional[dict] = None):
+    """``(cuts to write, filming-problem record or None)`` when ``boundaries``,
+    the cuts a person placed, can be saved as a video's finished cuts; raises
+    ``filming_problem.ProblemError`` (the words are for the person) when not.
+
+    ``problem`` is the person's filming-problem answer for THIS video
+    (filming_problem.record). One only suggested from elsewhere
+    (``from_video``) is not an answer and is ignored. The cuts returned hold
+    the placeholders of pellets that were not filmed."""
+    cuts = sorted(int(b) for b in boundaries)
+    if len(cuts) < 2:
+        raise filming_problem.ProblemError("At least two cuts are needed to make a segment.")
+    twice = [a for a, b in zip(cuts, cuts[1:]) if a == b]
+    if twice:
+        raise filming_problem.ProblemError("Two cuts are on frame %d." % twice[0])
+    if problem and problem.get("from_video"):
+        problem = None
+    full = filming_problem.full_count(len(cuts))
+    if not (problem or {}).get("pellets"):
+        if not full:
+            more = len(cuts) - filming_problem.FULL_BOUNDARIES
+            raise filming_problem.ProblemError(
+                _full_words(len(cuts)) + " "
+                + ("Remove the extra %s." % ("one" if more == 1 else more) if more > 0 else
+                   "Add the missing ones, or say which segments the video has."))
+        return cuts, problem
+    plan = filming_problem.plan(cuts, problem["kind"], problem["pellets"])
+    # "Started late" and "missing" say nothing about the end of the tray: the
+    # pellets after the last cut must still be cut, or named as not there.
+    if not full and problem["kind"] in (filming_problem.STARTED_LATE, filming_problem.MISSING):
+        rest = set(range(plan.numbers[-1] + 1, filming_problem.PELLETS_PER_TRAY + 1))
+        if problem["kind"] == filming_problem.MISSING:
+            rest -= set(filming_problem.parse_pellets(str(problem["pellets"])
+                                                      .strip("[]")))
+        if rest:
+            raise filming_problem.ProblemError(
+                "With that answer the last boundary closes segment %d, not segment %d. Add "
+                "the boundaries up to the end; if the video really stops there, answer "
+                "'Only some segments are usable' instead." % (plan.numbers[-1],
+                                                              filming_problem.PELLETS_PER_TRAY))
+    return plan.boundaries, dict(problem, placeholders=plan.placeholders,
+                                 unusable_pellets=plan.unusable)
+
+
+def incomplete_reason(seg: dict) -> str:
+    """Words for a person when a saved segments file does not hold a finished
+    set of cuts (its count is not 21 and no filming problem in it says which
+    pellets the video has), '' otherwise."""
+    if ((seg or {}).get(filming_problem.KEY) or {}).get("pellets"):
+        return ""
+    n = len(_cut_list(seg))
+    if filming_problem.full_count(n):
+        return ""
+    return ("its saved cuts are not a finished set: %s Nothing says which segments the "
+            "video has" % _full_words(n))
+
+
+# ---------------------------------------------------------------------------
+# Unfinished cuts, and a person's note on the video
+# ---------------------------------------------------------------------------
+
+# Cuts a person saved as unfinished, to carry on later. WHY a file of its own:
+# the segments file is not touched, so no step, release or count can read an
+# unfinished set as the video's cuts; only the segmentation fixer reads this.
+UNFINISHED_SUFFIX = "_cuts_unfinished.json"
+
+
+def save_unfinished(bundle, stem: str, seg: dict, cuts, calls, removed_calls,
+                    by: str, problem: Optional[dict] = None) -> Path:
+    """Keep ``cuts`` and the person's calls on them in the video's queue folder.
+    ``seg`` is the segments document they were worked on from. Nothing else of
+    the video changes and it stays in the queue."""
+    path = Path(bundle) / (stem + UNFINISHED_SUFFIX)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({
+        "by": by, "at": datetime.now().isoformat(), "base_boundaries": _cut_list(seg),
+        "boundaries": sorted(int(b) for b in cuts), "calls": list(calls),
+        "removed_calls": list(removed_calls), "problem": problem}, indent=2))
+    os.replace(tmp, path)
+    return path
+
+
+def load_unfinished(bundle, stem: str, seg: dict) -> Optional[dict]:
+    """The unfinished cuts kept for this video, or None. None also when the
+    segments file's cuts are no longer the ones they were worked on from."""
+    try:
+        doc = json.loads((Path(bundle) / (stem + UNFINISHED_SUFFIX)).read_text(encoding="utf-8"))
+        if doc["base_boundaries"] != _cut_list(seg):
+            return None
+        return doc
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def drop_unfinished(bundle, stem: str) -> None:
+    """Forget the unfinished cuts (finished cuts were saved, or thrown away)."""
+    try:
+        (Path(bundle) / (stem + UNFINISHED_SUFFIX)).unlink()
+    except OSError:
+        pass
+
+
+def video_notes(bundle, stem: str) -> List[str]:
+    """Every note a person left in any copy of this video's review, oldest
+    first: notes on the whole video, and notes on a pellet (named)."""
+    from .causal_review_io import UNMATCHED_ANSWERS_KEY, review_copies
+    found = {}
+    for doc in review_copies(stem, [Path(bundle)]):
+        records = list(doc.get("segments") or []) + list(doc.get(UNMATCHED_ANSWERS_KEY) or [])
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            number = rec.get("segment_num")
+            for e in [rec] + list(rec.get("earlier_notes") or []):
+                text = str((e or {}).get("notes") or "").strip()
+                if text:
+                    words = text if number is None else "Pellet %s: %s" % (number, text)
+                    at = str(e.get("reviewed_at") or "")
+                    found[words] = max(at, found.get(words, ""))
+    return sorted(found, key=found.get)
+
+
+def add_video_note(bundle, stem: str, text: str, seg: dict) -> None:
+    """Keep a person's note on the whole video where reviewer notes live: the
+    video's review (bundle copy and lasting copy), as a note that belongs to no
+    pellet. It answers nothing, changes no answer and is never dropped by a
+    later save or re-cut."""
+    text = str(text or "").strip()
+    if not text:
+        return
+    from . import triage_answers as ta
+    from .causal_review_io import (UNMATCHED_ANSWERS_KEY, _get_timestamp, _get_username,
+                                   load_causal_review, segments_from_segmentation)
+    segments = segments_from_segmentation(seg)
+    for s in segments:
+        s["pellet_num"] = s["segment_num"]
+    earlier, _ = load_causal_review(stem, Path(bundle))
+    note = {"segment_num": None, "segment_span": None, "human": {"outcome": None},
+            "answers": {"reviewed": False}, "notes": text,
+            "reviewer": _get_username(), "reviewed_at": _get_timestamp()}
+    ta.write_review(video_stem=stem, review_dir=Path(bundle), algo_dir=Path(bundle),
+                    segment_list=segments, review_records={}, segments_data=seg or None,
+                    unmatched_answers=list((earlier or {}).get(UNMATCHED_ANSWERS_KEY) or []) + [note],
+                    in_queue_bundle=True)
+
+
+# Two cuts this close or closer are nearly always one tray move marked twice.
+# The segmentation fixer asks about them; a table save, with nobody to ask,
+# refuses the video.
+DOUBLED_CUT_FRAMES = 5
+
+
+class AnswersNotMarked(RuntimeError):
+    """The cuts were saved but the pellets a filming problem makes unusable
+    could not be marked; the video is not released."""
 
 
 class HandCutsNotSaved(RuntimeError):
@@ -477,6 +650,112 @@ def apply_ground_truth_cuts(seg_path, video_stem: str, extra_dirs=()) -> Optiona
                                       len(removed)))
 
 
+def is_uncut_bundle(bundle: Path) -> bool:
+    """A queue folder that is a video sent here with no segments file: a
+    Pillar tray (Easy and Flat are never segmented; Clear releases them), with
+    a routing record or review manifest saying a route put it here, and not a
+    hidden folder or a leftover kept for a person."""
+    from mousereach.config import is_outcome_free_tray
+    from mousereach.watcher.review_routing import LEFT_NOTE
+    bundle = Path(bundle)
+    stem = bundle.name
+    if stem.startswith(".") or is_outcome_free_tray(stem):
+        return False
+    if (bundle / LEFT_NOTE).exists():
+        return False
+    return any((bundle / n).is_file() for n in (
+        "%s_routing.json" % stem, "%s_manifest.json" % stem, "manifest.json"))
+
+
+def find_pose_file(bundle: Path, stem: str, video_dir=None) -> Optional[Path]:
+    """The video's DLC pose file: in the bundle, else where the review manifest
+    says, else beside the video (``video_dir``). None when there is none."""
+    bundle = Path(bundle)
+    pose = next(iter(bundle.glob("%sDLC*.h5" % stem)), None)
+    if pose is None:
+        try:
+            man = json.loads((bundle / ("%s_manifest.json" % stem)).read_text())
+            cand = man.get("canonical_dlc_h5_path")
+            if cand and Path(cand).is_file():
+                pose = Path(cand)
+        except Exception:
+            pass
+    if pose is None and video_dir is not None:
+        pose = next(iter(Path(video_dir).glob("%sDLC*.h5" % stem)), None)
+    return pose
+
+
+def save_fixer_cuts(seg_path, stem: str, seg: dict, boundaries, original_boundaries,
+                    calls, by: str, *, problem: Optional[dict] = None,
+                    length: int = 0, cleared_by: Optional[str] = None):
+    """The segmentation fixer's Save once every question has been answered:
+    mark the cuts as a person's, record what was done with each one, archive and
+    remove what was computed from the old cuts, write the segments file, mark
+    the pellets a filming problem makes unusable, and release the video when
+    saving its cuts answers why it was queued. The fixer and a save from a
+    table both save through here.
+
+    ``boundaries`` and ``problem`` are what finished_cuts returned: the cuts to
+    write and the filming-problem record (None for a full video). ``calls`` are
+    the boundary_calls records (BOUNDARY_CALLS_KEY) in the order they are
+    stored; ``length`` the video's frame count,
+    used only for a video with no segments file yet; ``cleared_by`` the label
+    on the release marker (None: this login).
+
+    Returns ``(removed file names, release words)``. Raises HandCutsNotSaved
+    (nothing written) or AnswersNotMarked (cuts written, not released)."""
+    seg_path = Path(seg_path)
+    bundle = seg_path.parent
+    uncut = not seg_path.is_file()
+    archive = (seg_path.parents[3] / "_archived"
+               / ("segmentation_before_human_fix_%s"
+                  % datetime.now().strftime("%Y%m%d_%H%M%S")))
+    # The fields every later step reads; boundary_source "human" keeps the
+    # segmenter from replacing the cuts on the re-run (module docstring).
+    seg = mark_as_hand_cuts(seg, boundaries, original_boundaries, by)
+    placed = bool((problem or {}).get("pellets"))
+    unusable = list(problem.get("unusable_pellets") or []) if placed else []
+    placeholders = list(problem.get("placeholders") or []) if placed else []
+    if uncut:
+        # The first segments file of a video the segmenter could not cut.
+        # fps: the segmenter's own default (it never reads the video's).
+        seg.update({"video_name": stem, "total_frames": int(length), "fps": 60.0,
+                    "candidates": [],
+                    "note": "No segmenter output: every cut set by hand."})
+        try:
+            from .release_cli import _routing_reason
+            why = _routing_reason(bundle, stem)
+        except Exception:
+            why = ""
+        seg["needs_human_resolved"] = [why or "no segments file"]
+    # What was done with every cut, keyed by frame: the proof, read by
+    # resegmented_since_entry and release_after_hand_cuts, that every boundary
+    # was explicitly accepted, moved or added. The older position-keyed
+    # "guided_walk" record of an earlier save describes other cuts; the
+    # archived copy keeps it.
+    seg[BOUNDARY_CALLS_KEY] = list(calls)
+    seg.pop("guided_walk", None)
+    seg.pop(filming_problem.KEY, None)
+    if problem:
+        seg[filming_problem.KEY] = problem
+    seg[BOUNDARY_CALLS_KEY] += [
+        {"frame": b, "action": "added", "by": problem["by"], "at": problem["at"],
+         "note": "keeps the place of a pellet that was not filmed"}
+        for b in placeholders]
+
+    removed = commit_hand_cuts(seg_path, stem, seg, archive)
+    drop_unfinished(bundle, stem)          # finished cuts replace any unfinished ones
+
+    if unusable:
+        # Before the release below: the re-run must find these answers.
+        try:
+            filming_problem.save_answers(bundle, stem, seg, problem["kind"],
+                                         unusable, problem.get("note", ""))
+        except Exception as e:
+            raise AnswersNotMarked(str(e))
+    return removed, release_after_hand_cuts(bundle, stem, cleared_by=cleared_by)
+
+
 def asked_again_note(bundle: Path, stem: str) -> str:
     """Words for the status line when, after these cuts, earlier answers will
     be asked again in triage after the re-run (review_gate.recut_voided_open,
@@ -496,7 +775,7 @@ def asked_again_note(bundle: Path, stem: str) -> str:
             "after the re-run." % n)
 
 
-def release_after_hand_cuts(bundle, stem: str) -> str:
+def release_after_hand_cuts(bundle, stem: str, cleared_by: Optional[str] = None) -> str:
     """Release a re-segmentation bundle whose cuts a person just saved, when
     that answers why it was queued. Returns words for the status line ('' when
     the folder is not a queued bundle).
@@ -524,6 +803,10 @@ def release_after_hand_cuts(bundle, stem: str) -> str:
         if left:
             return ("  NOT released: %s. Open it in the segmentation fixer, accept "
                     "or move each remaining boundary and save." % left)
+        short = incomplete_reason(seg)
+        if short:
+            return ("  NOT released: %s. Open it in the segmentation fixer and "
+                    "finish it." % short)
         from .release_cli import _names_segmentation, _routing_reason
         reason_txt = _routing_reason(bundle, stem)
         if not _names_segmentation(reason_txt):
@@ -538,7 +821,7 @@ def release_after_hand_cuts(bundle, stem: str) -> str:
         if write_clear_marker_once(marker, {
             "type": "deep_review_cleared",
             "video_stem": stem,
-            "cleared_by": _get_username(),
+            "cleared_by": cleared_by or _get_username(),
             "cleared_at": _get_timestamp(),
             "reason": "segmentation corrected by hand",
             "gated_on": "boundary_source",
