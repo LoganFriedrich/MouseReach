@@ -149,6 +149,9 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
     "mousereach-fix-segmentation": ("Review",
                                     "Re-segmentation window: set or confirm a video's "
                                     "segment cuts"),
+    "mousereach-save-from-table": ("Review",
+                                   "Save segment cuts or triage answers for many videos "
+                                   "from a CSV table, as the review windows save them"),
     "mousereach-review-release": ("Review",
                                   "List the re-segmentation queue by how finished each video "
                                   "is; --clear releases the finished ones"),

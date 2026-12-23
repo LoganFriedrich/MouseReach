@@ -258,6 +258,8 @@
     "src/mousereach/review/retired_saves.py",
     "src/mousereach/review/review_claims.py",
     "src/mousereach/review/save_panel.py",
+    "src/mousereach/review/save_from_table.py",
+    "src/mousereach/review/save_from_table_dialog.py",
     "src/mousereach/review/staging.py",
     "src/mousereach/review/triage_clearing.py",
     "src/mousereach/review/triage_status.py",

@@ -133,6 +133,8 @@ mousereach-review-tool = "mousereach.review.causal_review_widget:main"
 mousereach-phone-triage = "mousereach.review.phone_triage.window:main"
 # Bulk release check for deep-review bundles (human-invoked; every segment answered)
 mousereach-review-release = "mousereach.review.release_cli:main"
+# Save review work (segment cuts) for many videos from a table
+mousereach-save-from-table = "mousereach.review.save_from_table:main"
 # Pipeline census: total workload, per-stage breakdown, pace and ETA (headless JSON)
 mousereach-census = "mousereach.census.runner:main"
 

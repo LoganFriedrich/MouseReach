@@ -117,3 +117,49 @@ def test_the_window_counts_the_segments_and_says_which_are_not_there():
     # The numbers given for another video of the recording come first.
     assert _dialog(NINE, 13811, {"kind": fp.ONLY, "pellets": "2-9"}).field.text() == "2-9"
     assert _dialog(NINE, 13811, {"kind": fp.STARTED_LATE, "pellets": "3"}).field.text() == "3-10"
+
+
+def _cuts(n):
+    return [201 + i * 1800 for i in range(n)]
+
+
+def test_the_one_check_for_a_finished_set():
+    from mousereach.review.hand_cuts import finished_cuts
+    assert finished_cuts(_cuts(21)) == (_cuts(21), None)
+    for n in (9, 20, 22):
+        with pytest.raises(fp.ProblemError, match="21 boundaries"):
+            finished_cuts(_cuts(n))
+    # A suggestion from another video is not an answer for this one.
+    with pytest.raises(fp.ProblemError):
+        finished_cuts(_cuts(9), {"kind": fp.ONLY, "pellets": "1-8", "from_video": "x"})
+    to_write, doc = finished_cuts(_cuts(9), fp.record(fp.ONLY, "1-8", "", "tester"))
+    assert to_write == _cuts(9) and doc["pellets"] == "1-8"
+    to_write, _ = finished_cuts(_cuts(20), fp.record(fp.STARTED_LATE, "2", "", "tester"))
+    assert len(to_write) == 21
+    # "Started late" does not say the video stops early: half the tray is not finished.
+    with pytest.raises(fp.ProblemError, match="not segment 20"):
+        finished_cuts(_cuts(9), fp.record(fp.STARTED_LATE, "2", "", "tester"))
+    with pytest.raises(fp.ProblemError, match="not segment 20"):
+        finished_cuts(_cuts(9), fp.record(fp.MISSING, "3", "", "tester"))
+    assert len(finished_cuts(_cuts(20), fp.record(fp.MISSING, "20", "", "tester"))[0]) == 20
+
+
+def test_a_saved_short_set_is_not_released_and_stays_listed(tmp_path, monkeypatch):
+    """Twenty cuts saved by an older tool, or by any other editor: no way out
+    takes them as finished."""
+    from mousereach.review.hand_cuts import release_after_hand_cuts
+    from mousereach.review.resegmented import needs_recut, resegmented_since_entry
+    b = fx.make_bundle(tmp_path, n_cuts=20, calls_for=20, reason="segmentation: cuts wrong")
+    seg_path = b / ("%s_segments.json" % fx.STEM)
+    seg = json.loads(seg_path.read_text(encoding="utf-8"))
+    seg["corrected_at"] = "2099-01-02T10:00:00"
+    seg_path.write_text(json.dumps(seg), encoding="utf-8")
+    ok, why = resegmented_since_entry(b, fx.STEM)
+    assert not ok and "21 boundaries" in why
+    assert needs_recut(b, fx.STEM)[0]
+    assert "NOT released" in release_after_hand_cuts(b, fx.STEM)
+    assert not (b / ("%s_deep_review_cleared.json" % fx.STEM)).exists()
+    # The same file with the person's answer of what the video has is finished.
+    seg[fp.KEY] = fp.record(fp.ONLY, "1-19", "", "tester")
+    seg_path.write_text(json.dumps(seg), encoding="utf-8")
+    assert resegmented_since_entry(b, fx.STEM)[0]
