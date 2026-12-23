@@ -1251,7 +1251,9 @@ boundary is already correctly placed or have corrected it." So:
   released by the return scan, Clear, *Release finished videos* or the boundary
   review screen, and the fixer lists the video again. After *started late* or
   *missing segments* the last boundary must still close segment 20; a video that
-  really stops early is answered with *only some segments are usable*.
+  really stops early is answered with *only some segments are usable*. When a late start
+  pushes the first boundary along to make room (it was on frame 0), the person's
+  answer about that boundary moves with it.
 - **A video with fewer than 20 segments**: set the boundaries it has, then press
   **No more: this is all the video has** (under *Add*). Say which segments they
   are, `1-8` or, when there is no segment 1, `2-9`, and press *Yes, save*. Later

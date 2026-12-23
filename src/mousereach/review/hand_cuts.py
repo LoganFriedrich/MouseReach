@@ -183,6 +183,11 @@ def _full_words(n: int) -> str:
             "This one has %d." % (filming_problem.FULL_BOUNDARIES, n))
 
 
+# In a filming-problem record: [frame the person called, frame the cut was saved
+# on] when making room for unfilmed pellets moved it (finished_cuts).
+MOVED_KEY = "moved_cut"
+
+
 def finished_cuts(boundaries, problem: Optional[dict] = None):
     """``(cuts to write, filming-problem record or None)`` when ``boundaries``,
     the cuts a person placed, can be saved as a video's finished cuts; raises
@@ -223,8 +228,14 @@ def finished_cuts(boundaries, problem: Optional[dict] = None):
                 "the boundaries up to the end; if the video really stops there, answer "
                 "'Only some segments are usable' instead." % (plan.numbers[-1],
                                                               filming_problem.PELLETS_PER_TRAY))
-    return plan.boundaries, dict(problem, placeholders=plan.placeholders,
-                                 unusable_pellets=plan.unusable)
+    done = dict(problem, placeholders=plan.placeholders, unusable_pellets=plan.unusable)
+    # A late start on frame 0 has its first cut pushed along to make room for
+    # the places before it; the save moves the person's call with the cut.
+    done.pop(MOVED_KEY, None)
+    first = next(b for b in plan.boundaries if b not in plan.placeholders)
+    if first != cuts[0]:
+        done[MOVED_KEY] = [cuts[0], first]
+    return plan.boundaries, done
 
 
 def incomplete_reason(seg: dict) -> str:
@@ -824,6 +835,12 @@ def save_fixer_cuts(seg_path, stem: str, seg: dict, boundaries, original_boundar
     # "guided_walk" record of an earlier save describes other cuts; the
     # archived copy keeps it.
     seg[BOUNDARY_CALLS_KEY] = list(calls)
+    was, now = (problem or {}).get(MOVED_KEY) or (None, None)
+    if now is not None:
+        seg[BOUNDARY_CALLS_KEY] = [
+            dict(c, frame=now, shown_frame=c.get("shown_frame", was))
+            if c.get("frame") == was and c.get("action") in CALLED_ACTIONS else c
+            for c in calls]
     seg.pop("guided_walk", None)
     seg.pop(filming_problem.KEY, None)
     if problem:
