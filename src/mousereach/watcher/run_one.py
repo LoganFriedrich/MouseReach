@@ -1049,11 +1049,14 @@ def cut_recording(video, progress: Optional[Callable[[str, str], None]] = None) 
 
 def lanes_setting() -> int:
     """watcher.pipeline_lanes of this machine: what a run of chosen videos
-    uses unless told otherwise. 1 when the settings cannot be read."""
+    uses unless told otherwise. 1 when the settings cannot be read, and with
+    "auto" (which is the watcher's own control of its drain: a run by hand
+    takes more than one only when a number says so)."""
     try:
         from mousereach.config import WatcherConfig, pipeline_lanes_from
-        return pipeline_lanes_from(getattr(WatcherConfig.load(), "pipeline_lanes", 1),
-                                   warn=False)
+        lanes = pipeline_lanes_from(getattr(WatcherConfig.load(), "pipeline_lanes", 1),
+                                    warn=False)
+        return 1 if lanes == "auto" else lanes
     except Exception:
         return 1
 

@@ -92,7 +92,8 @@ Other watcher settings (all under "watcher" in the same file; the default applie
   - watcher.max_local_pending - (processing server) how many newly posed videos intake may hold in its local Processing folder, waiting for the pipeline, before it takes in no more, default 2. Videos that came in another way (taken back from a review queue, ordered re-run from a step, a filed video's re-run) and videos held for their hand scores or a refused route are not counted (`_counts_against_intake`; section "the intake limit counts only intake").
   - watcher.idle_pipeline_batch - (a single machine's automatic watcher) how many new pipeline items it takes while there is nothing to pose, before it looks for pose work again, default 4.
   - watcher.drain_seconds - (processing server, and the processing half of a single machine) how long, after one scan, the watcher goes on working through the items that are ready before it scans again, default 300, at most 900 (more, or infinity, counts as 900, with one warning in the log). 0, a negative number or text = one item per scan, as the loop used to run. true/false is refused: the default is used, with a warning. A graphics-card PC ignores it (section "the processing watcher works through ready items between scans"). A running watcher reads it at its start, so a change needs the stop-flag restart.
-  - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own, default 1 (one at a time, exactly as before), at most 16 (more counts as 16, with a warning). Text, a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
+  - watcher.pipeline_lanes - (processing server, and the processing half of a single machine) how many videos a drain runs at once through the pipeline steps and filing, each in a worker process of its own. "auto" (the value when absent): the watcher raises and lowers the number itself as the load allows (section "automatic lanes"). A number is fixed: 1 = one at a time, at most 16 (more counts as 16, with a warning). Text other than "auto", a fraction or true/false is refused: 1, with a warning. Intake, re-runs of filed videos, the scan and the review return stay one at a time in the watcher itself. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "pipeline lanes").
+  - watcher.resource_share - how much of this computer MouseReach may use, a whole percent 10 to 100 (default 75): the ceiling of automatic lanes.
   - watcher.review_return_sweep_seconds - (processing server, and the processing half of a single machine) the longest the review return goes without looking at any one bundle of the review queues in full, default 3600 (an hour), at most 86400 (more, or infinity, counts as 86400, with one warning). Between two such looks a bundle is looked at on the first scan after anything the return can see about it changes. 0 or a negative number = every bundle on every return scan, exactly as the return ran before this setting existed. Text, NaN or true/false is refused: the default, with a warning. A graphics-card PC ignores it. A running watcher reads it at its start, so a change needs the stop-flag restart (section "the scan steps look at what changed").
   - watcher.repose_batch - how many re-pose requests a GPU node holds at once, default 2.
   - watcher.dlc_config_path - the DeepLabCut project's config.yaml. Unset = nothing is posed (section 3, step 5).
@@ -2339,7 +2340,8 @@ single cycles, the budget, stop flag, pause, a failing and a raising item, setti
 
 ## pipeline lanes
 
-**What it is.** `watcher.pipeline_lanes` N (default 1) lets the processing
+**What it is.** `watcher.pipeline_lanes` N (or "auto", the value when absent:
+section "automatic lanes") lets the processing
 watcher's drain run up to N videos at once through the pipeline steps and filing.
 With 1 nothing changes: the drain is the one above, item by item, in the watcher's
 own process. With N > 1 the 'pipeline' and 'archive' items (the first item of a
@@ -8629,6 +8631,34 @@ are current. The processing log gets a 'pipeline' / 'stopped' line. The checks
 and kinematics are one stage and are not stopped between. A machine with no
 recording settings is unchanged.
 Tests: `tests/test_pipeline_stops_in_recording_window.py`.
+
+## automatic lanes
+
+`watcher.pipeline_lanes` "auto" leaves the number of lanes to the watcher
+(`watcher/lanes.py`, `LaneController`); nobody tunes it. `watcher.resource_share`
+(percent, default 75) says how much of the computer it may use.
+
+- Processors: those the process is allowed. A job object's limit across
+  processor groups is read from the job.
+- Ceiling: the share of those processors / 3, and the share of the memory /
+  2.5 GB, the smaller; at least 1, at most 32. Measured per lane (two filed
+  videos' pipeline steps on copies): 1.5 (with the added steps) to 2.8 processors on average, 10 at
+  the peak; 2.0 to 2.4 GB committed at the peak.
+- Every 15 s of a drain the watcher reads how busy the allowed processors are
+  (all programs, a pose beside it included) and the free memory. One lane more
+  after two looks 15 points under the share with memory for two more lanes; one
+  less after two looks over the share, or at once when less than (100 - share)
+  percent of the memory is free. A running lane is never stopped: a lower
+  number only means no new video starts until fewer run. Idle lane processes
+  are ended when memory is short.
+- Each change is logged (`Pipeline lanes: 8 -> 9: ...`). The count is in the
+  node status report and in `<processing folder>/lanes_status.json`, which the
+  setup window reads (`watcher/resource_share.py`: `current_resource_use`,
+  `validate_resource_share`).
+- A run of chosen videos is not controlled this way: it takes more than one
+  lane only when `watcher.pipeline_lanes` is a number or `--lanes` says so.
+
+Tests: `tests/test_automatic_lanes.py`.
 
 ## a machine that is not ready takes no pipeline work
 

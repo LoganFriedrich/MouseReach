@@ -59,6 +59,7 @@ from mousereach.watcher.work_priority import load_lab_policy, LAB_PRIORITY_HINT
 from mousereach.config import (
     DEFAULT_DRAIN_SECONDS, drain_seconds_from,
     DEFAULT_PIPELINE_LANES, pipeline_lanes_from,
+    AUTO_PIPELINE_LANES, DEFAULT_RESOURCE_SHARE,
     Paths, WatcherConfig, require_processing_root, parse_tray_type,
     get_video_id, AnimalID, is_outcome_free_tray
 )
@@ -7832,13 +7833,79 @@ class ProcessingOrchestrator(BaseOrchestrator):
         return gate.reason()
 
     def _pipeline_lanes(self) -> int:
-        """watcher.pipeline_lanes in force: 1 when unset, and 1 for good after
-        a lane could not even start (_lane_event says why)."""
+        """The size of the lanes: a fixed watcher.pipeline_lanes, or with
+        "auto" the ceiling this machine's resource share allows. 1 when the
+        config says nothing, and 1 for good after a lane could not even start
+        (_lane_event says why)."""
         if getattr(self, '_lanes_off_because', None):
             return 1
-        return pipeline_lanes_from(
+        lanes = pipeline_lanes_from(
             getattr(getattr(self, 'config', None), 'pipeline_lanes', DEFAULT_PIPELINE_LANES),
             warn=False)
+        if lanes != AUTO_PIPELINE_LANES:
+            return lanes
+        controller = self._lane_controller()
+        return controller.ceiling if controller is not None else 1
+
+    def _lane_controller(self):
+        """The controller of "auto" lanes (watcher/lanes.py), built on first
+        use; None when the machine's load cannot be read (then 1 lane)."""
+        controller = getattr(self, '_lane_controller_', None)
+        if controller is None:
+            from mousereach.watcher import lanes
+            try:
+                controller = lanes.LaneController(
+                    getattr(self.config, 'resource_share', DEFAULT_RESOURCE_SHARE))
+            except Exception as e:
+                self._lanes_off_because = "the machine's load cannot be read: %s" % e
+                logger.warning("Pipeline lanes: %s; one video at a time", self._lanes_off_because)
+                return None
+            self._lane_controller_ = controller
+            logger.info("Pipeline lanes (auto): %d now, at most %d (%s)",
+                        controller.lanes, controller.ceiling, controller.reason)
+            self._note_lane_status()
+        return controller
+
+    def _lanes_allowed(self) -> int:
+        """How many lanes may be running after the next start: the fixed
+        number, or what the controller says of the load now."""
+        size = self._pipeline_lanes()
+        if size <= 1 or getattr(self.config, 'pipeline_lanes', None) != AUTO_PIPELINE_LANES:
+            return size
+        controller = self._lane_controller()
+        said = controller.check()
+        if said:
+            logger.info("Pipeline lanes: %s", said)
+            if "memory is short" in said and getattr(self, '_lane_pool_', None) is not None:
+                self._lane_pool_.trim(controller.lanes)
+            self._note_lane_status()
+        return controller.lanes
+
+    def _lane_status(self) -> Optional[dict]:
+        """{"mode", "now", "ceiling", "share", "processors", "reason"} of the
+        lanes of this watcher, or None before there is anything to say."""
+        controller = getattr(self, '_lane_controller_', None)
+        if controller is None:
+            return None
+        return {"mode": "auto", "now": controller.lanes, "ceiling": controller.ceiling,
+                "share": controller.share, "processors": controller.processors,
+                "reason": controller.reason}
+
+    def _note_lane_status(self) -> None:
+        """Keep the lane count where the setup window reads it
+        (watcher/resource_share.py). Never raises."""
+        try:
+            from mousereach.watcher import resource_share
+            resource_share.write_status(self._lane_status())
+        except Exception as e:
+            logger.debug(f"could not note the lane count: {e}")
+
+    def _work_report(self) -> dict:
+        report = super()._work_report()
+        lanes = self._lane_status()
+        if lanes:
+            report["lanes"] = lanes
+        return report
 
     def _held_by_lanes(self) -> set:
         """Videos no pick may offer now: those a lane holds, and those whose
@@ -8159,7 +8226,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                 ", ".join(str(n) for n in ended), int(lanes.STOP_WAIT_S))
                     take(pool.poll(lanes.POLL_S))
                     continue
-                if not pool.free_lanes():
+                if not pool.free_lanes() or len(pool.busy()) >= self._lanes_allowed():
                     take(pool.poll(lanes.POLL_S))
                     continue
                 t = time.monotonic()

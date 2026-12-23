@@ -1022,18 +1022,71 @@ def drain_seconds_from(value, warn: bool = True) -> float:
 # (WatcherConfig.pipeline_lanes). 1 = one after another in the watcher's own
 # process, the loop exactly as it was before lanes existed.
 DEFAULT_PIPELINE_LANES = 1
-# The most lanes a drain may use (a larger watcher.pipeline_lanes counts as
-# this). WHY a cap: every lane is a separate process holding its own copy of
-# the analysis code and one video's data (several hundred MB), and the lanes
-# share the machine with people reviewing on it; past this, a lane adds memory
-# and contention for the shared drive and the shared record, not videos.
+# watcher.pipeline_lanes "auto" (what a loaded config says when the setting is
+# absent): the watcher raises and lowers the number itself as the machine's
+# load allows (watcher/lanes.py LaneController), within watcher.resource_share.
+AUTO_PIPELINE_LANES = "auto"
+# The most lanes a typed watcher.pipeline_lanes (or --lanes) may ask for (a
+# larger one counts as this). WHY a cap: every lane is a separate process
+# holding its own copy of the analysis code and one video's data, and the lanes
+# share the machine with people reviewing on it.
 MAX_PIPELINE_LANES = 16
+# The most "auto" may reach. Its own ceiling follows the processors allowed and
+# the memory (watcher/lanes.py lane_ceiling), which on the largest machine
+# measured (92 processors allowed) gives 23 at the default share and 30 at 100
+# percent: the typed cap would leave a quarter of that machine idle. Past 32
+# the lanes wait on the shared drive and the shared record, not on processors.
+MAX_AUTO_LANES = 32
+
+# watcher.resource_share: how much of this computer MouseReach may use, a whole
+# percent of the processors it is allowed and of the memory.
+DEFAULT_RESOURCE_SHARE = 75
+MIN_RESOURCE_SHARE = 10
+MAX_RESOURCE_SHARE = 100
+
+
+def validate_resource_share(value) -> int:
+    """``value`` as a watcher.resource_share: a whole percent from 10 to 100
+    (a number, or text holding one). Raises ValueError with a message for a
+    person."""
+    bad = ("the resource share is a whole percent from %d to %d, not %r"
+           % (MIN_RESOURCE_SHARE, MAX_RESOURCE_SHARE, value))
+    if isinstance(value, bool):
+        raise ValueError(bad)
+    try:
+        if isinstance(value, str):
+            share = int(value.strip().rstrip("%").strip())
+        else:
+            share = int(value)
+            if share != value:
+                raise ValueError(bad)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(bad) from None
+    if not MIN_RESOURCE_SHARE <= share <= MAX_RESOURCE_SHARE:
+        raise ValueError(bad)
+    return share
+
+
+def resource_share_from(value) -> int:
+    """The watcher.resource_share in force for a value read from the config
+    file: 75 when absent or unusable (with one warning). Never raises."""
+    if value is None:
+        return DEFAULT_RESOURCE_SHARE
+    try:
+        return validate_resource_share(value)
+    except ValueError as e:
+        import logging
+        logging.getLogger(__name__).warning("watcher.resource_share: %s; using %d",
+                                            e, DEFAULT_RESOURCE_SHARE)
+        return DEFAULT_RESOURCE_SHARE
 
 
 def pipeline_lanes_from(value, warn: bool = True) -> int:
     """The watcher.pipeline_lanes in force for a value read from the config file.
 
-    * absent (None): DEFAULT_PIPELINE_LANES (1);
+    * absent (None): DEFAULT_PIPELINE_LANES (1); a loaded WatcherConfig asks
+      with "auto" instead;
+    * "auto": "auto";
     * a true/false value, text, a fraction, NaN: refused, 1, with one warning
       (true would otherwise read as 1 and false as 0 without anyone meaning it);
     * below 1: 1 (there is always the one lane the watcher itself is);
@@ -1045,6 +1098,8 @@ def pipeline_lanes_from(value, warn: bool = True) -> int:
     log = logging.getLogger(__name__)
     if value is None:
         return DEFAULT_PIPELINE_LANES
+    if isinstance(value, str) and value.strip().lower() == AUTO_PIPELINE_LANES:
+        return AUTO_PIPELINE_LANES
     refused = isinstance(value, (bool, str, bytes))
     lanes = None
     if not refused:
@@ -1208,7 +1263,13 @@ class WatcherConfig:
         # the 'pipeline' and 'archive' items of a drain; intake, re-runs of
         # filed videos and the scan phase stay as they are. See
         # mousereach/watcher/lanes.py and ProcessingOrchestrator._pipeline_lanes.
-        self.pipeline_lanes: int = pipeline_lanes_from(cfg.get('pipeline_lanes'))
+        # "auto" (the value when absent) or a fixed number, the override.
+        lanes_value = cfg.get('pipeline_lanes')
+        self.pipeline_lanes = pipeline_lanes_from(
+            AUTO_PIPELINE_LANES if lanes_value is None else lanes_value)
+        # How much of this computer MouseReach may use (percent); the ceiling
+        # of automatic lanes.
+        self.resource_share: int = resource_share_from(cfg.get('resource_share'))
         self.also_process: bool = cfg.get('also_process', False)  # GPU (dlc_pc) nodes also run seg/reach/outcomes
         # Whether this machine runs the version scan and asks for re-poses.
         # Unset (None): derived from the lab profiles, which name the one
@@ -1392,10 +1453,12 @@ class WatcherConfig:
             'repose_batch': self.repose_batch,
             'pause_resume_grace_seconds': self.pause_resume_grace_seconds,
         }
-        # Only when more than one: a file that never set it keeps saying
-        # nothing about lanes, and 1 is the default.
-        if getattr(self, 'pipeline_lanes', DEFAULT_PIPELINE_LANES) != DEFAULT_PIPELINE_LANES:
+        # Only when set: a file that never said anything about lanes or the
+        # share keeps saying nothing.
+        if getattr(self, 'pipeline_lanes', AUTO_PIPELINE_LANES) != AUTO_PIPELINE_LANES:
             d['pipeline_lanes'] = self.pipeline_lanes
+        if getattr(self, 'resource_share', DEFAULT_RESOURCE_SHARE) != DEFAULT_RESOURCE_SHARE:
+            d['resource_share'] = self.resource_share
         # Written only when set, so a node that never configured it keeps a
         # config file that says nothing about recording programs.
         if self.pause_while_running:

@@ -221,6 +221,10 @@ def describe(nas_root, color: bool = False) -> str:
                        % r.get("idle_since"))
             lines.append("  %-20s %-13s %s; %s done in the last hour"
                          % (host, r.get("state", "?"), now, r.get("done_last_hour", "?")))
+        lanes = r.get("lanes")
+        if r.get("running") and isinstance(lanes, dict):
+            lines.append("  %-20s pipeline lanes: %s now, at most %s (%s percent of this computer)"
+                         % ("", lanes.get("now"), lanes.get("ceiling"), lanes.get("share")))
         stopped = stopped_text(r)
         if stopped:
             lines.append("  %-20s %s" % ("", stopped))
