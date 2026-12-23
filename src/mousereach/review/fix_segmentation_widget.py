@@ -54,6 +54,7 @@ import numpy as np
 # under its old name for the callers that import it from this module.
 from .hand_cuts import (invalidate_stale_downstream, mark_as_hand_cuts,  # noqa: E402
                         commit_hand_cuts, HandCutsNotSaved, BOUNDARY_CALLS_KEY,
+                        finished_cuts,
                         release_after_hand_cuts, asked_again_note)
 
 
@@ -1851,7 +1852,7 @@ after a save that releases).
                 _say_edit(self, "Not saved: check cuts %d and %d." % doubled[0])
                 return
 
-        problem, placed = getattr(self, "_problem", None), None
+        problem = getattr(self, "_problem", None)
         short = (0 if filming_problem.full_count(len(cuts)) else FULL_BOUNDARIES - len(cuts))
         named_now = False
         if short > 0 and ((problem or {}).get("from_video")
@@ -1873,28 +1874,21 @@ after a save that releases).
             if answer != QMessageBox.Yes:
                 return
             problem = None
-        # A filming problem that says which pellets were filmed explains
-        # another count; nothing else does.
-        if short < 0 and not (problem or {}).get("pellets"):
-            QMessageBox.warning(
-                self, "%d boundaries, not %d" % (len(cuts), FULL_BOUNDARIES),
-                ("A full video has %d boundaries: one at the start of each of the 20 "
-                 "segments and one at the end of segment 20, where the tray moves out "
-                 "to the right. This one has %d.\n\n" % (FULL_BOUNDARIES, len(cuts)))
-                + "Remove the extra %s.\n\nNothing was saved."
-                % ("one" if short == -1 else str(-short)))
-            _say_edit(self, "Not saved: %d of %d boundaries." % (len(cuts), FULL_BOUNDARIES))
-            return
-        if problem and problem.get("pellets"):
-            # Again on the cuts as they are now: they may have been moved since.
-            try:
-                placed = filming_problem.plan(self.boundaries, problem["kind"],
-                                              problem["pellets"])
-            except filming_problem.ProblemError as e:
+        # The one check for a finished set (hand_cuts.finished_cuts), on the
+        # cuts as they are now: they may have been moved since the answer.
+        try:
+            to_write, problem = finished_cuts(cuts, problem)
+        except filming_problem.ProblemError as e:
+            if (problem or {}).get("pellets"):
                 QMessageBox.warning(self, "The problem does not fit these cuts", str(e))
                 return
-            problem = dict(problem, placeholders=placed.placeholders,
-                           unusable_pellets=placed.unusable)
+            QMessageBox.warning(self, "%d boundaries, not %d" % (len(cuts), FULL_BOUNDARIES),
+                                "%s\n\nNothing was saved." % e)
+            _say_edit(self, "Not saved: %d of %d boundaries." % (len(cuts), FULL_BOUNDARIES))
+            return
+        placed = bool((problem or {}).get("pellets"))
+        unusable = list(problem.get("unusable_pellets") or []) if placed else []
+        placeholders = list(problem.get("placeholders") or []) if placed else []
 
         uncut = not Path(self.seg_path).is_file()
         # A first segments file takes the video's length from its pose file,
@@ -1918,7 +1912,7 @@ after a save that releases).
         # the segmenter from replacing the cuts on the re-run (hand_cuts says
         # why each is there).
         seg = mark_as_hand_cuts(
-            self.seg, placed.boundaries if placed else self.boundaries,
+            self.seg, to_write,
             self.original_boundaries,
             os.environ.get("USERNAME", os.environ.get("USER", "unknown")))
         if uncut:
@@ -1948,11 +1942,10 @@ after a save that releases).
         seg.pop(filming_problem.KEY, None)
         if problem:
             seg[filming_problem.KEY] = problem
-        if placed:
-            seg[BOUNDARY_CALLS_KEY] += [
-                {"frame": b, "action": "added", "by": problem["by"], "at": problem["at"],
-                 "note": "keeps the place of a pellet that was not filmed"}
-                for b in placed.placeholders]
+        seg[BOUNDARY_CALLS_KEY] += [
+            {"frame": b, "action": "added", "by": problem["by"], "at": problem["at"],
+             "note": "keeps the place of a pellet that was not filmed"}
+            for b in placeholders]
 
         # Archive the original, then archive and remove every output computed
         # from the old cuts (a boundary change makes them stale; a person's
@@ -1967,12 +1960,12 @@ after a save that releases).
                                  str(e))
             return
 
-        if placed and placed.unusable:
+        if unusable:
             # Before the release below: the re-run must find these answers.
             try:
                 filming_problem.save_answers(
                     Path(self.seg_path).parent, self.video_stem, seg, problem["kind"],
-                    placed.unusable, problem.get("note", ""))
+                    unusable, problem.get("note", ""))
             except Exception as e:
                 QMessageBox.critical(self, "Not released",
                                      "The cuts are saved, but the pellets that cannot be used "

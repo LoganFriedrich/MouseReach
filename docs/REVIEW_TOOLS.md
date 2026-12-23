@@ -1221,6 +1221,13 @@ boundary is already correctly placed or have corrected it." So:
 - *Save these cuts* refuses unless there are 21 boundaries: one at the start of
   each of the 20 segments and one at the end of segment 20, where the tray moves
   out to the right. With fewer, it asks whether this is all the video has.
+  The same rule holds for every way cuts are saved or released
+  (`hand_cuts.finished_cuts`, `hand_cuts.incomplete_reason`): a saved set that
+  is not 21 boundaries and does not say which segments the video has is not
+  released by the return scan, Clear, *Release finished videos* or the boundary
+  review screen, and the fixer lists the video again. After *started late* or
+  *missing segments* the last boundary must still close segment 20; a video that
+  really stops early is answered with *only some segments are usable*.
 - **A video with fewer than 20 segments**: set the boundaries it has, then press
   **No more: this is all the video has** (under *Add*). Say which segments they
   are, `1-8` or, when there is no segment 1, `2-9`, and press *Yes, save*. Later

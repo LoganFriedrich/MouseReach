@@ -60,6 +60,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
+from . import filming_problem
+
 # Outputs computed from a video's cuts. Every one describes the OLD cuts once
 # the cuts change.
 DOWNSTREAM_SUFFIXES = ("_reaches.json", "_pellet_outcomes.json",
@@ -161,6 +163,77 @@ def uncalled_reason(seg: dict) -> str:
     shown = ", ".join(str(f) for f in left[:10]) + (" ..." if len(left) > 10 else "")
     return ("%d of %d boundaries were saved without being explicitly accepted or "
             "moved (frames %s)" % (len(left), n, shown))
+
+
+# ---------------------------------------------------------------------------
+# Are these a video's finished cuts?
+# A full video has 21 boundaries: the last one closes segment 20 as the tray
+# moves out. Fewer (or more) is finished only when a filming problem says which
+# pellets the video has (filming_problem.py). Every way of saving or releasing
+# hand cuts asks here, so an unfinished set is never taken as finished.
+# ---------------------------------------------------------------------------
+
+def _full_words(n: int) -> str:
+    return ("A full video has %d boundaries: one at the start of each of the 20 segments "
+            "and one at the end of segment 20, where the tray moves out to the right. "
+            "This one has %d." % (filming_problem.FULL_BOUNDARIES, n))
+
+
+def finished_cuts(boundaries, problem: Optional[dict] = None):
+    """``(cuts to write, filming-problem record or None)`` when ``boundaries``,
+    the cuts a person placed, can be saved as a video's finished cuts; raises
+    ``filming_problem.ProblemError`` (the words are for the person) when not.
+
+    ``problem`` is the person's filming-problem answer for THIS video
+    (filming_problem.record). One only suggested from elsewhere
+    (``from_video``) is not an answer and is ignored. The cuts returned hold
+    the placeholders of pellets that were not filmed."""
+    cuts = sorted(int(b) for b in boundaries)
+    if len(cuts) < 2:
+        raise filming_problem.ProblemError("At least two cuts are needed to make a segment.")
+    twice = [a for a, b in zip(cuts, cuts[1:]) if a == b]
+    if twice:
+        raise filming_problem.ProblemError("Two cuts are on frame %d." % twice[0])
+    if problem and problem.get("from_video"):
+        problem = None
+    full = filming_problem.full_count(len(cuts))
+    if not (problem or {}).get("pellets"):
+        if not full:
+            more = len(cuts) - filming_problem.FULL_BOUNDARIES
+            raise filming_problem.ProblemError(
+                _full_words(len(cuts)) + " "
+                + ("Remove the extra %s." % ("one" if more == 1 else more) if more > 0 else
+                   "Add the missing ones, or say which segments the video has."))
+        return cuts, problem
+    plan = filming_problem.plan(cuts, problem["kind"], problem["pellets"])
+    # "Started late" and "missing" say nothing about the end of the tray: the
+    # pellets after the last cut must still be cut, or named as not there.
+    if not full and problem["kind"] in (filming_problem.STARTED_LATE, filming_problem.MISSING):
+        rest = set(range(plan.numbers[-1] + 1, filming_problem.PELLETS_PER_TRAY + 1))
+        if problem["kind"] == filming_problem.MISSING:
+            rest -= set(filming_problem.parse_pellets(str(problem["pellets"])
+                                                      .strip("[]")))
+        if rest:
+            raise filming_problem.ProblemError(
+                "With that answer the last boundary closes segment %d, not segment %d. Add "
+                "the boundaries up to the end; if the video really stops there, answer "
+                "'Only some segments are usable' instead." % (plan.numbers[-1],
+                                                              filming_problem.PELLETS_PER_TRAY))
+    return plan.boundaries, dict(problem, placeholders=plan.placeholders,
+                                 unusable_pellets=plan.unusable)
+
+
+def incomplete_reason(seg: dict) -> str:
+    """Words for a person when a saved segments file does not hold a finished
+    set of cuts (its count is not 21 and no filming problem in it says which
+    pellets the video has), '' otherwise."""
+    if ((seg or {}).get(filming_problem.KEY) or {}).get("pellets"):
+        return ""
+    n = len(_cut_list(seg))
+    if filming_problem.full_count(n):
+        return ""
+    return ("its saved cuts are not a finished set: %s Nothing says which segments the "
+            "video has" % _full_words(n))
 
 
 class HandCutsNotSaved(RuntimeError):
@@ -524,6 +597,10 @@ def release_after_hand_cuts(bundle, stem: str) -> str:
         if left:
             return ("  NOT released: %s. Open it in the segmentation fixer, accept "
                     "or move each remaining boundary and save." % left)
+        short = incomplete_reason(seg)
+        if short:
+            return ("  NOT released: %s. Open it in the segmentation fixer and "
+                    "finish it." % short)
         from .release_cli import _names_segmentation, _routing_reason
         reason_txt = _routing_reason(bundle, stem)
         if not _names_segmentation(reason_txt):
