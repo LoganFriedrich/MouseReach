@@ -1,12 +1,8 @@
 """What the checker answers did for a lot of videos, read from the videos' own files.
 
-A video's outcomes file says it all (apply.py): ``checker_answers_run`` = the writer had its turn (segments written; rows NOT WRITTEN, each with its
-reason); ``checker_answers_could_not_run`` without a later run = the answers COULD NOT be written (the cause; send the video again); neither = the
-writer has not run on this file yet. The file is looked for where the video is now: Processing, the triage queue, the re-segmentation queue, the
-filed folder (added_steps/lot.py: _places, the same places the added steps' lot report reads).
-
-A video the take-back did not send because none of its rows could be written has no record; when the answers are given again to the report
-(``--lot-report --checker-answers``), it is listed as NOTHING TO WRITE with its reasons, never as "not run yet".
+An answer saved as the checkers' is in the video's review under their name (apply.py); a file written the old way says it in its outcomes file. The
+video is looked for where it is now: Processing, the triage queue, the re-segmentation queue, the filed folder (added_steps/lot.py: _places). When
+the report is given the answers table again, each row not saved is listed with the reason a save would give now.
 
 ASCII-only text.
 """
@@ -16,57 +12,77 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import BLOCK_KEY, COULD_NOT_RUN_KEY, RUN_KEY, STAGE_PREFIX
+from . import BLOCK_KEY, decided_by_checkers
 
 DONE, COULD_NOT_RUN, NOT_YET, NOTHING = "done", "could not run", "not run yet", "nothing to write"
 
 
-def video_record(video_id: str, places=None, rows: Optional[List[dict]] = None) -> Dict:
-    """``{"video", "where", "state", "written", "by_stage": {stage: n}, "not_written": {why: n}, "set_aside": [NOT WRITTEN entries of answers that no
-    longer fit], "cause"}`` for one video. ``rows`` (its rows of the
-    answers table, when the report was given the table): a video with no record of a run and no row that could be written where it lies now is
-    NOTHING, with the reasons the plan gives."""
-    from mousereach.added_steps.lot import _places
-    from .apply import MISFIT_WHYS
-    rec = {"video": video_id, "where": "nowhere", "state": NOT_YET, "written": 0, "by_stage": {}, "not_written": {}, "set_aside": [], "cause": ""}
-    for where, folder in (places if places is not None else _places(video_id)):
-        p = Path(folder) / ("%s_pellet_outcomes.json" % video_id)
+def saved_segments(video_id: str, folder) -> List[dict]:
+    """The segments of the video in ``folder`` that stand as decided by the checkers: ``[{"segment_num", "outcome", "frames", "stage"}]``
+    (frames and stage None where a file does not say)."""
+    from mousereach.review import causal_review_io as io
+    from mousereach.review.triage_answers import CHECKER_LABEL
+    folder = Path(folder)
+
+    def _json(name):
         try:
-            doc = json.loads(p.read_text(encoding="utf-8-sig"))
+            return json.loads((folder / ("%s%s" % (video_id, name))).read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
-            continue
-        if not isinstance(doc, dict):
+            return {}
+
+    out: Dict[int, dict] = {}
+    for s in _json("_pellet_outcomes.json").get("segments") or []:
+        if decided_by_checkers(s):
+            block = s[BLOCK_KEY]
+            out[int(s["segment_num"])] = {"segment_num": int(s["segment_num"]), "outcome": s.get("outcome"), "frames": None,
+                                          "stage": block.get("stage")}
+    seg_doc = _json("_segments.json") or None
+    doc = io.effective_review(video_id, io.review_dirs(video_id, folder), seg_doc) or {}
+    for r in doc.get("segments") or []:
+        if io.is_answered(r) and io.segment_reviewer(r, doc)[0] == CHECKER_LABEL:
+            span = r.get("segment_span") or {}
+            out[int(r["segment_num"])] = {"segment_num": int(r["segment_num"]), "outcome": (r.get("human") or {}).get("outcome"),
+                                          "frames": (span.get("start"), span.get("end")), "stage": None}
+    return [out[n] for n in sorted(out)]
+
+
+def video_record(video_id: str, places=None, rows: Optional[List[dict]] = None) -> Dict:
+    """``{"video", "where", "state", "written", "segments": [...], "by_stage": {stage: n}, "not_written": {why: n}, "set_aside": [NOT WRITTEN entries of
+    answers that no longer fit], "cause"}`` for one video.
+    ``rows`` (its rows of the answers table, when the report was given the table): the rows not saved are counted by reason; a video with nothing
+    saved and nothing that could be is NOTHING."""
+    from mousereach.added_steps.lot import _places
+    rec = {"video": video_id, "where": "nowhere", "state": NOT_YET, "written": 0, "segments": [], "by_stage": {}, "not_written": {}, "set_aside": [], "cause": ""}
+    for where, folder in (places if places is not None else _places(video_id)):
+        if not (Path(folder) / ("%s_pellet_outcomes.json" % video_id)).is_file():
             continue
         rec["where"] = where
-        run, could = doc.get(RUN_KEY), doc.get(COULD_NOT_RUN_KEY)
-        if isinstance(could, dict):
-            rec["state"] = COULD_NOT_RUN
-            rec["cause"] = str(could.get("cause") or "")
-        elif isinstance(run, dict):
+        try:
+            rec["segments"] = saved_segments(video_id, folder)
+        except Exception as e:
+            rec.update(state=COULD_NOT_RUN, cause=str(e))
+            break
+        rec["written"] = len(rec["segments"])
+        if rec["written"]:
             rec["state"] = DONE
-            for s in doc.get("segments") or []:
-                block = s.get(BLOCK_KEY) if isinstance(s, dict) else None
-                if isinstance(block, dict) and str(s.get("stage") or "").startswith(STAGE_PREFIX):
-                    rec["written"] += 1
-                    stage = str(block.get("stage") or "?")
-                    rec["by_stage"][stage] = rec["by_stage"].get(stage, 0) + 1
-            for x in run.get("not_written") or []:
-                why = str(x.get("why") or x.get("reason") or "no reason recorded")
-                rec["not_written"][why] = rec["not_written"].get(why, 0) + 1
-                if why in MISFIT_WHYS:
-                    rec["set_aside"].append(x)
-        elif rows is not None:
+        if rows:
             from . import apply
-            try:
-                p_ = apply.plan(Path(folder), video_id, rows)
-            except Exception:
-                p_ = None
-            if p_ is not None and not p_["could_not_run"] and not p_["write"]:
+            res = apply.save_rows(Path(folder), video_id, rows, dry_run=True)
+            if res["could_not_run"]:
+                rec.update(state=COULD_NOT_RUN, cause=res["could_not_run"])
+                break
+            for x in res["not_written"]:
+                rec["not_written"][x["why"]] = rec["not_written"].get(x["why"], 0) + 1
+                if x["why"] in apply.MISFIT_WHYS:
+                    rec["set_aside"].append(x)
+            if not rec["written"] and not res["write"]:
                 rec["state"] = NOTHING
-                for x in p_["not_written"]:
-                    rec["not_written"][x["why"]] = rec["not_written"].get(x["why"], 0) + 1
-                    if x["why"] in MISFIT_WHYS:
-                        rec["set_aside"].append(x)
+            stages = {(r.get("seg_start"), int(r["seg_end"]) - 1 if r.get("seg_end") is not None else None): r.get("stage") for r in rows}
+            for s in rec["segments"]:
+                s["stage"] = s["stage"] or (stages.get(tuple(s["frames"])) if s["frames"] else None)
+        for s in rec["segments"]:
+            if s["stage"]:
+                rec["by_stage"][s["stage"]] = rec["by_stage"].get(s["stage"], 0) + 1
         break
     if rows is not None and not rows and rec["state"] in (NOT_YET, NOTHING):
         rec["state"] = NOTHING
@@ -94,7 +110,7 @@ def lot_report(video_ids, places_of=None, by_video: Optional[Dict[str, List[dict
     written = sum(r["written"] for r in done)
     lines = ["CHECKER ANSWERS, lot of %d video(s)" % len(records),
              "videos run: %d (with a segment written: %d)" % (len(done), sum(1 for r in done if r["written"])),
-             "segments written as decided by checkers: %d%s" % (written, (" (%s)" % ", ".join("%s: %d" % kv for kv in sorted(by_stage.items())))
+             "segments saved as decided by the checkers: %d%s" % (written, (" (%s)" % ", ".join("%s: %d" % kv for kv in sorted(by_stage.items())))
                                                                  if by_stage else ""),
              "rows NOT WRITTEN: %d" % sum(not_written.values())]
     lines += ["    %-75s %d" % (why, n) for why, n in sorted(not_written.items(), key=lambda kv: -kv[1])]
@@ -109,5 +125,8 @@ def lot_report(video_ids, places_of=None, by_video: Optional[Dict[str, List[dict
     lines += ["        %s" % v for v in nothing[:50]]
     lines.append("videos the writer has not run on yet: %d" % len(not_yet))
     lines += ["        %s" % v for v in not_yet[:50]]
+    for r in done:
+        lines += ["    %s segment %d: %s%s" % (r["video"], s["segment_num"], s["outcome"], (" (%s)" % s["stage"]) if s["stage"] else "")
+                  for s in r["segments"]]
     return {"records": records, "videos_done": len(done), "written": written, "by_stage": by_stage, "not_written": not_written,
             "could_not_run": could, "not_yet": not_yet, "nothing": nothing, "lines": lines}

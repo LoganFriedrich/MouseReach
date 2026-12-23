@@ -229,6 +229,9 @@ COMMANDS: Dict[str, Tuple[str, str]] = {
                                            "Run triage-queue videos again from the "
                                            "segmentation step, or through the added "
                                            "outcome and reach steps only"),
+    "mousereach-convert-checker-answers": ("Review",
+                                           "Turn checker answers written the old way into triage answers "
+                                           "decided by the checkers"),
     "mousereach-repose-videos": ("Watcher and pipeline runs",
                                  "Send named videos back to a GPU machine for a new pose"),
     "mousereach-send-recordings": ("Watcher and pipeline runs",

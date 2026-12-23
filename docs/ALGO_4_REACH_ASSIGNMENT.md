@@ -363,5 +363,5 @@ in the `progress_report/history` folder of the lab's algorithm-improvement works
 See docs/PIPELINE_AS_BUILT.md, the paragraph on the added steps.
 
 **Checker answers.** The causal reach of a pellet still open can also come from the blind AI checkers, when a person orders it for named videos.
-It is marked `checkers`, not as this algorithm's call. This includes a pellet open because of a hand-score disagreement. See
+It is saved as a person's triage answer is, under the name `decided by the checkers`, not as this algorithm's call. This includes a pellet open because of a hand-score disagreement. See
 docs/PIPELINE_AS_BUILT.md, "checker answers".

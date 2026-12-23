@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from checker_answers_support import BOUNDS, S, make_video
+from checker_answers_support import scratch_roots, BOUNDS, S, make_video
 from mousereach.review import causal_review_io as io
 from mousereach.review import triage_answers as ta
 
@@ -14,11 +14,7 @@ LABEL = ta.CHECKER_LABEL
 
 @pytest.fixture
 def records_root(tmp_path, monkeypatch):
-    """the lasting review copies and the index go to a temp folder"""
-    root = tmp_path / "records"
-    monkeypatch.setattr(io, "_default_index_dir", lambda: root)
-    monkeypatch.setattr(io, "durable_review_dir", lambda: root / "reviews")
-    return root
+    return scratch_roots(tmp_path, monkeypatch)
 
 
 def _video(tmp_path, name="triage"):

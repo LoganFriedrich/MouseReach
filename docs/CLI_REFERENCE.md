@@ -2253,38 +2253,31 @@ options:
                         run scored the video. Otherwise the chain is run.
                         --preview says which
   --checker-answers FILE_OR_FOLDER
-                        write the answers of the BLIND AI CHECKERS for the
-                        named triage videos (use with --list or video names,
-                        and --preview first): the checkers' answers table
-                        (answers_all.csv) or a folder holding it (also one
-                        answers_all.csv per folder directly inside). A segment
-                        is written, as DECIDED BY CHECKERS (its own source:
-                        never a person's answer, never a review record, no
-                        algorithm version raised), only when its row is a case
-                        of a batch that passed every test pellet on which the
-                        checkers agreed; its frames are exactly a segment of
-                        the video's files; its reach is exactly one detected
-                        reach of that segment (none for untouched); the
-                        segment is still open; and no person answered, marked
-                        or asks about it. A bench / hand-score question is
-                        written like any other (the sheet is not changed).
-                        An answer that no longer fits (no segment has exactly
-                        its frames, or its reach is not exactly one detected
-                        reach of it) is set aside by itself: the video's other
-                        answers are written and that segment stays open for a
-                        person. Nothing is written for a video whose own files
-                        disagree about its segments or whose cuts are in
-                        doubt. Every row not written is recorded with its
-                        reason (NOT WRITTEN: reason). A video the version 3
-                        segmenter or a person cut keeps
-                        its cuts, reaches, outcomes and assignments (entry NEW
-                        STEPS ONLY); any other video is re-run from
-                        segmentation as without this flag and gets NO checker
-                        answer, because its segments change. --preview says,
-                        per video, the entry and what would be written. A
-                        video none of whose rows can be written is not taken
-                        back. With --lot-report: the checker answers' report
-                        for the named videos
+                        save the answers of the CHECKERS for the named triage
+                        videos (use with --list or video names, and --preview
+                        first): the checkers' answers table (answers_all.csv)
+                        or a folder holding it (also one answers_all.csv per
+                        folder directly inside). Each agreed answer of a batch
+                        that passed every test pellet is saved by the triage
+                        window's own save (review file, lasting copy, index,
+                        call on every reach), under the name "decided by the
+                        checkers": it counts as a person's triage answer does
+                        and survives re-runs. A person's answer, note, mark or
+                        open "are you sure?" is never written over; an earlier
+                        answer of the checkers is replaced. A segment whose
+                        frames or reach do not fit the files, whose cuts are
+                        in doubt or which is not open is NOT WRITTEN, with its
+                        reason; the video's other segments are still saved
+                        (nothing is saved for a video whose own files disagree
+                        about its segments). The video is then taken back as
+                        without this flag (one already cut by the version 3
+                        segmenter or a person keeps its cuts and runs from the
+                        checks). --preview says per video what would be saved
+                        and writes nothing. A video none of whose rows can be
+                        saved is not taken back. With --lot-report: the
+                        checker answers' report for the named videos. Example:
+                        mousereach-rerun-from-segmentation --checker-answers
+                        answers_all.csv --list videos.txt --preview
   --lot-report          send nothing: say what the added outcome and reach
                         steps did for the named videos, read from their own
                         files wherever they are now (videos run, pellets
@@ -2293,9 +2286,9 @@ options:
                         report is also written beside the list file. Exit code
                         1 when a video could not run or has not been run yet.
                         With --checker-answers it is the checker answers'
-                        report instead (answers set aside are listed with
-                        video, frames and reason; videos run, segments written by stage,
-                        rows NOT WRITTEN by reason, videos for which the
+                        report instead (videos run, segments written by stage,
+                        rows NOT WRITTEN by reason, answers set aside with
+                        their video, frames and reason, videos for which the
                         answers could not be written, videos not run yet),
                         with the same exit code
   --from-resegmentation
@@ -2312,7 +2305,7 @@ options:
                         only
 ```
 
-To write the saved answers of the blind AI checkers into waiting triage videos: preview, send, then ask for the result once the watcher has passed.
+To save the answers of the blind AI checkers for waiting triage videos, as a person's triage answers are saved: preview, send, then ask for the result once the watcher has passed.
 
 ```
 mousereach-rerun-from-segmentation --checker-answers answers_all.csv --list videos.txt --preview
@@ -2390,6 +2383,43 @@ What the command does before it runs anything, in this order:
 Then the watcher's own handlers run for that video: take in, analyse, file. The run
 stops where the watcher would stop it (filed, held, failed, or blocked by a stop
 request, a pause or a shared drive that is away -- the line says which).
+
+### `mousereach-convert-checker-answers`
+
+Turns checker answers written the old way into triage answers saved as a person's are, under the name `decided by the checkers`
+(docs/PIPELINE_AS_BUILT.md, "checker answers"). The same function is behind the window button "Convert old checker answers...".
+
+```
+usage: mousereach-convert-checker-answers [-h] [--list LIST_FILE] [--all]
+                                          [--dry-run]
+                                          [videos ...]
+
+Turn checker answers written the OLD way (a 'checkers' block in a video's outcomes and assignments files) into triage
+answers saved exactly as a person's are, under the name "decided by the checkers".
+
+Changes, per segment converted: the video's review file, its lasting copy and the shared review index get the answer; the
+outcomes and assignments files get the algorithms' own earlier call back (the replaced files are kept in _archived).
+Leaves alone: segments a person answered or marked, segments that no longer fit (set aside, with the reason), videos
+with nothing written the old way. No video file is touched. Running it twice changes nothing the second time.
+
+FILED videos are converted where they are filed; their results files follow when the results step runs again, which
+the server watcher's version scan does by itself. They are listed at the end.
+
+positional arguments:
+  videos            video names
+
+options:
+  -h, --help        show this help message and exit
+  --list LIST_FILE  a text file with one video name per line
+  --all             every video with a file written the old way, in
+                    Processing, the review queues and the filed folders
+  --dry-run         only say what would happen; write nothing
+
+examples:
+  mousereach-convert-checker-answers --list videos.txt --dry-run
+  mousereach-convert-checker-answers 20200101_ABC01_P1 20200101_ABC02_P1
+  mousereach-convert-checker-answers --all --dry-run
+```
 
 ### `mousereach-watch-status`
 
