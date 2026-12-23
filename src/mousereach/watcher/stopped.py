@@ -41,6 +41,13 @@ This module is the one reader of those rows for every screen:
     reasons); every screen reads it through ``is_decided`` and shows the row
     as decided, never as waiting. No other reader matches that start, so a
     decided row is never brought back by a scan.
+  * ``recut_recording`` -- give a recording's unresolvable children back to
+    the cut step (mousereach-watch-unresolvable --recut). WHY: when its
+    recording is cut again, a child whose row is 'unresolvable' is skipped
+    as "already processed", and no other command took such a row back
+    (--retry needs the file in this node's queue, the reset command a
+    'failed' row). Children parked while their tray type was not processed
+    stayed parked for good after the pipeline began to process it.
 
 Nothing here moves or deletes a file, and nothing writes to the share.
 ASCII-only text (Windows consoles cannot print Unicode).
@@ -310,6 +317,133 @@ def undecide(db, video_id: str, *, dry_run: bool = False) -> Tuple[bool, str]:
 
 
 # --------------------------------------------------------------- the Re-run
+
+# The states of a recording's row from which --recut sends it to the cut step
+# again. Anything else is refused with the reason (see recut_recording).
+RECUT_FROM = ("cropped", "stable", "validated")
+# What a returned child's row is set to. WHY 'discovered' and not 'validated':
+# the work loop takes every 'validated' row as a single to fetch from the
+# shared singles folder, finds no file, and parks it again before the
+# recording is cut. No loop works a 'discovered' row; the cut step re-drives
+# it (discovered -> validated) once the child has been cut.
+RECUT_CHILD_STATE = "discovered"
+
+
+def _shared_claim(filename: str):
+    """The shared claim row of a recording (who cut it), or None. Raises when
+    the shared table cannot be read."""
+    from mousereach.watcher.coordination import PipelineCoordinator
+    return PipelineCoordinator().get_collage_claim(filename)
+
+
+def recut_recording(db, filename: str, *, dry_run: bool = False, hostname: str = None,
+                    claim_reader=None) -> Tuple[bool, List[str]]:
+    """Send ONE recording to the cut step again so that its unresolvable
+    children are cut and posed. ``(changed, lines to print)``.
+
+    What it changes, and nothing else: each child row that is 'unresolvable',
+    not decided by a person, not finished or held on the share and not held
+    by any machine is set to RECUT_CHILD_STATE with its reason cleared; the
+    recording's row is set to 'stable'. The watcher on this machine then cuts
+    the recording as it cuts any other; the cut step itself records a child
+    that is filed or in a review queue in its real state instead of posing
+    it again. No file is moved or deleted.
+
+    Refused, with the reason in the lines, when: this machine has no row for
+    the recording; its name is not a valid recording name (which also means
+    a tray type the pipeline does not process); its row is in a state other
+    than RECUT_FROM (a failed recording has its own command, a recording
+    issue is never cut); its file is not where the row says; another machine
+    holds its shared claim (run the command there: this machine's watcher
+    would only record it as cut elsewhere) or the claim cannot be read; or
+    no child needs it."""
+    import socket
+    from mousereach.video_prep.core.collage_provenance import expected_offspring
+    from mousereach.watcher import single_claim
+    from mousereach.watcher.locate import held_or_filed_on_share
+    from mousereach.watcher.validator import validate_collage_filename
+
+    host = hostname or socket.gethostname()
+    lines: List[str] = []
+    row = db.get_collage(filename)
+    if row is None:
+        return False, [f"{filename}: REFUSED -- this machine has no row for this "
+                       f"recording (give the file name exactly as the watcher lists it)"]
+    check = validate_collage_filename(filename)
+    if not check.valid:
+        return False, [f"{filename}: REFUSED -- not a recording name the pipeline "
+                       f"processes ({check.error})"]
+    state = row.get("state")
+    if state not in RECUT_FROM:
+        hint = (" (a failed recording: mousereach-watch-reprocess --collage)"
+                if state == "failed" else "")
+        return False, [f"{filename}: REFUSED -- its row is '{state}', not one of "
+                       f"{', '.join(RECUT_FROM)}{hint}"]
+    src = row.get("source_path") or ""
+    try:
+        here = bool(src) and Path(src).is_file()
+    except OSError:
+        here = False
+    if not here:
+        return False, [f"{filename}: REFUSED -- the recording is not at {src or '(no path)'}"]
+    try:
+        claim = (claim_reader or _shared_claim)(filename) or {}
+    except Exception as e:
+        return False, [f"{filename}: REFUSED -- the shared claim could not be read "
+                       f"({type(e).__name__}: {e}); try again"]
+    holder = claim.get("hostname")
+    if holder and holder != host:
+        return False, [f"{filename}: REFUSED -- {holder} holds its claim "
+                       f"('{claim.get('state')}'); run this command on {holder}"]
+
+    children = [c for c in expected_offspring(filename)
+                if not c.get("blank") and c.get("offspring_stem")]
+    try:
+        claimed = single_claim.inflight_ids()
+    except Exception:
+        claimed = {}
+    back = []
+    for c in children:
+        vid = c["offspring_stem"]
+        child = db.get_video(vid)
+        if child is None:
+            lines.append(f"    {vid}: no row here; the cut registers it")
+            continue
+        cstate = child.get("state")
+        reason = child.get("error_message") or ""
+        if cstate in ("discovered", "validated", "failed"):
+            lines.append(f"    {vid}: '{cstate}'; the cut takes it as it is")
+        elif cstate != UNRESOLVABLE:
+            lines.append(f"    {vid}: left -- '{cstate}', not unresolvable")
+        elif is_decided(reason):
+            lines.append(f"    {vid}: left -- decided by a person (--undecide first)")
+        elif held_or_filed_on_share(vid):
+            lines.append(f"    {vid}: left -- {held_or_filed_on_share(vid)[1]}")
+        elif vid in claimed:
+            lines.append(f"    {vid}: left -- {claimed[vid]} holds it for pose")
+        else:
+            lines.append(f"    {vid}: unresolvable -> {RECUT_CHILD_STATE} "
+                         f"(was: {reason[:70]})")
+            back.append((vid, reason))
+    if not back:
+        return False, [f"{filename}: nothing to do -- no child of it waits for a cut"] + lines
+    if not dry_run:
+        for vid, reason in back:
+            db.force_state(vid, RECUT_CHILD_STATE,
+                           reason=f"recut: returned to the cut of {filename}",
+                           error_message=None, error_count=0)
+            db.log_step(vid, "recut", "returned",
+                        message=f"returned to the cut of {filename}; was unresolvable: "
+                                f"{reason}")
+        if state != "stable":
+            db.force_collage_state(filename, "stable")
+        db.log_step(filename, "recut", "requested",
+                    message=f"cut again for {len(back)} returned child video(s)")
+    head = (f"{filename}: {'would be' if dry_run else ''} cut again "
+            f"('{state}' -> 'stable'); {len(back)} child video(s) returned, "
+            f"{len(children) - len(back)} left as they are").replace("  ", " ")
+    return True, [head] + lines
+
 
 def filed_results_present(video_id: str) -> bool:
     """True when the video's features file and processing manifest are both

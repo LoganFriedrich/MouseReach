@@ -2414,10 +2414,12 @@ usage: mousereach-watch-unresolvable [--list | --sweep | --retry] [--dry-run]
        mousereach-watch-unresolvable --decide ID [ID ...] --reason TEXT [--by WHO]
        mousereach-watch-unresolvable --decide --ids FILE --reason TEXT [--by WHO]
        mousereach-watch-unresolvable --undecide ID [ID ...]
+       mousereach-watch-unresolvable --recut RECORDING [RECORDING ...] [--dry-run]
+       mousereach-watch-unresolvable --recut --ids FILE [--dry-run]
 
 Handle DB rows whose video file this node cannot find anywhere.
 
-  --list      Show the pathless rows.
+  --list      Show the pathless rows (every one, not a first page).
   --sweep     Mark them unresolvable so they leave the work loop. A row
               whose file IS here gets its path filled in instead (on a
               processing server the posed folder counts, and for a
@@ -2434,11 +2436,18 @@ Handle DB rows whose video file this node cannot find anywhere.
               then shown as decided, not as videos that wait. Needs
               --reason. Nothing is moved or deleted.
   --undecide  Take such a decision back; the row gets its earlier reason.
-  --ids FILE  With --decide/--undecide: a text file, one video id per line.
+  --recut     Cut the named recordings (file names, e.g. ..._F1.mkv) again
+              so that their unresolvable children are cut and posed. Run it
+              on the machine that cut the recording. Children that are
+              filed, in a review queue, decided by a person or held by a
+              machine are left alone; nothing is moved or deleted. Use
+              --dry-run first.
+  --ids FILE  With --decide/--undecide/--recut: a text file, one video id
+              (for --recut: one recording file name) per line.
   --reason T  With --decide: why, in one sentence (kept on the row).
   --by WHO    With --decide: who decided (default: this login).
-  --dry-run   With --sweep/--retry/--decide/--undecide: show what would
-              change, change nothing.
+  --dry-run   With --sweep/--retry/--decide/--undecide/--recut: show what
+              would change, change nothing.
 ```
 
 **Deciding a row.** An `unresolvable` row normally means "this machine has no
@@ -2464,6 +2473,31 @@ status report no longer counts it as stopped, and `--retry` and the Re-run
 button leave it alone. Only a row that is `unresolvable` at that moment can be
 decided; any other is refused and nothing changes. `--undecide <id>` puts the
 earlier reason back.
+
+**Cutting a recording again for its parked children.** When a recording is
+cut again, a child whose row is `unresolvable` is skipped as already
+processed. Children that were parked while their tray type was not processed
+(reason `retired: ... parked: Unsupported_Tray_Type`) therefore stayed parked
+after the pipeline began to process Easy and Flat trays, and the recording's
+own row said `cropped`, so nothing cut it again. On the machine that cut the
+recording:
+
+```
+mousereach-watch-unresolvable --recut --ids recordings.txt --dry-run
+mousereach-watch-unresolvable --recut --ids recordings.txt
+```
+
+For each recording it prints one line per child. A child that is
+`unresolvable`, not decided, not filed or held in a review queue and not held
+by a machine for pose is set to `discovered` with its reason cleared, and the
+recording's row is set to `stable`; the watcher then cuts the recording in
+its normal order and poses those children. It is refused, and nothing
+changes, when this machine has no row for the recording, the name is not a
+valid recording name, the row is not `cropped`, `stable` or `validated` (a
+failed recording: `mousereach-watch-reprocess --collage`; a recording issue is
+never cut), the file is not where the row says, another machine holds the
+shared claim (run it there) or the claim cannot be read, or no child needs it.
+A cut video still parked in `Unanalyzed/Unsupported_Tray_Type` is not touched.
 
 What `--sweep` counts as "the file is here" depends on the machine's role
 (read from its watcher settings; if they cannot be read the command stops

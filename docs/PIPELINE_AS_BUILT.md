@@ -611,6 +611,17 @@ What changed:
   state:** every other meaning of an unresolvable row is recorded that way
   (posed files on their way, waiting in the shared singles folder), so no
   transition, handler or database column had to change.
+- `mousereach-watch-unresolvable --recut <recording file>` sends a recording
+  to the cut step again for its unresolvable children
+  (`stopped.recut_recording`). The cut step skips a child whose row is past
+  `discovered`/`validated`/`failed`, so children parked while their tray type
+  was not processed were never cut again. The command sets each such child to
+  `discovered` and the recording to `stable`, on the machine that holds the
+  recording's shared claim; children that are filed, held for review, decided
+  or held by a machine are left alone. **Why `discovered` and not
+  `validated`:** the work loop fetches every `validated` row from the shared
+  singles folder, finds no file and parks it again before the recording is
+  cut; no loop works a `discovered` row.
 
 Separately, the DLC-staleness rule was too blunt. A manifest naming an older
 scorer set scope 'full', which meant "put it back on a GPU". Most such videos

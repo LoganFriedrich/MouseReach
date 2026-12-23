@@ -3031,6 +3031,8 @@ usage: mousereach-watch-unresolvable [--list | --sweep | --retry] [--dry-run]
        mousereach-watch-unresolvable --decide ID [ID ...] --reason TEXT [--by WHO]
        mousereach-watch-unresolvable --decide --ids FILE --reason TEXT [--by WHO]
        mousereach-watch-unresolvable --undecide ID [ID ...]
+       mousereach-watch-unresolvable --recut RECORDING [RECORDING ...] [--dry-run]
+       mousereach-watch-unresolvable --recut --ids FILE [--dry-run]
 
 Handle DB rows whose video file this node cannot find anywhere.
 
@@ -3051,11 +3053,18 @@ Handle DB rows whose video file this node cannot find anywhere.
               then shown as decided, not as videos that wait. Needs
               --reason. Nothing is moved or deleted.
   --undecide  Take such a decision back; the row gets its earlier reason.
-  --ids FILE  With --decide/--undecide: a text file, one video id per line.
+  --recut     Cut the named recordings (file names, e.g. ..._F1.mkv) again
+              so that their unresolvable children are cut and posed. Run it
+              on the machine that cut the recording. Children that are
+              filed, in a review queue, decided by a person or held by a
+              machine are left alone; nothing is moved or deleted. Use
+              --dry-run first.
+  --ids FILE  With --decide/--undecide/--recut: a text file, one video id
+              (for --recut: one recording file name) per line.
   --reason T  With --decide: why, in one sentence (kept on the row).
   --by WHO    With --decide: who decided (default: this login).
-  --dry-run   With --sweep/--retry/--decide/--undecide: show what would
-              change, change nothing.
+  --dry-run   With --sweep/--retry/--decide/--undecide/--recut: show what
+              would change, change nothing.
 """)
     args = sys.argv[1:]
     do_list = '--list' in args
@@ -3064,6 +3073,7 @@ Handle DB rows whose video file this node cannot find anywhere.
     dry_run = '--dry-run' in args
     do_decide = '--decide' in args
     do_undecide = '--undecide' in args
+    do_recut = '--recut' in args
 
     def _value(flag):
         """The one word or quoted text after ``flag``, or None."""
@@ -3099,7 +3109,7 @@ Handle DB rows whose video file this node cannot find anywhere.
         print("ERROR: --decide needs --reason \"why, in one sentence\".", file=sys.stderr)
         sys.exit(2)
 
-    if not (do_list or do_sweep or do_retry or do_decide or do_undecide):
+    if not (do_list or do_sweep or do_retry or do_decide or do_undecide or do_recut):
         print("Usage: mousereach-watch-unresolvable [options]", file=sys.stderr)
         print()
         print("A video is 'unresolvable' when THIS machine has no file for it.")
@@ -3117,7 +3127,10 @@ Handle DB rows whose video file this node cannot find anywhere.
         print("  --decide ID ... --reason TEXT   Record that a person decided these")
         print("              rows are settled for good; they are then shown as decided,")
         print("              not as videos that wait (--undecide ID ... takes it back)")
-        print("  --dry-run   Show what --sweep, --retry or --decide would do, and change nothing")
+        print("  --recut RECORDING ...   Cut these recordings again so that their")
+        print("              unresolvable children are cut and posed (on the machine")
+        print("              that cut them)")
+        print("  --dry-run   Show what --sweep, --retry, --decide or --recut would do, and change nothing")
         print()
         print("Examples:")
         print("  mousereach-watch-unresolvable --list")
@@ -3145,6 +3158,28 @@ Handle DB rows whose video file this node cannot find anywhere.
     phantoms = _pathless_working_rows(db)
 
     from mousereach.watcher import stopped as _stopped
+    if do_recut:
+        names = _ids_after('--recut')
+        if not names:
+            print("ERROR: name at least one recording file, or give --ids FILE.",
+                  file=sys.stderr)
+            sys.exit(2)
+        changed = 0
+        for name in names:
+            ok, lines = _stopped.recut_recording(db, name, dry_run=dry_run)
+            for line in lines:
+                print("  " + _ascii(line))
+            changed += 1 if ok else 0
+        print()
+        print(f"{'Would cut' if dry_run else 'Sent to the cut step'} again: "
+              f"{changed} of {len(names)} recording(s).")
+        if dry_run:
+            print("DRY RUN -- nothing was written.")
+        elif changed:
+            print("The watcher on this machine cuts them in its normal order "
+                  "(Easy and Flat trays after Pillar).")
+        return
+
     if do_decide or do_undecide:
         ids = _ids_after('--decide' if do_decide else '--undecide')
         if not ids:
@@ -3178,10 +3213,11 @@ Handle DB rows whose video file this node cannot find anywhere.
         print("=" * 70)
         print()
         print(f"Marked unresolvable and not decided: {len(waiting)}")
-        for row in waiting[:40]:
+        # Every row, not the first 40: this list is what a person (or the
+        # --ids file for --decide) is built from, and a cut-off list hid the
+        # rest with no way to see them.
+        for row in waiting:
             print(f"  {row['video_id']:32s} {_ascii(row.get('error_message') or '')}")
-        if len(waiting) > 40:
-            print(f"  ... and {len(waiting) - 40} more")
         print()
         print(f"Decided by a person, nothing to do: {len(decided)}")
         for row in decided:
