@@ -38,7 +38,8 @@ KEY DESIGN DECISIONS
    Queues", "4 - Export". The numbers are part of the titles so the order does
    not depend on how a window arranges its tabs. One small "Advanced tabs" check box in the window's top
    right corner (off at every launch, never remembered) adds three more after
-   them: "5 - Watcher" (Watcher Control), "6 - Quarantine", "7 - Setup". Six tools are not tabs: Crop Videos, DLC
+   them: "5 - Watcher" (Watcher Control), "6 - Quarantine", "7 - Setup". Beside
+   the check box, a "Set up this computer" button opens the setup window. Six tools are not tabs: Crop Videos, DLC
    Analysis, View Features, GT Tool, DLC Compare and FP/FN Review. Each opens
    from its own command (mousereach-crop-window, mousereach-dlc-window,
    mousereach-view-features, mousereach-gt, mousereach-dlc-compare,
@@ -103,6 +104,8 @@ THE TABS
     4 - Export          - the filed results as a spreadsheet
     Advanced tabs (check box, top right): 5 - Watcher (Watcher Control),
     6 - Quarantine, 7 - Setup
+    "Set up this computer" (button, top right): what this computer does, how
+    much of it MouseReach may use, its folders (the same as mousereach-setup)
     Not tabs, each its own command: Crop Videos (mousereach-crop-window), DLC
     Analysis (mousereach-dlc-window), View Features (mousereach-view-features),
     GT Tool (mousereach-gt), DLC Compare (mousereach-dlc-compare), FP/FN Review
@@ -222,14 +225,15 @@ def _launch_setup_only():
     try:
         import napari
         from napari.utils.notifications import show_info
-        from mousereach.setup.setup_widget import SetupWidget
+        from mousereach.setup.setup_widget import SetupWidget, in_scroll_area
         viewer = napari.Viewer(title="MouseReach Setup")
 
         def _saved():
             show_info("Configuration saved. Close this window and run 'mousereach' again.")
 
         viewer.window.add_dock_widget(
-            SetupWidget(viewer, on_saved=_saved), name="Setup", area="right"
+            in_scroll_area(SetupWidget(viewer, on_saved=_saved)),
+            name="Set up this computer", area="right"
         )
         napari.run()
     except Exception as e:
@@ -259,6 +263,8 @@ class TabSet(list):
     hidden, when it is turned off."""
 
     switch = None          # the "Advanced tabs" check box
+    setup_button = None    # the "Set up this computer" button
+    setup_window = None    # the window it opened, once pressed
     set_advanced = None    # set_advanced(True / False): what the switch does
 
     def shown(self):
@@ -296,7 +302,7 @@ def add_tabs(viewer, state, steps, front=None):
     tabs do not even have a dock until the switch is first turned on. Returns
     the TabSet (a list of Tab records, in tab order)."""
     from qtpy.QtCore import Qt
-    from qtpy.QtWidgets import QCheckBox
+    from qtpy.QtWidgets import QCheckBox, QHBoxLayout, QPushButton, QWidget
     from mousereach.state import connect_widget_to_state
     from mousereach.ui.lazy_tab import LazyTab
     from mousereach.ui.panel_fit import DEFAULT_PANEL_WIDTH
@@ -378,9 +384,28 @@ def add_tabs(viewer, state, steps, front=None):
     switch.setChecked(False)
     switch.setToolTip("Also show Watcher Control, Quarantine and Setup.")
     switch.toggled.connect(set_advanced)
+
+    # The setup window, one button in the same corner.
+    def open_setup():
+        if tabs.setup_window is None or not tabs.setup_window.isVisible():
+            from mousereach.setup.setup_widget import SetupWindow
+            tabs.setup_window = SetupWindow(main_window, viewer)
+        tabs.setup_window.show()
+        tabs.setup_window.raise_()
+
+    setup_button = QPushButton("Set up this computer")
+    setup_button.setToolTip("Say what this computer does for MouseReach, how much "
+                            "of it may be used and where the folders are.")
+    setup_button.clicked.connect(lambda _checked=False: open_setup())
+    tabs.setup_button = setup_button
     try:
-        main_window.menuBar().setCornerWidget(switch, Qt.TopRightCorner)
-        switch.show()
+        corner = QWidget()
+        row = QHBoxLayout(corner)
+        row.setContentsMargins(0, 0, 4, 0)
+        row.addWidget(setup_button)
+        row.addWidget(switch)
+        main_window.menuBar().setCornerWidget(corner, Qt.TopRightCorner)
+        corner.show()
     except Exception as e:
         print(f"  (could not place the Advanced switch: {e})")
     tabs.switch = switch

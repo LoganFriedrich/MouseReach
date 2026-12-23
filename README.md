@@ -82,7 +82,7 @@ A small **Advanced tabs** check box in the window's top right corner (off every 
 |-----|---------|
 | **5 - Watcher** | Run, monitor and configure this machine's watcher |
 | **6 - Quarantine** | See files held because their names could not be read, correct a name and release the file back to the intake |
-| **7 - Setup** | Set this machine's processing folder and the shared pipeline folder |
+| **7 - Setup** | What this computer does, how much of it MouseReach may use, and its folders (also the **Set up this computer** button, top right) |
 
 Six tools are not tabs; each opens from its own command:
 

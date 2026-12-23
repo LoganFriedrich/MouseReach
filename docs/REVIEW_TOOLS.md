@@ -2263,7 +2263,7 @@ button) and "Every video: Re-run video, Stopped: needs a person, statistics,
 publication lock" (shown as the button "Every video" with the rest of the
 title in a wrapped line under it; the per-video table with Re-run video, File Details,
 Refresh, Rebuild Index, Check versions, Reprocess outdated, Import archive,
-Change folders, Retire collages, Redo a recording and Restart processor; Statistics; the Stopped:
+Set up this computer, Retire collages, Redo a recording and Restart processor; Statistics; the Stopped:
 needs a person tab; the Publication Lock tab). Nothing in them is built or
 shown at open, and the only reads at open besides the folder scan are the small
 ones behind the number in the attention section's title (below): not the

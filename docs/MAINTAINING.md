@@ -91,15 +91,20 @@ Rules that follow from the roles:
 - Every GPU PC is kept on the current main branch, review-only changes
   included.
 
-**Choosing or changing a computer's role.** Either `mousereach-setup --set-role`
-(question 3), or the `mousereach` window, **Setup** tab, "What this machine
-does", then **Save configuration** and restart `mousereach`:
+**Choosing or changing a computer's role.** In the `mousereach` window, press
+**Set up this computer** (top right; also on the dashboard and as the **Setup**
+tab), pick a choice, press **Save** and restart the background processing if the
+window says so. The `mousereach-setup` command asks the same and writes the same
+settings:
 
-| Choice in the Setup tab | `watcher.mode` | Meaning |
+| Choice in the window | `watcher.mode` | Meaning |
 |---|---|---|
-| Single machine | `standalone` | Both: pose and analysis on one PC |
-| Graphics-card PC | `dlc_pc` | Pose only |
-| Processing machine | `processing_server` | Analysis only |
+| Pose videos only | `dlc_pc` (`also_process` off) | Pose only |
+| Run the pipeline only | `processing_server` | Analysis only; no graphics card needed |
+| Both: pose first, help when idle | `standalone` | Pose and analysis on one PC |
+
+The window also sets `watcher.resource_share` (10-100 percent, default 75) and
+switches the two posing choices off on a computer with no usable graphics card.
 
 `standalone` runs the other two roles' programs unchanged on one machine; the
 opening text of `src/mousereach/watcher/standalone.py` explains how. A running

@@ -49,8 +49,12 @@ MACHINE_ROLE_FILE = CONFIG_DIR / "machine_role.json"
 # section is rewritten -- see run_setup_wizard().
 _WIZARD_PROMPTED_KEYS = frozenset({
     'dlc_config_path', 'dlc_gpu_device', 'poll_interval_seconds',
-    'stability_wait_seconds', 'enabled', 'max_retries', 'mode',
+    'stability_wait_seconds', 'enabled', 'max_retries', 'mode', 'resource_share',
 })
+
+# How much of this computer MouseReach may use, in percent
+# (watcher.resource_share).
+SHARE_MIN, SHARE_MAX, SHARE_DEFAULT = 10, 100, 75
 
 # The machine's role (watcher.mode). WHY the wizard asks: a role taken
 # only from a lab profile is missing for a new lab, and WatcherConfig defaults a missing one to a
@@ -94,25 +98,29 @@ def ask_role(existing_watcher: dict, profile_watcher: dict, ask=input) -> str:
     print("   Which part of the work does this machine do?")
     print("     g = graphics-card PC: cuts recordings and poses them, hands each pose on")
     print("     p = processing machine: analyses posed videos, takes reviews back, files")
+    print("     b = both: poses first, helps with the analysis when there is nothing to pose")
     while True:
-        ans = ask(f"   Role (g/p) [{letter}]: ").strip().lower() or letter
+        ans = ask(f"   Role (g/p/b) [{letter}]: ").strip().lower() or letter
         if ans.startswith('g'):
             return ROLE_GPU
         if ans.startswith('p'):
             return ROLE_SERVER
-        print("   Please answer g or p.")
+        if ans.startswith('b'):
+            return ROLE_STANDALONE
+        print("   Please answer g, p or b.")
 
 
 def role_settings(role: str, proc_root, existing_watcher: dict = None,
                   profile_watcher: dict = None) -> dict:
-    """The watcher settings a role needs, for the wizard and the Setup tab
-    (one rule, two ways in). ``mode`` always; on a single machine
-    ``also_process`` off and the watcher switched on (its one pass is the Run
+    """The watcher settings a role needs, for the wizard and the setup window
+    (one rule, two ways in). ``mode`` always; on a pose-only PC and a single
+    machine ``also_process`` off; on a single machine the watcher switched on (its one pass is the Run
     button); on a machine that analyses, a named ``db_path`` when it has none
     (watcher/db_location.py refuses an unnamed one on a processing server)."""
     out = {'mode': role}
-    if role == ROLE_STANDALONE:
+    if role in (ROLE_GPU, ROLE_STANDALONE):
         out['also_process'] = False
+    if role == ROLE_STANDALONE:
         out['enabled'] = True
     if role in (ROLE_STANDALONE, ROLE_SERVER) and proc_root and not (
             (existing_watcher or {}).get('db_path') or (profile_watcher or {}).get('db_path')):
@@ -140,6 +148,55 @@ def same_folder(proc_root, nas_root):
                 "pipeline folder <disk>\\MouseReach_Data and the processing root "
                 "<disk>\\MouseReach_Work.")
     return None
+
+
+def validate_share(value) -> int:
+    """The share of this computer as a whole percent, or ValueError with a
+    plain message. The watcher's own rule (watcher/resource_share.py) when
+    this install has it."""
+    try:
+        from mousereach.watcher.resource_share import validate_resource_share
+    except ImportError:
+        pass
+    else:
+        return validate_resource_share(value)
+    try:
+        number = int(str(value).strip().rstrip('%'))
+    except ValueError:
+        number = None
+    if number is None or not SHARE_MIN <= number <= SHARE_MAX:
+        raise ValueError(f"Give a whole number from {SHARE_MIN} to {SHARE_MAX} (percent).")
+    return number
+
+
+def watcher_section(role: str, proc_root, existing_watcher: dict = None,
+                    profile_watcher: dict = None, dlc_config_path=None,
+                    gpu_device=None, poll_seconds=None, stability_seconds=None,
+                    share=None) -> dict:
+    """The whole watcher section setup writes, for the command and the setup
+    window alike. An answer left out (None) is what pressing Enter at the
+    command's question gives: this machine's value, else the lab profile's,
+    else the shipped one."""
+    have = existing_watcher or {}
+    prof = profile_watcher or {}
+
+    def pick(answer, key, default):
+        return answer if answer is not None else have.get(key, prof.get(key, default))
+
+    out = {}
+    dlc = dlc_config_path or have.get('dlc_config_path') or prof.get('dlc_config_path')
+    if dlc:
+        out['dlc_config_path'] = str(Path(dlc))
+    out['dlc_gpu_device'] = pick(gpu_device, 'dlc_gpu_device', 0)
+    out['poll_interval_seconds'] = pick(poll_seconds, 'poll_interval_seconds', 30)
+    out['stability_wait_seconds'] = pick(stability_seconds, 'stability_wait_seconds', 60)
+    out['enabled'] = True
+    out['max_retries'] = pick(None, 'max_retries', 3)
+    out['resource_share'] = validate_share(pick(share, 'resource_share', SHARE_DEFAULT))
+    # The role and what it needs (role_settings): a single machine has
+    # also_process off; a machine that analyses names its database.
+    out.update(role_settings(role, proc_root, have, prof))
+    return _carry_unprompted(out, have, prof)
 
 
 def make_pipeline_folder(nas_root: Path) -> list:
@@ -472,6 +529,10 @@ def print_help():
     print(f"""
 MouseReach Configuration Setup Wizard
 
+The same setup has a window: run "mousereach" and press "Set up this computer"
+(top right). This command is for people who prefer typing; both write the same
+settings through the same code.
+
 Usage:
     mousereach-setup                   Run interactive configuration wizard
     mousereach-setup --show            Show current configuration
@@ -491,7 +552,8 @@ matching lab profile. You can override any default during setup.
 The wizard asks, in order: the data repository (nas_drive); the shared
 pipeline folder (nas_root -- the folder holding Unanalyzed, Processing,
 Analyzed and pipeline_versions.json, the same one on every machine); the
-local processing root; and the watcher settings. It then offers to create
+local processing root; and the watcher settings, among them how much of this
+computer MouseReach may use (10-100 percent, default 75). It then offers to create
 the pipeline folders inside the shared pipeline folder.
 
 Saving writes only those settings and keeps every other one already in the
@@ -575,7 +637,7 @@ def run_setup_wizard():
     profile_watcher = profile_defaults.get("watcher", {})
 
     # --- Step 0: the machine's role (see ROLE_STANDALONE) ---
-    role = ask_role(existing.get("watcher", {}), profile_watcher)
+    role = ask_role(existing.get("watcher", {}), profile_watcher, ask=input)
     single = role == ROLE_STANDALONE
 
     # --- Step 1: Data repository ---
@@ -690,7 +752,6 @@ def run_setup_wizard():
         setup_watcher = setup_watcher == 'y'
 
     if setup_watcher:
-        watcher_config = {}
         existing_watcher = existing.get("watcher", {})
 
         # DLC config path — priority: existing > profile > empty
@@ -707,36 +768,41 @@ def run_setup_wizard():
             must_exist=False,
             allow_empty=True
         )
-        if dlc_path:
-            watcher_config['dlc_config_path'] = str(dlc_path)
 
         # GPU device
         gpu_default = existing_watcher.get('dlc_gpu_device',
                        profile_watcher.get('dlc_gpu_device', 0))
         gpu_str = input(f"   GPU device number [{gpu_default}]: ").strip()
-        watcher_config['dlc_gpu_device'] = int(gpu_str) if gpu_str else gpu_default
+        gpu_device = int(gpu_str) if gpu_str else gpu_default
 
         # Poll interval
         poll_default = existing_watcher.get('poll_interval_seconds',
                         profile_watcher.get('poll_interval_seconds', 30))
         poll_str = input(f"   Poll interval in seconds [{poll_default}]: ").strip()
-        watcher_config['poll_interval_seconds'] = int(poll_str) if poll_str else poll_default
+        poll_seconds = int(poll_str) if poll_str else poll_default
 
         # Stability wait
         stable_default = existing_watcher.get('stability_wait_seconds',
                           profile_watcher.get('stability_wait_seconds', 60))
         stable_str = input(f"   File stability wait in seconds [{stable_default}]: ").strip()
-        watcher_config['stability_wait_seconds'] = int(stable_str) if stable_str else stable_default
+        stability_seconds = int(stable_str) if stable_str else stable_default
 
-        watcher_config['enabled'] = True
-        watcher_config['max_retries'] = existing_watcher.get('max_retries',
-                                         profile_watcher.get('max_retries', 3))
-        # The role and what it needs (role_settings): a single machine has
-        # also_process off; a machine that analyses names its database.
-        watcher_config.update(role_settings(role, proc_root, existing_watcher,
-                                            profile_watcher))
+        share_default = existing_watcher.get('resource_share',
+                         profile_watcher.get('resource_share', SHARE_DEFAULT))
+        while True:
+            share_str = input("   How much of this computer may MouseReach use, percent "
+                              f"({SHARE_MIN}-{SHARE_MAX}) [{share_default}]: ").strip()
+            try:
+                share = validate_share(share_str or share_default)
+                break
+            except ValueError as e:
+                print(f"   {e}")
 
-        _carry_unprompted(watcher_config, existing_watcher, profile_watcher)
+        watcher_config = watcher_section(
+            role, proc_root, existing_watcher, profile_watcher,
+            dlc_config_path=dlc_path, gpu_device=gpu_device,
+            poll_seconds=poll_seconds, stability_seconds=stability_seconds,
+            share=share)
 
     # --- Step 5: Create pipeline directories ---
     if proc_root:
@@ -929,6 +995,8 @@ def save_config(nas_drive=KEEP, processing_root: Path = None, watcher: dict = No
             os.environ["MouseReach_PROCESSING_ROOT"] = config["processing_root"]
     except Exception as e:
         print(f"\nError saving configuration: {e}")
+        return False
+    return True
 
 
 def load_config() -> dict:

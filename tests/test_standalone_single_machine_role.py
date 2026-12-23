@@ -158,7 +158,7 @@ def test_role_settings_name_the_database_and_switch_off_the_old_local_analysis(t
                  "db_path": str(tmp_path / "watcher.db")}
     # a database already named is never replaced
     assert "db_path" not in role_settings("standalone", tmp_path, {"db_path": "a.db"}, {})
-    assert role_settings("dlc_pc", tmp_path, {}, {}) == {"mode": "dlc_pc"}
+    assert role_settings("dlc_pc", tmp_path, {}, {}) == {"mode": "dlc_pc", "also_process": False}
 
 
 def test_the_pipeline_folder_is_built_with_its_versions_file(tmp_path):

@@ -1781,8 +1781,9 @@ class PipelineDashboard(QWidget):
         import_btn.clicked.connect(self._import_archive)
         btn_layout.addWidget(import_btn)
 
-        setup_btn = QPushButton("Change folders")
-        setup_btn.setToolTip("Set or change where the pipeline lives and looks for files.")
+        setup_btn = QPushButton("Set up this computer")
+        setup_btn.setToolTip("What this computer does, how much of it MouseReach "
+                             "may use, and where the folders are.")
         setup_btn.clicked.connect(self._open_setup)
         btn_layout.addWidget(setup_btn)
 
@@ -2613,13 +2614,10 @@ class PipelineDashboard(QWidget):
         self._refresh_data()
 
     def _open_setup(self):
-        """Open the folder-setup form (also available as the Setup tab) so paths
-        can be set/changed right from the dashboard."""
+        """Open "Set up this computer" from the dashboard."""
         try:
-            from mousereach.setup.setup_widget import SetupWidget
-            self._setup_window = SetupWidget(self.viewer)  # keep a ref so it isn't GC'd
-            self._setup_window.setWindowTitle("MouseReach -- Folders / Setup")
-            self._setup_window.resize(600, 380)
+            from mousereach.setup.setup_widget import SetupWindow
+            self._setup_window = SetupWindow(self, self.viewer)  # keep a ref
             self._setup_window.show()
         except Exception as e:
             show_error(f"Could not open Setup: {e}")

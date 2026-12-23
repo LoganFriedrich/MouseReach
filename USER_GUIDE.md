@@ -16,7 +16,8 @@ mousereach
 This opens the everyday MouseReach tools in a single napari window with four tabs
 ("1 - Pipeline", "2 - Run Pipeline", "3 - Review Queues", "4 - Export"). The check box
 "Advanced tabs" in the window's top right corner adds "5 - Watcher", "6 - Quarantine"
-and "7 - Setup". You can:
+and "7 - Setup". The **Set up this computer** button beside it is where you say what
+this computer does, how much of it MouseReach may use and where its folders are. You can:
 - Switch between tools using tabs
 - Load a video once, it's shared across all tools
 - Work through the pipeline step-by-step

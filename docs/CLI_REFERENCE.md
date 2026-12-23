@@ -235,6 +235,10 @@ Videos, DLC Analysis and View Features and open the window without them.
 ```
 MouseReach Configuration Setup Wizard
 
+The same setup has a window: run "mousereach" and press "Set up this computer"
+(top right). This command is for people who prefer typing; both write the same
+settings through the same code.
+
 Usage:
     mousereach-setup                   Run interactive configuration wizard
     mousereach-setup --show            Show current configuration
