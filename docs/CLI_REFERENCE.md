@@ -2107,10 +2107,15 @@ options:
                         segment is still open; and no person answered, marked
                         or asks about it. A bench / hand-score question is
                         written like any other (the sheet is not changed).
-                        Nothing is written for a video one of whose answers
-                        does not fit its files. Every row not written is
-                        recorded with its reason (NOT WRITTEN: reason). A
-                        video the version 3 segmenter or a person cut keeps
+                        An answer that no longer fits (no segment has exactly
+                        its frames, or its reach is not exactly one detected
+                        reach of it) is set aside by itself: the video's other
+                        answers are written and that segment stays open for a
+                        person. Nothing is written for a video whose own files
+                        disagree about its segments or whose cuts are in
+                        doubt. Every row not written is recorded with its
+                        reason (NOT WRITTEN: reason). A video the version 3
+                        segmenter or a person cut keeps
                         its cuts, reaches, outcomes and assignments (entry NEW
                         STEPS ONLY); any other video is re-run from
                         segmentation as without this flag and gets NO checker
@@ -2127,7 +2132,8 @@ options:
                         report is also written beside the list file. Exit code
                         1 when a video could not run or has not been run yet.
                         With --checker-answers it is the checker answers'
-                        report instead (videos run, segments written by stage,
+                        report instead (answers set aside are listed with
+                        video, frames and reason; videos run, segments written by stage,
                         rows NOT WRITTEN by reason, videos for which the
                         answers could not be written, videos not run yet),
                         with the same exit code

@@ -49,3 +49,23 @@ def test_a_video_none_of_whose_rows_can_be_written_stays_in_its_queue(queues, tm
     out = rr.rerun_from_segmentation([V], checker_answers=table)
     assert out[0]["did"] == "nothing to write", out
     assert _files(b) == before
+
+
+def test_a_stale_answer_is_set_aside_and_named_by_the_command_and_the_lot_report(queues, monkeypatch, tmp_path):
+    from mousereach.watcher.orchestrator import ProcessingOrchestrator as PO
+    env = queues
+
+    def _pipeline(self, work):
+        self._checker_answers(work["id"])
+        self.db.update_state(work["id"], "processed")
+        return True
+    monkeypatch.setattr(PO, "_run_pipeline", _pipeline)
+    b, table = _waiting(env, tmp_path, [cs.answer(1, "retrieved", (400, 412), video=V),
+                                        cs.answer(2, "retrieved", (2001, 2015), video=V)])     # no such reach
+    out = rr.rerun_from_segmentation([V], checker_answers=table)
+    said = out[0]["said"]
+    assert "1 answer(s) set aside" in said and "frames 1900-3700 NOT WRITTEN" in said and "exactly one detected reach" in said
+    res = rr.checker_lot_result([V], None, table)
+    text = "\n".join(res["lines"])
+    assert res["written"] == 1 and "answers set aside because they no longer fit" in text
+    assert "%s frames 1900-3700: the reach the checkers named" % V in text

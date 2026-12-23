@@ -90,7 +90,9 @@ writes them after reach assignment, before the added steps, the checks and the g
   * neither: the run of this command as it always was, FROM SEGMENTATION -- and then the video gets NO checker answer, because the answers were given on
     the segments as they were cut before. --preview says so.
 --preview also says, per video, how many of its answers would be written and why each other one would not (the writer's own rules, read on the bundle
-where it lies). A video none of whose rows could be written is not taken back at all ("nothing to write"). The refusals are those of --added-steps: a
+where it lies). An answer that no longer fits its segment (no segment has exactly its frames, or its reach is not exactly one detected reach of it) is
+set aside by itself: the video's other answers are written, that segment stays open for a person, and the command and --lot-report name it with the
+reason. A video none of whose rows could be written is not taken back at all ("nothing to write"). The refusals are those of --added-steps: a
 video open in a review window, an unreadable copy of its review, a watcher at work on it, a crystallized video.
 
 ASCII-only text (it is printed on Windows consoles).
@@ -807,6 +809,16 @@ def _checker_words(vid: str, entry: str, why_entry: str, plan: Dict) -> str:
             % (vid, why_entry, plan["n_rows"], len(plan["write"]), (": " + written) if written else "", (". " + not_written) if not_written else ""))
 
 
+def _set_aside_words(plan: Optional[Dict]) -> str:
+    """The end of a taken-back video's sentence: which of its answers were set aside, so the person knows without asking for a report."""
+    from mousereach.checker_answers.apply import MISFIT_WHYS
+    aside = [x for x in (plan or {}).get("not_written") or [] if x.get("why") in MISFIT_WHYS]
+    if not aside:
+        return ""
+    return (" %d answer(s) set aside, left for a person: " % len(aside)
+            + "; ".join("frames %s-%s NOT WRITTEN: %s" % (x.get("seg_start"), x.get("seg_end"), x.get("reason")) for x in aside))
+
+
 def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], None]] = None, preview: bool = False,
                             from_resegmentation: bool = False, added_steps: bool = False, calls_from=None,
                             checker_answers: Optional[Dict] = None) -> List[Dict]:
@@ -932,6 +944,7 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
                 rec.update(did="taken back and queued for the watcher",
                            said=("%s was taken back from %s; the watcher on this machine runs it from %s at its next pass (its earlier answers "
                                  "stay with the pellets their frames fall in)." % (vid, queue, start)))
+                rec["said"] += _set_aside_words(rec.get("plan"))
                 _say(vid, rec["said"])
                 continue
             summary = run_one.run_one_video(vid, progress=progress)
@@ -942,6 +955,7 @@ def rerun_from_segmentation(video_ids, progress: Optional[Callable[[str, str], N
                                "\"Run the pipeline now\"." % (vid, queue, summary["refused"]))
             else:
                 rec["said"] = "taken back from %s and run from %s: %s" % (queue, start, run_one.chosen_summary_line(summary))
+            rec["said"] += _set_aside_words(rec.get("plan"))
             _say(vid, rec["said"])
         except Exception as e:
             logger.exception("re-run from segmentation: %s", vid)
@@ -1028,8 +1042,10 @@ def main(argv=None) -> int:
                           "is written, as DECIDED BY CHECKERS (its own source: never a person's answer, never a review record, no algorithm version raised), "
                           "only when its row is a case of a batch that passed every test pellet on which the checkers agreed; its frames are exactly a "
                           "segment of the video's files; its reach is exactly one detected reach of that segment (none for untouched); the segment is still "
-                          "open; and no person answered, marked or asks about it. A bench / hand-score question is written like any other (the sheet is not changed). Nothing is written for a video "
-                          "one of whose answers does not fit its files. Every row not written is recorded with its reason (NOT WRITTEN: reason). A video "
+                          "open; and no person answered, marked or asks about it. A bench / hand-score question is written like any other (the sheet is not changed). An answer that no longer fits "
+                          "(no segment has exactly its frames, or its reach is not exactly one detected reach of it) is set aside by itself: the "
+                          "video's other answers are written and that segment stays open for a person. Nothing is written for a video whose own "
+                          "files disagree about its segments or whose cuts are in doubt. Every row not written is recorded with its reason (NOT WRITTEN: reason). A video "
                           "the version 3 segmenter or a person cut keeps its cuts, reaches, outcomes and assignments (entry NEW STEPS ONLY); any other video "
                           "is re-run from segmentation as without this flag and gets NO checker answer, because its segments change. --preview says, per "
                           "video, the entry and what would be written. A video none of whose rows can be written is not taken back. With --lot-report: the "
@@ -1039,7 +1055,7 @@ def main(argv=None) -> int:
                           "now (videos run, pellets decided, pellets NOT SURE by rule, videos that COULD NOT RUN by cause, videos not run yet); with --list "
                           "the report is also written beside the list file. Exit code 1 when a video could not run or has not been run yet. With "
                           "--checker-answers it is the checker answers' report instead (videos run, segments written by stage, rows NOT WRITTEN by reason, "
-                          "videos for which the answers could not be written, videos not run yet), with the same exit code"))
+                          "answers set aside with their video, frames and reason, videos for which the answers could not be written, videos not run yet), with the same exit code"))
     ap.add_argument("--from-resegmentation", action="store_true",
                     help=("also take NAMED videos that wait in the re-segmentation queue, when no person set or confirmed their boundaries there and nobody is at "
                           "work on them (no cuts, confirmation, clear, claim or change in the last 30 minutes) and they were sent there by \"Escalate: bad "

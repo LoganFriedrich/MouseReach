@@ -8513,6 +8513,14 @@ gate (`watcher/orchestrator.py: _checker_answers`), only for a video that carrie
 hidden test pellet and the checkers agreed. It is written only when its frames and reach match the video's files exactly, the pellet is still open and no
 person answered or marked it; `checker_answers/apply.py` lists the rules and every row not written keeps its reason in `checker_answers_run.not_written`.
 
+**One answer that no longer fits does not hold back the video.** An answer whose frames are no segment's (a boundary was added or moved since), whose reach
+is not exactly one detected reach of the segment, or which the table gives twice with different results is set aside: that segment stays open for a person,
+the video's other answers are written, and the command's sentence for the video and `--lot-report` name the set-aside frames with the reason. An answer
+with both cuts and its reach still in the files is about the same footage, whatever happened to another segment. The whole video gets nothing when it was
+cut again on the way, its cuts are in doubt, a file or review copy cannot be read, a review window has it open, or its own files disagree about its
+segments (the reaches file stores a segment as other frames than the cuts give it, or the outcomes file has no record of it): then a segment number
+cannot be trusted to mean the same footage from one file to the next. A table for another video's cuts has no answer that fits, so none is written.
+
 **A hand-score question is written like any other.** A pellet open because the hand-scored sheet disagrees with the algorithm gets the checkers' agreed
 answer and leaves the person's queue: the checkers looked at the footage, the sheet is a look at the tray after the run. The `checkers` block then carries
 `hand_score_question` true and, under `before`, the flag reason that was open. The sheet is not changed, and the score kept with the video (`hand_scores`)

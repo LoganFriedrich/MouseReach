@@ -6,8 +6,8 @@ What is pinned:
     still open by the tool's own rule (review/triage_status: the real one runs here);
   * a segment a person answered, marked or asks "are you sure?" about is never touched;
   * a bench / hand-score question is written like any other, its block says so, and the hand-score check leaves it alone afterwards;
-  * a control row, a row of a failed batch and a "cannot tell" are never written; nothing is written for a video one of whose answers does not fit
-    its files; a video open in a review window could not run; every refusal is recorded per segment (NOT WRITTEN: reason);
+  * a control row, a row of a failed batch and a "cannot tell" are never written; an answer that no longer fits its segment is set aside by itself
+    and the others are written; nothing is written for a video whose own files disagree; a video open in a review window could not run; every refusal is recorded per segment (NOT WRITTEN: reason);
   * what is written is its own source: a ``checkers`` block with the stage, the batch, the answers file's sha256, the previous call, the date and
     the writer's version; never a review record, never a person's mark, no algorithm version raised, the replaced files kept;
   * the marker is a run marker, is taken once per outcomes file, and a later pass of the assignment step does not lose the reaches;
@@ -212,21 +212,61 @@ def test_a_second_try_after_a_failed_batch_is_the_answer_and_two_different_answe
     make_video(video)
     summary, _t = _write(video, tmp_path, [answer(1, "displaced", (400, 412), batch="b00006"), answer(1, "retrieved", (200, 210), batch="b00041"),
                                          answer(3, "untouched")])
-    assert summary["written"] == [] and _why(summary) == {(100, apply.WHY_TWO_ANSWERS), (3700, apply.WHY_VIDEO_MISFIT)}
+    assert [w["segment_num"] for w in summary["written"]] == [3] and _why(summary) == {(100, apply.WHY_TWO_ANSWERS)}
+    assert segment(video, 1)["outcome"] == "triaged"
 
 
 # ---------------------------------------------------------------- answers that do not fit the video's files
 
 @pytest.mark.parametrize("frames", [dict(seg_end=1899), dict(seg_end=1901), dict(seg_start=101), dict(seg_start=90, seg_end=1890)])
-def test_frames_that_are_not_exactly_a_segment_write_nothing_for_the_whole_video(video, tmp_path, frames):
-    before = {p.name: p.read_bytes() for p in video.iterdir() if p.name.endswith(("_reach_assignments.json", "_segments.json", "_reaches.json"))}
-    out0, _a = docs(video)
+def test_an_answer_whose_frames_are_no_segment_is_set_aside_and_the_others_are_written(video, tmp_path, frames):
+    out0, asg0 = docs(video)
     summary, _t = _write(video, tmp_path, [answer(1, "displaced", (400, 412), **frames), answer(3, "untouched")])
-    assert summary["written"] == [] and summary["could_not_run"] is None
-    assert _why(summary) == {(frames.get("seg_start", 100), apply.WHY_FRAMES), (3700, apply.WHY_VIDEO_MISFIT)}      # the fitting answer is held back too
-    out, _a = docs(video)
-    assert out.pop("checker_answers_run")["written"] == 0 and out == out0 and "checker_answers" not in out
-    assert {n: (video / n).read_bytes() for n in before} == before
+    assert summary["could_not_run"] is None and [w["segment_num"] for w in summary["written"]] == [3]
+    assert _why(summary) == {(frames.get("seg_start", 100), apply.WHY_FRAMES)}
+    assert segment(video, 1) == out0["segments"][0] and labels(video, 1) == [(200, "triaged", False), (400, "triaged", False)]
+    assert 1 in _open(video) and 3 not in _open(video)          # the set-aside segment is still a person's
+
+
+def test_after_a_boundary_is_added_only_the_split_segments_answer_is_set_aside(video, tmp_path):
+    """The segments after the new cut are numbered one higher and are still the same footage."""
+    cuts = [100, 1000, 1900, 3700, 5500, 7300]
+    for name, key in (("%s_reaches.json", None), ("%s_pellet_outcomes.json", None), ("%s_reach_assignments.json", None)):
+        p = video / (name % S)
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        for rec in (doc.get("segments") or []) + (doc.get("reaches") or []):
+            n = rec.get("segment_num")
+            if n and n >= 2:
+                rec["segment_num"] = n + 1
+        if "n_segments" in doc:
+            first = doc["segments"][0]
+            doc["segments"][0:1] = [dict(first, end_frame=1000), dict(first, segment_num=2, start_frame=1000, reaches=[])]
+            doc["n_segments"] = 5
+        elif "detector_version" in doc:
+            doc["segments"].insert(1, dict(doc["segments"][0], segment_num=2))
+        p.write_text(json.dumps(doc), encoding="utf-8")
+    p = video / ("%s_segments.json" % S)
+    p.write_text(json.dumps(dict(json.loads(p.read_text(encoding="utf-8")), boundaries=cuts)), encoding="utf-8")
+    summary, _t = _write(video, tmp_path, [answer(1, "displaced", (400, 412)), answer(2, "retrieved", (2000, 2015)), answer(3, "untouched")])
+    assert [w["segment_num"] for w in summary["written"]] == [3, 4] and _why(summary) == {(100, apply.WHY_FRAMES)}
+    assert segment(video, 1)["outcome"] == "triaged" and segment(video, 3)["outcome"] == "retrieved"
+
+
+def test_answers_given_on_other_cuts_altogether_write_nothing(video, tmp_path):
+    before = docs(video)[1]
+    summary, _t = _write(video, tmp_path, [answer(1, "displaced", (400, 412), seg_start=150, seg_end=1950),
+                                           answer(3, "untouched", seg_start=3750, seg_end=5550)])
+    assert summary["written"] == [] and _why(summary) == {(150, apply.WHY_FRAMES), (3750, apply.WHY_FRAMES)}
+    assert docs(video)[1] == before
+
+
+def test_an_outcomes_file_without_the_segment_writes_nothing_for_the_video(video, tmp_path):
+    p = video / ("%s_pellet_outcomes.json" % S)
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    del doc["segments"][0]
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    summary, _t = _write(video, tmp_path, [answer(1, "displaced", (400, 412)), answer(3, "untouched")])
+    assert summary["written"] == [] and _why(summary) == {(100, apply.WHY_FRAMES), (3700, apply.WHY_FILES)}
 
 
 def test_a_reaches_file_that_stores_the_segment_with_other_frames_does_not_fit(video, tmp_path):
@@ -238,13 +278,22 @@ def test_a_reaches_file_that_stores_the_segment_with_other_frames_does_not_fit(v
     assert summary["written"] == [] and _why(summary) == {(100, apply.WHY_FRAMES)}
 
 
+def test_a_reaches_file_out_of_step_with_the_cuts_holds_back_the_other_answers_too(video, tmp_path):
+    p = video / ("%s_reaches.json" % S)
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    doc["segments"][0]["end_frame"] = 1895
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    summary, _t = _write(video, tmp_path, [answer(1, "displaced", (400, 412)), answer(3, "untouched")])
+    assert summary["written"] == [] and _why(summary) == {(100, apply.WHY_FRAMES), (3700, apply.WHY_FILES)}
+
+
 @pytest.mark.parametrize("reach", [(401, 412), (400, 411), (2000, 2015), (90, 99)])
-def test_a_reach_that_is_not_exactly_one_detected_reach_of_the_segment_writes_nothing_for_the_video(video, tmp_path, reach):
+def test_an_answer_naming_no_detected_reach_of_the_segment_is_set_aside_and_the_others_are_written(video, tmp_path, reach):
     """also a reach of the pellet before or after (the batches show reaches that start just before the segment)"""
-    out0, asg0 = docs(video)
+    asg1 = labels(video, 1)
     summary, _t = _write(video, tmp_path, [answer(1, "displaced", reach), answer(3, "untouched")])
-    assert summary["written"] == [] and _why(summary) == {(100, apply.WHY_REACH), (3700, apply.WHY_VIDEO_MISFIT)}
-    assert docs(video)[1] == asg0
+    assert [w["segment_num"] for w in summary["written"]] == [3] and _why(summary) == {(100, apply.WHY_REACH)}
+    assert labels(video, 1) == asg1 and segment(video, 1)["outcome"] == "triaged"
 
 
 def test_two_detected_reaches_with_the_same_frames_are_not_exactly_one(video, tmp_path):
