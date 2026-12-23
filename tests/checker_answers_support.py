@@ -96,3 +96,54 @@ def segment(folder, n, stem=S):
 
 def labels(folder, n, stem=S):
     return [(r["start_frame"], r["label"], r["is_causal"]) for r in docs(folder, stem)[1]["reaches"] if r["segment_num"] == n]
+
+
+def scratch_roots(tmp_path, monkeypatch):
+    """every place the save and the conversion read or write -- queues, Processing, lasting copies, index, filed folder, ground truth -- in tmp_path"""
+    import mousereach.archive.core as ac
+    import mousereach.review.causal_review_io as io
+    from mousereach.config import Paths
+    nas = Path(tmp_path) / "nas"
+    for name, p in (("NAS_ROOT", nas), ("PROCESSING", nas / "Processing"), ("REVIEW_ROOT", nas / "Processing" / "Review"),
+                    ("TRIAGE_REVIEW", nas / "Processing" / "Review" / "triage"), ("DEEP_REVIEW", nas / "Processing" / "Review" / "deep_review"),
+                    ("ANALYZED_OUTPUT", nas / "Analyzed")):
+        p.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(Paths, name, p, raising=False)
+    records = nas / "review_records"
+    monkeypatch.setattr(io, "_default_index_dir", lambda: records)
+    monkeypatch.setattr(io, "durable_review_dir", lambda: records / "reviews")
+    monkeypatch.setattr(io, "_GT_INDEX_CACHE", {})
+    monkeypatch.setattr(ac, "get_archive_destination", lambda stem: nas / "Analyzed" / "PRJ" / "C01")
+    return records
+
+
+def write_old_way(folder, n, outcome, reach, stem=S):
+    """segment ``n`` as writer 1 left a checker answer: a block, the call and the reach labels in the algorithm files (readers still understand it)"""
+    folder = Path(folder)
+    out, asg = docs(folder, stem)
+    seg = [s for s in out["segments"] if s["segment_num"] == n][0]
+    before = {k: seg.get(k) for k in ("outcome", "stage", "flagged_for_review", "flag_reason", "interaction_frame", "outcome_known_frame") if k in seg}
+    mine = [r for r in asg["reaches"] if r["segment_num"] == n]
+    before["reaches"] = [dict(r) for r in mine]
+    ifr = seg.get("interaction_frame")
+    seg.update(outcome=outcome, flagged_for_review=False, stage="checkers:three_agreed",
+               interaction_frame=ifr if (reach and ifr is not None and reach[0] <= ifr <= reach[1]) else None)
+    seg.pop("flag_reason", None)
+    seg["checkers"] = {"decided_by": "decided by the checkers", "stage": "three agreed", "reach": list(reach) if reach else None,
+                       "segment_frames": [BOUNDS[n - 1], BOUNDS[n]], "before": before}
+    for r in mine:
+        causal = reach is not None and (r["start_frame"], r["end_frame"]) == tuple(reach)
+        r.update(label="causal_%s" % outcome if causal else "miss", is_causal=causal, segment_outcome=outcome, checkers=True)
+    out["checker_answers"] = asg["checker_answers"] = True
+    (folder / ("%s_pellet_outcomes.json" % stem)).write_text(json.dumps(out, indent=2), encoding="utf-8")
+    (folder / ("%s_reach_assignments.json" % stem)).write_text(json.dumps(asg, indent=2), encoding="utf-8")
+
+
+def scratch_records(tmp_path, monkeypatch):
+    """the lasting review copies, the index and the ground-truth index in tmp_path (the queues being a scratch pipeline already)"""
+    import mousereach.review.causal_review_io as io
+    records = Path(tmp_path) / "review_records"
+    monkeypatch.setattr(io, "_default_index_dir", lambda: records)
+    monkeypatch.setattr(io, "durable_review_dir", lambda: records / "reviews")
+    monkeypatch.setattr(io, "_GT_INDEX_CACHE", {})
+    return records

@@ -97,7 +97,7 @@ class ReachFeatures:
     flag_reason: Optional[str] = None
 
     # Review provenance -- distinguishes a human-corrected reach from raw algo.
-    outcome_source: Optional[str] = None        # 'human_review'/'ground_truth' when a human resolved this segment; 'checkers' when the checkers did (mousereach/checker_answers); else 'algo'
+    outcome_source: Optional[str] = None        # 'human_review'/'ground_truth' when a human resolved this segment; 'checkers' for a checker answer written the old way (mousereach/checker_answers); else 'algo'
     reach_source: Optional[str] = None          # 'ground_truth' when this reach's boundaries came from GT, else 'algo'
     reviewed_by: Optional[str] = None           # reviewer username (when human_review)
     algo_outcome: Optional[str] = None          # the algo's original outcome, preserved on override

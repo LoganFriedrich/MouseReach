@@ -10528,13 +10528,12 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # manifest, the quality check, the hand-score check and the gate below
         # read the files as they read any other.
         #
-        # Just before them: the answers of the checkers
-        # (mousereach/checker_answers), for a video a person's take-back
-        # ordered them for (its run marker carries the rows). They are written
-        # as decided by checkers -- their own source, no algorithm version
-        # raised -- and FIRST, so the added steps see only the pellets still
-        # open afterwards. On every other pass this only puts the reaches the
-        # checkers named back on an assignments file written anew.
+        # Just before them: the checkers' answers
+        # (mousereach/checker_answers). A run marker left by an earlier order
+        # still has its rows saved as triage answers, FIRST, so the added
+        # steps see only the pellets still open. Otherwise this only puts the
+        # reaches of answers written the old way back on an assignments file
+        # written anew.
         if not skip_outcomes:
             self._checker_answers(video_id)
             self._added_steps(video_id, video_data.get('current_path'))
