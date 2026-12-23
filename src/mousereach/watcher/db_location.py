@@ -96,8 +96,30 @@ def machine_watcher_db_path() -> Tuple[Optional[Path], Optional[str]]:
     as ``lab_profiles.json`` in the login's ``nas_root`` -- the shared folder
     every login has, so a login without the environment variable still finds
     the lab's file. Never raises; reads only."""
-    import json
     import socket
+    try:
+        host = socket.gethostname().lower()
+    except Exception:
+        return None, None
+    profiles, cand = _lab_profiles()
+    for prof in profiles:
+        wanted = (prof.get("match") or {}).get("hostname")
+        names = [wanted] if isinstance(wanted, str) else list(wanted or [])
+        if host not in {str(n).lower() for n in names}:
+            continue
+        db = ((prof.get("defaults") or {}).get("watcher") or {}).get("db_path")
+        if db:
+            return Path(db), (f"the lab profile '{prof.get('name', '?')}' for this "
+                              f"machine in {cand}")
+    return None, None
+
+
+def _lab_profiles() -> Tuple[list, Optional[Path]]:
+    """``(profiles, file)`` of the lab's profiles file as this login finds it:
+    where mousereach-setup looks, then ``lab_profiles.json`` in the login's
+    ``nas_root``. The first file that can be read is the lab's (files are not
+    mixed). ``([], None)`` when there is none. Never raises; reads only."""
+    import json
     candidates = []
     try:
         from mousereach.setup.wizard import lab_profiles_candidates
@@ -111,32 +133,65 @@ def machine_watcher_db_path() -> Tuple[Optional[Path], Optional[str]]:
             candidates.append(Path(nas) / "lab_profiles.json")
     except Exception:
         pass
-    try:
-        host = socket.gethostname().lower()
-    except Exception:
-        return None, None
     for cand in candidates:
         try:
             if not Path(cand).is_file():
                 continue
             with open(cand, "r", encoding="utf-8") as f:
                 profiles = (json.load(f) or {}).get("profiles", [])
+            return [p for p in profiles if isinstance(p, dict)], Path(cand)
         except Exception:
             continue
+    return [], None
+
+
+def reprocessing_authority(config, mode: Optional[str] = None) -> Tuple[bool, str]:
+    """``(yes, why)``: does this machine run the version scan and publish
+    re-pose requests. Only one machine of a lab may.
+
+    ``watcher.handles_reprocessing`` (true/false) decides when set. Unset, the
+    lab profiles file does: a profile with ``defaults.watcher.mode``
+    ``processing_server`` names the machine that does it.
+
+      * no such profile (or no file): this machine does it;
+      * this machine is the one it names: it does it;
+      * another machine is named: this one does not. Except a machine running
+        as ``processing_server`` that no profile lists at all, which is taken
+        to be the server under a name the file does not have.
+
+    ``mode`` is the program asking (default ``config.mode``). A profile still
+    carrying the template's ``<...>`` hostname does not count: a lab with one
+    PC that copied the whole example has no server. Never raises; reads
+    only."""
+    explicit = getattr(config, "handles_reprocessing", None)
+    if explicit is not None:
+        return bool(explicit), "watcher.handles_reprocessing in this machine's settings"
+    mode = mode or getattr(config, "mode", None)
+    try:
+        import socket
+        host = socket.gethostname().lower()
+        profiles, cand = _lab_profiles()
+        server, listed = None, False
         for prof in profiles:
-            if not isinstance(prof, dict):
-                continue
             wanted = (prof.get("match") or {}).get("hostname")
             names = [wanted] if isinstance(wanted, str) else list(wanted or [])
-            if host not in {str(n).lower() for n in names}:
-                continue
-            db = ((prof.get("defaults") or {}).get("watcher") or {}).get("db_path")
-            if db:
-                return Path(db), (f"the lab profile '{prof.get('name', '?')}' for this "
-                                  f"machine in {cand}")
-        # The first profiles file that exists is the lab's; do not mix files.
-        return None, None
-    return None, None
+            names = [str(n).lower() for n in names]
+            is_server = (((prof.get("defaults") or {}).get("watcher") or {}).get("mode")
+                         == "processing_server")
+            if host in names:
+                listed = True
+                if is_server:
+                    return True, f"this machine is the processing server in {cand}"
+            if is_server and names and not any(n.startswith("<") for n in names):
+                server = f"the lab profile '{prof.get('name', '?')}' in {cand}"
+        if server and (listed or mode != "processing_server"):
+            return False, f"the lab has a processing server ({server}), which does it"
+        return True, "the lab profiles name no other processing server for this machine"
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            "Could not tell from the lab profiles whether the lab has a processing "
+            "server (%s)", e)
+        return True, "the lab profiles could not be read"
 
 
 class WatcherDbUnnamed(ConfigurationError):

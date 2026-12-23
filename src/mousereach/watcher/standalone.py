@@ -66,6 +66,10 @@ in its own thread, so the graphics card poses while the processor analyses.
 A stop request (``watcher_stop.flag`` or the Stop button) stops both after
 their current item; a pause pauses both.
 
+The version scan (and with it the re-pose requests) runs in the processing
+half, and only when this PC is the lab's one machine for it: not beside a
+processing server (watcher.handles_reprocessing, watcher/db_location).
+
 Each half has its own temporary folder, so the processing half finishing
 first can never clear a crop the posing half is still writing.
 
@@ -140,6 +144,10 @@ def split_config(config) -> Tuple[object, object]:
     proc_cfg = copy.copy(config)
     proc_cfg.mode = PROCESSING_SERVER
     proc_cfg.also_process = False
+    # Asked for the standalone machine, before it is handed on as a processing
+    # server: beside a lab's processing server it must not scan.
+    from mousereach.watcher.db_location import reprocessing_authority
+    proc_cfg.handles_reprocessing = reprocessing_authority(config)[0]
     return pose_cfg, proc_cfg
 
 

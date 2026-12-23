@@ -690,6 +690,14 @@ processing machine (processing_server) takes them from there, runs segmentation,
 reach detection, outcomes and kinematics, and files the results in Analyzed. (A
 GPU PC with `watcher.also_process` true does both itself.)
 
+Only one machine of a lab runs the version scan and asks for new poses. The
+processing server does. A single machine (`standalone`, or a GPU PC with
+`also_process`) does it only when the lab profiles file (`lab_profiles.json`,
+where setup looks for it or in the storage root) names no other machine as
+`processing_server`. `watcher.handles_reprocessing` (true or false) in a
+machine's settings overrides this; set it false on a second processing machine
+that no profile lists.
+
 **You can drop new videos at any time**, even while the watchers are running
 on several machines: collages into `Unanalyzed\Multi-Animal`, already-cut
 single-animal videos into `Unanalyzed\Single_Animal`. Copy them straight off

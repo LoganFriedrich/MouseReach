@@ -1203,6 +1203,17 @@ class WatcherConfig:
         # mousereach/watcher/lanes.py and ProcessingOrchestrator._pipeline_lanes.
         self.pipeline_lanes: int = pipeline_lanes_from(cfg.get('pipeline_lanes'))
         self.also_process: bool = cfg.get('also_process', False)  # GPU (dlc_pc) nodes also run seg/reach/outcomes
+        # Whether this machine runs the version scan and asks for re-poses.
+        # Unset (None): derived from the lab profiles, which name the one
+        # processing server if the lab has one. Applies to the processing and
+        # single-machine roles and to a dlc_pc with also_process on
+        # (watcher/db_location.reprocessing_authority).
+        hr = cfg.get('handles_reprocessing')
+        self.handles_reprocessing: Optional[bool] = hr if isinstance(hr, bool) else None
+        if hr is not None and not isinstance(hr, bool):
+            import logging
+            logging.getLogger(__name__).warning("watcher.handles_reprocessing must be true or false, "
+                           "not %r; ignored", hr)
         # How many re-pose requests a GPU node keeps in flight at once. Each
         # one is a large copy into the local queue plus a full pose run, and a
         # request stays claimed until the pose comes back, so a small number

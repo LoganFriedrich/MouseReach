@@ -3502,7 +3502,15 @@ class DLCOrchestrator(BaseOrchestrator):
         # lab with one GPU PC and a shared drive keeps its archive current.
         # (Rows it marks with a narrower scope are held and named; this role
         # has no post-DLC reprocess handler yet.)
-        self.handles_reprocessing = bool(config.also_process)
+        # NOT beside a processing server: that machine's version scan covers
+        # the whole archive, and a second one would publish re-pose requests
+        # beside its own.
+        self.handles_reprocessing = False
+        if config.also_process:
+            from mousereach.watcher.db_location import reprocessing_authority
+            self.handles_reprocessing, why = reprocessing_authority(config)
+            if not self.handles_reprocessing:
+                logger.info("Version scan off on this PC: %s", why)
 
         # Staging directory on NAS for processing PC to pick up
         self.staging_dir = Paths.DLC_STAGING
@@ -7588,6 +7596,14 @@ class ProcessingOrchestrator(BaseOrchestrator):
         if self.processing_dir:
             self.processing_dir.mkdir(parents=True, exist_ok=True)
             logger.info(f"Processing directory: {self.processing_dir}")
+
+        # One machine of a lab scans and asks for re-poses: not this one when
+        # it is the processing half of a single-machine PC beside a server.
+        from mousereach.watcher.db_location import reprocessing_authority
+        self.handles_reprocessing, why = reprocessing_authority(
+            config, mode="processing_server")
+        if not self.handles_reprocessing:
+            logger.info("Version scan off on this machine: %s", why)
 
         # Reprocessing scanner instance (the heavy version-compliance scan
         # itself is scheduled by BaseOrchestrator._maybe_review_reprocess_scan
