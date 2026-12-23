@@ -887,11 +887,11 @@ def release_after_hand_cuts(bundle, stem: str, cleared_by: Optional[str] = None)
     that answers why it was queued. Returns words for the status line ('' when
     the folder is not a queued bundle).
 
-    Saving hand cuts finishes the work the video was routed here FOR when the
-    routing reason names segmentation -- but the clear marker is a blanket
-    human-clear token the watcher gate honors, so writing it for a bundle
-    routed on other grounds (e.g. a QC hold) would release concerns nobody
-    addressed. Gate on the routing reason."""
+    Saving hand cuts finishes the work the video was waiting for when it is
+    held for its cuts -- but the clear marker is a blanket human-clear token
+    the watcher gate honors, so writing it for a bundle held on other grounds
+    (e.g. a QC hold) would release concerns nobody addressed
+    (release_cli.cuts_answer_the_hold)."""
     try:
         bundle = Path(bundle)
         marker = bundle / f"{stem}_deep_review_cleared.json"
@@ -914,9 +914,9 @@ def release_after_hand_cuts(bundle, stem: str, cleared_by: Optional[str] = None)
         if short:
             return ("  NOT released: %s. Open it in the segmentation fixer and "
                     "finish it." % short)
-        from .release_cli import _names_segmentation, _routing_reason
+        from .release_cli import cuts_answer_the_hold, _routing_reason
         reason_txt = _routing_reason(bundle, stem)
-        if not _names_segmentation(reason_txt):
+        if not cuts_answer_the_hold(bundle, stem):
             return ("  NOT auto-released: routed for '%s', which fixing "
                     "cuts does not address -- use Re-segmentation Review's "
                     "tool's Clear when that is resolved."

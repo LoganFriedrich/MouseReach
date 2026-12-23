@@ -400,8 +400,9 @@ answer a person gave on the old cuts follows its frames: it stands on the new
 pellet that is the same presentation (a cut moved a little keeps it); one that
 cannot be placed (a merge, a split) is kept and its pellet is asked again in
 triage with the earlier answer shown. A video
-sent for another reason (a flagged session, a quality hold) is released once
-its cuts are saved: by the "Release finished videos" button on the Review
+held for something else (a quality hold, a quality check that could not run, a
+staged review, a frozen picture, a flagged session whose note is about another
+problem) is released once its cuts are saved: by the "Release finished videos" button on the Review
 Queues tab if every pellet is already answered, otherwise by answering its
 open pellets in Re-segmentation Review (it releases on the save that answers
 the last one, or with "Clear -> re-enter pipeline"). A released video is run

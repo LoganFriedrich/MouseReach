@@ -239,6 +239,9 @@ and what to do (every recorded reason is shown):
 
 - a reason about the **cuts** (it names segmentation or a mislabel): fix or
   confirm the cuts in the Re-segmentation tool and save; saving releases it;
+  for a flagged session or a typed reason below, saving also releases it when
+  the video was waiting for its cuts (the banner says which: "saving releases
+  the video" or "then press Clear"; see the Segmentation Fixer's release rule);
 - **the automatic quality check could not run** (reason starts
   `triage_failed`): nothing has checked the video, so watch enough to judge the
   tracking and the cuts; if they are fine confirm the cuts in the
@@ -1294,7 +1297,7 @@ new file and kept in the archived copy).
 Two things it does not do:
 
 - **The save archives only what it replaces.** The `_archived/segmentation_before_human_fix_<time>` folder is made only when a segments file or a computed output is copied into it; a first save for a video with no segments file and nothing computed leaves no empty folder.
-- **It releases the video only when the routing reason names segmentation.** On save it writes `{stem}_deep_review_cleared.json` when the bundle's recorded routing reason mentions segmentation/mislabel -- fixing cuts is then exactly the work the video was routed for. A bundle routed on other grounds (a QC hold, an unrecorded reason) is deliberately NOT released by a cut-fix, because the clear marker is a blanket human-clear token the watcher gate honors; the status bar says so and the Re-segmentation Review tool's Clear (or `mousereach-review-release`) remains the path out once the real concern is resolved.
+- **It releases the video when its cuts are what it was waiting for** (`release_cli.cuts_answer_the_hold`, the one rule for this save, *Release finished videos*, `mousereach-review-release` and the table save). On save it writes `{stem}_deep_review_cleared.json` for a video held in the re-segmentation queue (or recorded as held at segmentation), however its reason is worded, and for any reason that names segmentation or a mislabel. It does NOT release a video held for something else: a quality-check hold (`qc_needs_review`), a quality check that could not run (`triage_failed`), a staged review, a reason saying the video froze, a flagged session whose note is about something other than the cuts, or a video with no recorded reason. The clear marker is a blanket human-clear token the watcher gate honors; the status bar says so and the Re-segmentation Review tool's Clear (or `mousereach-review-release`) remains the path out once the real concern is resolved. **Why:** judged by words alone, a reason such as "the filed boundaries are wrong" saved the cuts and never released the video.
 - **It does not re-run anything.** The bundle's reaches, outcomes and assignments still describe the old cuts until the video goes back through the pipeline. The re-run keeps the human cuts: segmentation preserves a `boundary_source: "human"` segments file instead of overwriting it (`segmentation/core/batch.py::process_single`).
 
 Nothing routes videos here on the strength of `needs_human` alone. That routing is deliberately switched off — the gate records the verdict and ignores it, with the reasoning written out in full at `review_gate.py:89-105`. What DOES route videos here: a reviewer setting a corrected segment number in triage (the return scan diverts the video instead of re-injecting it, `review_return.py`), the triage tool's "Escalate: bad segmentation" button, and the ReprocessingScanner's divert when a pending review declares a mislabel (`reprocessor.py`).

@@ -20,7 +20,7 @@ released with a pellet nobody had decided.
 A bundle whose every segment is answered is complete whoever cut it. A
 hand-corrected segmentation (``boundary_source == "human"`` in the bundle's
 segments file) also finishes a bundle that still has open pellets -- WHEN the
-bundle was routed for a segmentation problem. The routing reason gates that: the clear marker is a
+video was waiting for its cuts (cuts_answer_the_hold). That gates it: the clear marker is a
 blanket human-clear token the watcher gate honors, so releasing a bundle
 routed for e.g. a QC hold on the strength of a cut-fix would clear a concern
 nobody addressed. Such bundles are listed as held back, with their reason.
@@ -36,6 +36,7 @@ that is made, a person runs this.
 """
 
 import argparse
+import re
 import sys
 import json
 from pathlib import Path
@@ -55,17 +56,60 @@ def _names_segmentation(reason: str) -> bool:
     return any(k in r for k in SEGMENTATION_REASON_KEYWORDS)
 
 
+def _routing_record(bundle: Path, stem: str) -> dict:
+    """The bundle's routing record ({} if absent or unreadable)."""
+    p = Path(bundle) / f"{stem}_routing.json"
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except Exception:
+        return {}
+
+
 def _routing_reason(bundle: Path, stem: str) -> str:
     """The routed_reason recorded when the bundle entered the queue ('' if
     the routing manifest is absent or unreadable)."""
-    p = Path(bundle) / f"{stem}_routing.json"
-    try:
-        return str(json.loads(p.read_text(encoding="utf-8")).get("routed_reason", ""))
-    except Exception:
-        return ""
+    return str(_routing_record(bundle, stem).get("routed_reason", ""))
 
 
 QC_HOLD_REASON = "qc_needs_review"
+
+# Reasons (their beginnings) that hold a video for something new cuts do not
+# settle.
+_OTHER_HOLD_STARTS = (QC_HOLD_REASON, "triage_failed", "staged for review")
+_FLAGGED_START = "reviewer flagged session"
+
+
+def cuts_answer_the_hold(bundle: Path, stem: str) -> bool:
+    """True when a person setting this video's cuts is what it was waiting
+    for, so saving them releases it.
+
+    Decided by where it is held: a video in the re-segmentation queue (or
+    recorded as held at segmentation) waits for its cuts, however the reason
+    is worded. Not when the reason is a different kind of hold: the quality
+    check, a quality check that could not run, a staged review, a picture that
+    froze, or a flagged session whose note is about something other than the
+    cuts. A reason that names segmentation counts wherever the bundle is. No
+    recorded reason: not known, so it stays held."""
+    record = _routing_record(bundle, stem)
+    reason = str(record.get("routed_reason", "")).strip().lower()
+    if not reason or reason.startswith(_OTHER_HOLD_STARTS):
+        return False
+    if reason.startswith(_FLAGGED_START) and " -- " in reason:
+        note = reason.partition(" -- ")[2]
+        return _names_segmentation(note) or bool(re.search(r"boundar|\bcuts?\b", note))
+    if _names_segmentation(reason):
+        return True
+    if "frozen" in reason:
+        return False
+    if record.get("held_at_step") == "segmentation":
+        return True
+    try:
+        from mousereach.config import Paths
+        queue = getattr(Paths, "DEEP_REVIEW", None)
+        return bool(queue) and Path(bundle).parent == Path(queue)
+    except Exception:
+        return False
 
 
 def qc_hold_findings(bundle: Path, stem: str) -> list:
@@ -143,7 +187,7 @@ def classify_queue(queue_root: Optional[Path]) -> dict:
     background and nothing may exist CLI-only; the CLI below is the button's
     terminal mirror for power users and scripting. Keys:
       complete        [(stem, answered, total)]   every segment answered, whoever cut it
-      fixed_release   [(stem, reason)]            cuts hand-fixed AND routed for segmentation
+      fixed_release   [(stem, reason)]            cuts hand-fixed AND it waited for its cuts
       fixed_held      [(stem, reason)]            cuts hand-fixed, routed for something
                                                   else, and pellets still open: the
                                                   review window shows it
@@ -182,7 +226,7 @@ def classify_queue(queue_root: Optional[Path]) -> dict:
             continue
         if _boundary_source_human(bundle, stem):
             reason = _routing_reason(bundle, stem)
-            if _names_segmentation(reason):
+            if cuts_answer_the_hold(bundle, stem):
                 out["fixed_release"].append((stem, reason))
             else:
                 out["fixed_held"].append(

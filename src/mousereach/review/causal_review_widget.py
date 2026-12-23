@@ -778,11 +778,16 @@ The notes box travels with the video.
             return
         try:
             from mousereach.review.release_cli import (
-                _routing_reason, _names_segmentation,
+                _routing_reason, _names_segmentation, cuts_answer_the_hold,
             )
             reason = _routing_reason(Path(bundle), stem)
+            releases = cuts_answer_the_hold(Path(bundle), stem)
         except Exception:
-            reason = ""
+            reason, releases = "", False
+        # What happens after the cuts are saved, for the reasons below that are
+        # not worded as a question about the cuts.
+        then = (" -- saving releases the video." if releases
+                else ", then press Clear.")
         # Why it was in a queue before a re-run from segmentation took it back
         # (a reviewer's escalation and note), under whatever this banner says.
         earlier = _kept_reasons_line(bundle, stem)
@@ -853,16 +858,16 @@ The notes box travels with the video.
                 "<b>The reviewer's note:</b> %s<br>"
                 "<b>Your job:</b> check this video for what the note "
                 "describes. Confirm or fix its cuts in the Re-segmentation "
-                "tool and save, answer anything flagged, then press Clear."
+                "tool and save, answer anything flagged%s"
                 % (_html.escape(head), _html.escape(note) if note
-                   else "(none was written)"))
+                   else "(none was written)", then))
         elif reason:
             banner.setStyleSheet(base + "background:#3a3a3a; color:white;")
             _set_text(
                 "<b>Why this video is here:</b> %s<br>"
                 "Look it over with that in mind, answer anything flagged, "
-                "confirm or fix its cuts in the Re-segmentation tool and save, "
-                "then press Clear." % shown)
+                "confirm or fix its cuts in the Re-segmentation tool and save"
+                "%s" % (shown, then))
         else:
             banner.setStyleSheet(base + "background:#3a3a3a; color:white;")
             _set_text(

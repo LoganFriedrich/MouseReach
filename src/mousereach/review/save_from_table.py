@@ -312,9 +312,9 @@ def _plan_cuts(bundle: Path, stem: str, frames: List[int], by: str, replace_own:
                 note.append("%s on a new frame" % which)
         lines.append("segment %2d: frames %d to %d%s"
                      % (i, a, b - 1, "  (%s)" % "; ".join(note) if note else ""))
-    from .release_cli import _names_segmentation, _routing_reason
+    from .release_cli import cuts_answer_the_hold, _routing_reason
     reason = _routing_reason(bundle, stem)
-    if (bundle / ("%s_routing.json" % stem)).is_file() and _names_segmentation(reason):
+    if cuts_answer_the_hold(bundle, stem):
         notes.append("saving releases it from the queue")
     else:
         notes.append("saving does NOT release it: it was routed for '%s'"
