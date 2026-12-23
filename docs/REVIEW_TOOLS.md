@@ -1248,6 +1248,12 @@ boundary is already correctly placed or have corrected it." So:
 - *Save these cuts* on a video that has meanwhile left the queue says so and
   loads the next one. After the last video the panel says the queue is finished
   and the video is taken off the screen.
+- **The window does not keep a video's file open once it is done with it** (an
+  open file cannot be moved on Windows, so the watcher could not take the video
+  back): the file is closed on going to another video, when the queue is
+  finished and when the window is closed. After 30 minutes without use the
+  file is closed too and *Paused - click to continue* shows at the top; the
+  window stays open and unsaved answers stay in it.
   The same rule holds for every way cuts are saved or released
   (`hand_cuts.finished_cuts`, `hand_cuts.incomplete_reason`): a saved set that
   is not 21 boundaries and does not say which segments the video has is not

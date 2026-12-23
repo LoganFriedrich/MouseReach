@@ -43,12 +43,16 @@ class LazyVideo:
         # review (close()).
         self._caps: List[Any] = []
         self._gen = 0
+        self._done = False      # closed for good: never opens the file again
 
-    def close(self) -> None:
+    def close(self, for_good: bool = False) -> None:
         """Release every reader this view opened, so the file is no longer
         held open (a move of the video needs that on Windows). A later read
-        opens a new reader; cached frames stay. Never raises."""
+        opens a new reader; cached frames stay. ``for_good``: the window has
+        left this video, so a late read gets a black frame instead of taking
+        the file again. Never raises."""
         with self._lock:
+            self._done = self._done or for_good
             caps, self._caps = self._caps, []
             self._gen += 1
         for cap in caps:
@@ -69,6 +73,8 @@ class LazyVideo:
             a = self._cache.get(i)
         if a is not None:
             return a
+        if self._done:
+            return np.zeros((self._h, self._w, 3), np.uint8)
         cap = getattr(self._tl, "cap", None)
         pos = getattr(self._tl, "pos", -10)
         if cap is None or getattr(self._tl, "gen", None) != self._gen:

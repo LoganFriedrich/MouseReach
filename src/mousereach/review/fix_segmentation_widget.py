@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -64,9 +65,9 @@ from .hand_cuts import (invalidate_stale_downstream, mark_as_hand_cuts,  # noqa:
                         is_released, suggest_to_recording, login_name)
 
 
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QEvent, Qt, QTimer
 from qtpy.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QGroupBox, QMessageBox,
     QCheckBox, QSpinBox, QGridLayout, QFrame, QSizePolicy, QPlainTextEdit,
 )
@@ -81,6 +82,7 @@ from .queue_count import (CHECKED_TOOLTIP, RESEG_QUEUE, make_queue_line_label,
 CHIP_COLUMNS = 3
 
 from . import filming_problem
+from .phone_common import _INPUT, IDLE_CLOSE_S
 from .keyboard import keep_typing_in_panel, review_keys_on_layer
 
 from .reseg_state import (SAME_BOUNDARY_FRAMES, find_video_file, load_state,  # noqa: F401
@@ -123,6 +125,9 @@ UNFINISHED_LINE = "Unfinished work loaded: %d of %d boundaries."
 # switch (the last Yes, or the None that removed the last boundary) lands where
 # the Add button now is, and must not add a boundary.
 ADD_DELAY_MS = 500
+# Shown after IDLE_CLOSE_S without input. The window is not closed (cuts not
+# yet saved would be lost); it lets go of the video file.
+PAUSED_TEXT = "Paused - click to continue"
 
 # Small, dim text for what must not compete with the answer buttons.
 DIM = "color: #999; font-size: 11px; border: none;"
@@ -270,8 +275,9 @@ class FixSegmentationWidget(QWidget):
         self._video_ok: bool = False       # a video is loaded in the viewer
         self._adding: bool = False         # the panel asks to add, not to answer
         self._gw_frame: Optional[int] = None   # the cut the question shows
+        self._lazy = None                  # the video on screen (holds its file)
+        self._last_input = time.time()
 
-        from qtpy.QtCore import QTimer
         self.is_playing = False
         self.playback_direction = 1
         self.playback_speed = 1.0
@@ -280,6 +286,10 @@ class FixSegmentationWidget(QWidget):
 
         self._build_ui()
         self._load_queue()
+        QApplication.instance().installEventFilter(self)
+        self.idle_timer = QTimer(self)
+        self.idle_timer.timeout.connect(self.idle_check)
+        self.idle_timer.start(30 * 1000)
 
     # ---------------------------------------------------------------- ui
 
@@ -467,6 +477,13 @@ is opened.
         self.why.setStyleSheet(DIM)
         sv.addWidget(self.why)
         outer.insertWidget(0, strip)
+        self.paused_button = QPushButton(PAUSED_TEXT)
+        self.paused_button.setToolTip(
+            "Not used for %d minutes, so the video file was let go. Your "
+            "answers are still here." % (IDLE_CLOSE_S // 60))
+        self.paused_button.setMinimumHeight(48)
+        self.paused_button.setVisible(False)
+        outer.insertWidget(0, self.paused_button)
 
         # --- block 1: the question and the three answers, PINNED ------------
         # Outside the scroll area, so the question and its answer buttons are
@@ -546,7 +563,7 @@ is opened.
         self.gw_status.setWordWrap(True)
         self.gw_status.setStyleSheet(DIM + " color: #e08020;")
         qv.addWidget(self.gw_status)
-        outer.insertWidget(1, quick)
+        outer.insertWidget(2, quick)
 
         # --- block 2: play and step controls -------------------------------
         # SAME controls and keys as the causal/triage review tool, so
@@ -884,6 +901,7 @@ is opened.
     def _show_no_video(self, header: str) -> None:
         """Nothing is left to open: take the last video off the screen, so it
         is not taken for one still to be done."""
+        self._release_video()
         if self.seg_path:
             from . import review_claims
             review_claims.release(Path(self.seg_path).parent)
@@ -908,6 +926,53 @@ is opened.
         self.gw_status.setText("")
         self.notes_edit.clear()
         self.earlier_notes.setVisible(False)
+
+    # ---------------------------------------------------- letting the video go
+    # An open video file cannot be moved on Windows, so the watcher could not
+    # take back a video this window still held.
+
+    def _release_video(self) -> None:
+        """The video on screen is being left: close its file and hide it."""
+        video, self._lazy = getattr(self, "_lazy", None), None
+        if video is None:
+            return
+        self._stop_play()
+        self._video_ok = False
+        self.paused_button.setVisible(False)
+        video.close(for_good=True)
+        layer = self._video_layer
+        if layer is not None and layer in self.viewer.layers:
+            layer.visible = False
+
+    def idle_check(self, now: Optional[float] = None) -> None:
+        """After IDLE_CLOSE_S without input, close the video's file until the
+        person comes back (playing counts as use)."""
+        now = time.time() if now is None else now
+        if self.is_playing:
+            self._last_input = now
+        elif self._lazy is not None and now - self._last_input >= IDLE_CLOSE_S:
+            self._lazy.close()              # the next frame asked for reopens it
+            self.paused_button.setVisible(True)
+
+    def eventFilter(self, obj, e):
+        kind = e.type()
+        if kind in _INPUT:
+            self._last_input = time.time()
+            self.paused_button.setVisible(False)
+        elif kind == QEvent.Hide and not e.spontaneous() and obj is self.window():
+            # The window holding this docked panel was closed. Qt sends the
+            # panel no closeEvent then, and the program may stay running.
+            self._let_go_on_close()
+        return False
+
+    def _let_go_on_close(self) -> None:
+        self._keep_note()
+        self._stop_play()
+        if self._lazy is not None:
+            self._lazy.close()
+        if getattr(self, "seg_path", None):
+            from . import review_claims
+            review_claims.release(Path(self.seg_path).parent)
 
     def _skip(self) -> None:
         """Leave this video as it is (a typed note is kept) and load the next."""
@@ -946,6 +1011,7 @@ is opened.
 
     def _load_bundle(self, bundle: Path):
         stem = bundle.name
+        self._release_video()           # whatever comes next, this one is left
         # One review window per video (review_claims): two people
         # re-cutting the same video at once would each save over the other's
         # cuts. The video left is let go; one another window holds is skipped.
@@ -1013,11 +1079,10 @@ is opened.
         self._mark_cut_list()
 
     def closeEvent(self, event):
-        """Closing the window lets its video go (review_claims)."""
-        self._keep_note()
-        if getattr(self, "seg_path", None):
-            from . import review_claims
-            review_claims.release(Path(self.seg_path).parent)
+        """Closing the window lets its video go (file and review_claims)."""
+        self._let_go_on_close()
+        self.idle_timer.stop()
+        QApplication.instance().removeEventFilter(self)
         super().closeEvent(event)
 
     # ------------------------------------------------------------ guided walk
@@ -1416,6 +1481,7 @@ is opened.
             w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             cap.release()
             lazy = _LazyVideo(mp4, n, h, w)
+            self._lazy = lazy
             # On the next video the SAME layer gets the new video (as the
             # causal review window does): removing it and adding another
             # rebuilds napari's display objects, which can fail.
