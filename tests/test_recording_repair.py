@@ -52,7 +52,7 @@ def _collage(i, columns=4, dark=False):
 
 
 def _video(path, frames=24, size=(1120, 1020), at=(0, 184), inner=(1098, 612),
-           columns=4, dark=False, audio=False, shift=0):
+           columns=4, dark=False, audio=False, shift=0, empty_row=None):
     """Write ``path``: the collage shrunk to ``inner`` at ``at`` on a black
     ``size`` canvas (inner None: the collage stretched over the canvas)."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,6 +65,11 @@ def _video(path, frames=24, size=(1120, 1020), at=(0, 184), inner=(1098, 612),
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     for i in range(frames):
         full = _collage(i, columns, dark)
+        if empty_row is not None:
+            # A row of empty boxes: black but for the lines between them.
+            full[empty_row * 540:(empty_row + 1) * 540] = 0
+            for x in (480, 960, 1440):
+                full[empty_row * 540:(empty_row + 1) * 540, x - 2:x + 2] = 255
         if shift:
             full = np.roll(full, shift, axis=1)
         if inner is None:
@@ -137,6 +142,15 @@ def test_a_shrunk_recording_is_found_and_brought_to_size(nas):
     for w, h, x, y in CROP_COORDS:
         inside = (slice(y + 8, y + h - 8), slice(x + 8, x + w - 8))
         assert np.abs(frame[inside].astype(int) - want[inside]).mean() < 8
+
+
+@pytest.mark.parametrize("row", [0, 1])
+def test_a_whole_row_of_empty_boxes_is_still_the_full_picture(nas, row):
+    video = _video(nas / COLLAGE, empty_row=row, frames=12)
+    result = rr.repair(video, EXPECTED, dry_run=True)
+    assert result.outcome == rr.WOULD_REPAIR, result.message
+    for got, want in zip(result.rect, (0, 184, 1098, 612)):
+        assert abs(got - want) <= 2
 
 
 def test_a_right_size_recording_is_untouched(nas):

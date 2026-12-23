@@ -130,6 +130,7 @@ def find_rectangle(picture, expected: Tuple[int, int]):
     if (x0, y0, x1, y1) == (0, 0, width, height):
         return None, "there are no black bars around the picture, so it is not a shrunk one"
 
+    y0, y1 = _empty_row(lit, x0, x1, y0, y1)
     outside = lit.copy()
     outside[y0:y1, x0:x1] = False
     bar_pixels = lit.size - (y1 - y0) * (x1 - x0)
@@ -159,6 +160,27 @@ def find_rectangle(picture, expected: Tuple[int, int]):
                             "eight pictures may be missing)" % (ew, eh)
     why = _check_seams(picture[y0:y1, x0:x1])
     return (None, why) if why else ((x0, y0, w, h), None)
+
+
+def _empty_row(lit, x0: int, x1: int, y0: int, y1: int) -> Tuple[int, int]:
+    """(y0, y1) taking in a whole row of empty boxes. Such a row is black but
+    for the dividing lines between its boxes, too little to count as picture;
+    the lines, at the quarters of the width, show how far the picture goes."""
+    import numpy as np
+    width = x1 - x0
+    near = max(3, int(0.012 * width))
+    lines = []
+    for quarter in (1, 2, 3):
+        at = x0 + quarter * width // 4
+        rows = np.nonzero(lit[:, at - near:at + near].any(axis=1))[0]
+        if len(rows):
+            lines.append((int(rows[0]), int(rows[-1]) + 1))
+    if len(lines) < 3:
+        return y0, y1
+    top, bottom = max(a for a, _ in lines), min(b for _, b in lines)
+    # Only a whole row: about as tall again as the row that shows.
+    more = 0.6 * (y1 - y0)
+    return (top if y0 - top > more else y0), (bottom if bottom - y1 > more else y1)
 
 
 def _check_seams(picture) -> Optional[str]:
