@@ -103,6 +103,18 @@ mousereach-crop -i input_folder/ -o output_folder/ --queue
 # graphics-card PC's watcher claims and poses it. Nothing goes into a DLC queue.
 ```
 
+### A recording of the wrong size
+
+A recording made shrunk, with black bars around the picture, cannot be cut as it
+is. The watcher brings it to the right size by itself and keeps the original in
+`Unanalyzed/Multi-Animal_Original_Size`. To do it yourself, open the cropping
+window (`mousereach-crop-window`), press **Wrong-size recordings...**, then
+**Find all**, **Check (changes nothing)**, and **Bring to the right size...**.
+The command is `mousereach-fix-recording-size --all --dry-run`, then without
+`--dry-run`. Videos already cut from such a recording are not replaced: use the
+redo-a-recording action afterwards. Details:
+[docs/RECORDING_ISSUES.md](docs/RECORDING_ISSUES.md#the-frame-size-of-a-recording).
+
 ### Output
 Individual .mp4 files for each animal:
 ```

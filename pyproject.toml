@@ -90,6 +90,8 @@ mousereach-index-refresh = "mousereach.index.scanner:cli_refresh"
 
 # Step 0 - Video Prep
 mousereach-crop = "mousereach.video_prep.cli:main_crop"
+# Bring a shrunk multi-animal recording back to the right size
+mousereach-fix-recording-size = "mousereach.watcher.recording_repair:main"
 # The window version of the cropper (it is not a tab of the mousereach window)
 mousereach-crop-window = "mousereach.launcher:crop_window"
 mousereach-convert = "mousereach.video_prep.cli:main_convert"

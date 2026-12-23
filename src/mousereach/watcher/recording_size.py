@@ -1,4 +1,4 @@
-"""Recording size: a recording made at the wrong frame size is never cut.
+"""Recording size: a recording of the wrong frame size is never cut as it is.
 
 WHAT THIS GUARDS AGAINST
 ------------------------
@@ -25,12 +25,17 @@ THE INTAKE CHECK (``intake_check``)
 Run under the shared claim, before a collage is cut:
 
 * right size     -- cut as usual;
-* wrong size     -- NOT cut and NOT moved (the recording is irreplaceable; it
+* wrong size     -- when it is the whole picture shrunk with black bars, it is
+                    brought to the right size (watcher/recording_repair.py,
+                    which keeps the original) and then cut as usual. Otherwise
+                    NOT cut and NOT moved (the recording is irreplaceable; it
                     stays in the intake, untouched). Its row goes to 'failed'
                     with the reason in plain words, so the usual retries and
                     the usual list for a person apply (each retry reads the
                     size again and again does not cut), and it is listed at
-                    once in ``<NAS root>/attention/<host>_recording_size.json``;
+                    once in ``<NAS root>/attention/<host>_recording_size.json``.
+                    A file the repair could not be sure about is remembered and
+                    not examined again while it is unchanged;
 * size unreadable -- NOT cut this time; asked again later (never at the loop's
                     full speed), and listed for a person when it goes on.
 
@@ -159,8 +164,10 @@ def intake_check(node, name: str, data: dict) -> Optional[bool]:
     """The check before a cut, for orchestrator._process_collage. ``node`` is
     the watcher, which holds the shared claim on ``name``.
 
-    None: cut it. True: wrong size, recorded, not cut. False: the size could
-    not be read, nothing done (the caller reports no progress)."""
+    None: cut it (a shrunk recording has just been brought to size). True:
+    wrong size, recorded, not cut. False: the size could not be read, or a
+    recording started during the repair; nothing done (the caller reports no
+    progress)."""
     source = Path(data.get("source_path") or "")
     try:
         if not data.get("source_path") or (source.parent.is_dir() and not source.exists()):
@@ -197,6 +204,35 @@ def intake_check(node, name: str, data: dict) -> Optional[bool]:
     unreadable.pop(name, None)
     why = wrong_size_reason(size, expected)
     logger.warning("Collage %s: %s", _ascii(name), why)
+
+    sig = _file_sig(source)
+    cannot = lasting = _known_refusal(node, name, sig)
+    if cannot is None:
+        from mousereach.watcher import recording_repair as repair
+        abort = (node._recording_abort_reason
+                 if getattr(getattr(node, "config", None), "pause_while_running", None)
+                 else None)
+        result = repair.repair(source, expected, should_abort=abort)
+        if result.outcome == repair.REPAIRED:
+            logger.warning("Collage %s: %s", _ascii(name), result.message)
+            try:
+                node.db.log_step(name, "recording_size", "completed", message=result.message)
+            except Exception as e:
+                logger.debug("could not log the repair of %s: %s", _ascii(name), _ascii(e))
+            _unlist(node, name)
+            return None
+        if result.outcome == repair.ABORTED:
+            logger.info("Collage %s: %s", _ascii(name), result.message)
+            _release(node, name)
+            return False
+        cannot = result.message
+        # Only "cannot tell" is remembered: a failure may work next time.
+        if result.outcome == repair.CANNOT_TELL:
+            lasting = cannot
+            node._size_cannot_repair = dict(getattr(node, "_size_cannot_repair", {}),
+                                            **{name: (sig, cannot)})
+    why = "%s Not brought to size: %s" % (why, cannot)
+    logger.warning("Collage %s: not brought to size: %s", _ascii(name), _ascii(cannot))
     _release(node, name)
     try:
         node.db.force_collage_state(name, "failed", validation_error=why)
@@ -208,8 +244,56 @@ def intake_check(node, name: str, data: dict) -> Optional[bool]:
           "%s: %s It stays in the intake folder, untouched. If this size is meant, set "
           "watcher.collage_expected_size on %s, restart its watcher, then retry the "
           "collage (mousereach-watch-reprocess --collage)."
-          % (_ascii(name), why, _ascii(node.hostname)))
+          % (_ascii(name), why, _ascii(node.hostname)), sig=sig, cannot=lasting)
     return True
+
+
+def _file_sig(path: Path) -> Optional[list]:
+    """Size and time of a file: unchanged means it need not be examined again."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return [st.st_size, int(st.st_mtime)]
+
+
+def _known_refusal(node, name: str, sig) -> Optional[str]:
+    """Why this same file could not be repaired before, from this run or from
+    this machine's list (which outlasts a restart), else None."""
+    if sig is None:
+        return None
+    seen = getattr(node, "_size_cannot_repair", {}).get(name)
+    if seen and seen[0] == sig:
+        return seen[1]
+    from mousereach.watcher import attention
+    nas = _nas_root()
+    for item in attention.read_items(nas) if nas else []:
+        if (item.get("collage") == name and item.get("kind") == KIND
+                and item.get("machine") == node.hostname and item.get("file_sig") == sig):
+            return item.get("cannot_repair")
+    return None
+
+
+def forget_refusal(hostname: str, name: str, db) -> None:
+    """After a recording was brought to size: take it off this machine's list
+    and, when this machine's watcher had refused it for its size, let it be cut
+    again. ``db`` may be None."""
+    from mousereach.watcher import attention
+    attention.change_list(_nas_root(), hostname, KIND,
+                          lambda items: [i for i in items if i.get("collage") != name])
+    if db is None:
+        return
+    try:
+        row = db.get_collage(name) or {}
+        if (row.get("state") == "failed" and str(row.get("validation_error") or "")
+                .startswith("wrong recording size")):
+            db.update_collage_state(name, "validated", validation_error=None,
+                                    retry_count=0)
+            db.log_step(name, "recording_size", "completed",
+                        message="brought to the right size; to be cut")
+    except Exception as e:
+        logger.warning("Collage %s: could not put it back to be cut (%s)",
+                       _ascii(name), _ascii(e))
 
 
 def _release(node, name: str) -> None:
@@ -228,11 +312,13 @@ def _nas_root():
     return getattr(Paths, "NAS_ROOT", None)
 
 
-def _list(node, name: str, source: Path, size: str, expected: Size, says: str) -> None:
+def _list(node, name: str, source: Path, size: str, expected: Size, says: str,
+          sig: Optional[list] = None, cannot: Optional[str] = None) -> None:
     from mousereach.watcher import attention
     item = {"kind": KIND, "needs_person": True, "collage": name, "video_id": None,
             "cohort_id": None, "machine": node.hostname, "size": size,
             "expected": fmt(expected), "path": str(source),
+            "file_sig": sig, "cannot_repair": cannot,
             "flagged_at": datetime.now().isoformat(timespec="seconds"), "says": says}
 
     def change(items):
@@ -437,6 +523,9 @@ def _prune(node) -> None:
     if not nas:
         return
 
+    expected = expected_size(getattr(node, "config", None))
+    repaired = []
+
     def wanted(item) -> bool:
         path = Path(item.get("path") or "")
         try:
@@ -448,7 +537,16 @@ def _prune(node) -> None:
             row = node.db.get_collage(item.get("collage")) or {}
         except Exception:
             return True
-        return row.get("state") not in ("cropped", "archived", "recording_issue")
+        if row.get("state") in ("cropped", "archived", "recording_issue"):
+            return False
+        # Brought to size by a person, perhaps on another machine.
+        sig = item.get("file_sig")
+        if sig and _file_sig(path) not in (None, sig) and read_frame_size(path) == expected:
+            repaired.append(item.get("collage"))
+            return False
+        return True
 
     attention.change_list(nas, node.hostname, KIND,
                           lambda items: [i for i in items if wanted(i)])
+    for name in set(repaired):
+        forget_refusal(node.hostname, name, node.db)

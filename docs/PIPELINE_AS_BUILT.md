@@ -8522,13 +8522,21 @@ reaches are misses, each marked `checkers`. No algorithm version is raised and n
 (`outcome_source`, `causal_reach_source`), never `human_review`; a person's answer or ground truth outranks it. The replaced files are kept in
 `_archived/outcomes_before_checker_answers_<time>`.
 
-## a recording of the wrong frame size is not cut
+## a recording of the wrong frame size is not cut as it is
 
 The cut takes each animal's video from a fixed place in the picture, so a recording made at
 another canvas or output size would be cut in the wrong places and nothing would say so. After
 the recording-issue check and under the same claim, `_process_collage` reads the file's frame
 size from its header (`watcher/recording_size.py`). The expected size is
 `CropSettings.COLLAGE_WIDTH`x`COLLAGE_HEIGHT`, or `watcher.collage_expected_size`. Another size:
+`watcher/recording_repair.py` `repair` is tried. It accepts only the whole 4x2 picture shrunk with
+black bars (rectangle from the per-pixel maximum of frames across the recording; shape, straight
+black bars, tile seams and a countable frame number required), encodes it to
+`<name>.resizing.tmp` (libx264 crf 14, audio copied), checks it, moves the original to
+`Unanalyzed/Multi-Animal_Original_Size` (`Paths.ORIGINAL_SIZE_KEPT`) and gives the new file the
+name; the cut then runs in the same pass. A stop between the two moves is finished or undone by
+`recover`, called once per scan before the intake is read. A recording program starting stops it
+like a cut. "Cannot tell" is remembered by file size and time and not examined again. Not repaired:
 the file is neither cut nor moved, the claim is released, the row goes to `failed` with
 `wrong recording size: ...`, and it is listed in `attention/<host>_recording_size.json`. The
 usual failed-collage retries read the size again. A size that cannot be read: not cut, asked
@@ -8538,4 +8546,8 @@ it runs while paused): at the first turn and every ten minutes it reads OBS's ac
 (read only), lists a wrong size in `attention/<host>_recording_settings.json` and shows one
 message box per episode (`watcher.recording_size_check`, default true).
 
-Operator's description: docs/RECORDING_ISSUES.md. Tests: `tests/test_recording_size.py`.
+By hand: `mousereach-fix-recording-size` and the "Wrong-size recordings" window
+(`video_prep/resize_dialog.py`), both `recording_repair.repair_many`.
+
+Operator's description: docs/RECORDING_ISSUES.md. Tests: `tests/test_recording_size.py`,
+`tests/test_recording_repair.py`.

@@ -36,7 +36,7 @@ walkthroughs of the review tools themselves.
 - [Main launcher](#main-launcher) -- `mousereach`
 - [Configuration and setup](#configuration-and-setup) -- `mousereach-setup`, `mousereach-fix-powershell`
 - [Pipeline Index (fast startup)](#pipeline-index-fast-startup) -- `mousereach-index-rebuild`, `mousereach-index-status`, `mousereach-index-refresh`
-- [Step 0 - Video Prep](#step-0-video-prep) -- `mousereach-crop`, `mousereach-convert`, `mousereach-prep`, `mousereach-compress`
+- [Step 0 - Video Prep](#step-0-video-prep) -- `mousereach-crop`, `mousereach-convert`, `mousereach-prep`, `mousereach-compress`, `mousereach-fix-recording-size`
 - [Step 1 - DLC](#step-1-dlc) -- `mousereach-dlc-batch`, `mousereach-dlc-quality`, `mousereach-dlc-compare`, `mousereach-fpfn-review`
 - [Step 2 - Segmentation](#step-2-segmentation) -- `mousereach-segment`, `mousereach-triage`, `mousereach-advance`, `mousereach-segment-review`, `mousereach-review`, `mousereach-reject-tray`
 - [Step 3 - Reach Detection](#step-3-reach-detection) -- `mousereach-detect-reaches`, `mousereach-triage-reaches`, `mousereach-advance-reaches`, `mousereach-review-reaches`
@@ -353,6 +353,40 @@ options:
                         a graphics-card PC's watcher claims and poses it (never
                         copied straight into a DLC queue)
   -q, --quiet
+```
+
+### `mousereach-fix-recording-size`
+
+```
+usage: mousereach-fix-recording-size [-h] [--all] [--dry-run] [--jobs JOBS]
+                                     [recording ...]
+
+Bring a multi-animal recording that was recorded SHRUNK, with black bars, back
+to the right size (1920x1080 unless watcher.collage_expected_size says else).
+The watcher does the same before it cuts; the window way is the button
+'Wrong-size recordings...' of the cropping window.
+
+It changes: the recording (encoded again under the same name).
+It keeps: the original, unchanged, in Unanalyzed/Multi-Animal_Original_Size.
+It leaves alone: a recording of the right size, anything it cannot be sure of
+(it says why), and every single-animal video already cut from a recording --
+for those, use the redo-a-recording action afterwards.
+
+positional arguments:
+  recording    one or more recordings: file names (looked for in the intake
+               and in Analyzed/Multi-Animal) or full paths
+
+options:
+  -h, --help   show this help message and exit
+  --all        every recording of the wrong size in the intake and in
+               Analyzed/Multi-Animal
+  --dry-run    only say what would be done: the picture found, or why it
+               cannot tell. Changes nothing
+  --jobs JOBS  recordings worked on at once (default 2)
+
+examples:
+  mousereach-fix-recording-size --all --dry-run
+  mousereach-fix-recording-size "20250101_CNT0101,CNT0102,CNT0103,CNT0104,CNT0105,CNT0106,CNT0107,CNT0108_P1.mkv"
 ```
 
 ### `mousereach-convert`

@@ -23,6 +23,11 @@ no button is offered: which copy is right is a person's call, and the
 machine never deletes or replaces a copy that may be the only good one.
 The line says where both copies are.
 
+A recording of the wrong size (``recording_size``) has one button, which opens
+the "Wrong-size recordings" window on it (video_prep/resize_dialog.py): the
+work takes minutes and shows what it would do first, so ``perform`` does not
+carry it out.
+
 A leftover queue folder kept for a person (``left_for_a_person``: it holds
 review_routing.LEFT_NOTE, because something in it has no current copy
 anywhere else) has one button:
@@ -56,6 +61,9 @@ logger = logging.getLogger(__name__)
 
 # (key, button label, what it does -- shown before the person confirms)
 Action = Tuple[str, str, str]
+
+# The key of the button that opens the wrong-size recordings window.
+RESIZE = "resize_recording"
 
 
 class ActionRefused(RuntimeError):
@@ -128,6 +136,10 @@ def actions_for(item: dict, db=None) -> List[Action]:
                  "Nothing to do here: ground truth inside a triage bundle now counts as "
                  "its answers, so the watcher releases this video on its next scan and "
                  "this line goes away.")]
+    if item.get("kind") == "recording_size" and item.get("path"):
+        return [(RESIZE, "Bring to the right size...",
+                 "Opens the wrong-size recordings window on this recording. It shows "
+                 "what it would do before anything is changed.")]
     if item.get("kind") != "route_unfinished":
         return []
     vid = item.get("video_id") or ""

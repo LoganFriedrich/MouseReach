@@ -62,7 +62,7 @@ def test_a_wrong_size_is_not_cut_not_moved_and_listed(env, monkeypatch, caplog):
     assert not list(env.dlc_queue.iterdir())
     row = env.db.get_collage(COLLAGE)
     assert row["state"] == "failed"
-    assert row["validation_error"] == REASON
+    assert row["validation_error"].startswith(REASON + " Not brought to size: ")
     assert env.o.coordinator.released == [(COLLAGE, HOST)]
     assert REASON in caplog.text
     item, = _items(env)

@@ -23,7 +23,8 @@ class AttentionResolveDialog(QDialog):
         "'Try to move the missing files in now' deletes a file at the route's old "
         "place only when the bundle already holds the same file byte for byte. "
         "'Nothing in it is needed: delete this folder' deletes that folder and "
-        "everything in it. No other button deletes anything.")
+        "everything in it. No other button deletes anything. 'Bring to the right "
+        "size' opens its own window for a recording of the wrong size.")
 
     def __init__(self, items, parent=None, on_change=None):
         super().__init__(parent)
@@ -84,7 +85,14 @@ class AttentionResolveDialog(QDialog):
         self._rows.addStretch(1)
 
     def _run(self, item, key, label, explain):
-        from mousereach.watcher.attention_actions import ActionRefused, perform
+        from mousereach.watcher.attention_actions import RESIZE, ActionRefused, perform
+        if key == RESIZE:
+            from mousereach.video_prep.resize_dialog import ResizeDialog
+            ResizeDialog(self, [item["path"]]).exec_()
+            if self._on_change is not None:
+                self._items = list(self._on_change())
+            self._fill()
+            return
         if QMessageBox.question(self, label, f"{explain}\n\nGo ahead?",
                                 QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return

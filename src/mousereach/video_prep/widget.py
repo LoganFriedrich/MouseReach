@@ -174,6 +174,13 @@ class VideoPrepWidget(QWidget):
 
         layout.addWidget(run_group)
 
+        self.resize_btn = QPushButton("Wrong-size recordings...")
+        self.resize_btn.setToolTip(
+            "Bring recordings that were recorded shrunk, with black bars, back to the "
+            "right size. Shows what it would do before it changes anything.")
+        self.resize_btn.clicked.connect(self._open_resize)
+        layout.addWidget(self.resize_btn)
+
         # === Results ===
         self.results_group = QGroupBox("Results")
         results_layout = QVBoxLayout()
@@ -188,6 +195,10 @@ class VideoPrepWidget(QWidget):
 
         # Spacer
         layout.addStretch()
+
+    def _open_resize(self):
+        from mousereach.video_prep.resize_dialog import ResizeDialog
+        ResizeDialog(self).exec_()
 
     def _connect_signals(self):
         self.signals.progress.connect(self._on_progress)
