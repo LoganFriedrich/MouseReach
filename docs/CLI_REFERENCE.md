@@ -791,18 +791,35 @@ MouseReach settings exits with a message to run `mousereach-setup` or pass
 ### `mousereach-review-release`
 
 ```
-usage: mousereach-review-release [-h] [--clear]
+usage: mousereach-review-release [-h] [--clear] [--held] [VIDEO ...]
 
-List re-segmentation-queue bundles by review completeness (every segment
-answered); --clear writes the release marker for fully-answered bundles. A
-finished video goes back into the pipeline at the next pass: by itself within
-about 2 minutes when the automatic watcher runs; otherwise press 'Run the
-pipeline now' on the Run Pipeline tab (or run mousereach-watch --once).
+List the videos in the re-segmentation queue by whether they can leave it;
+--clear releases them by writing {stem}_deep_review_cleared.json (nothing else
+is changed: no cuts, answers or routing record). A video never leaves unless
+every cut was set or confirmed since it arrived. A HELD BACK video (cuts set
+by hand, but sent there for something else and with pellets open) is released
+only when you name it or add --held: that says, like the review window's Clear
+button, that its reason is dealt with. The window form is the Review Queues
+tab (Release finished videos, Release held videos...). A finished video goes
+back into the pipeline at the next pass: by itself within about 2 minutes when
+the automatic watcher runs; otherwise press 'Run the pipeline now' on the Run
+Pipeline tab (or run mousereach-watch --once).
+
+positional arguments:
+  VIDEO       videos in the queue: list only these; with --clear, release only
+              these, held-back ones included
 
 options:
   -h, --help  show this help message and exit
-  --clear     write {stem}_deep_review_cleared.json for every COMPLETE bundle
-              (every segment answered). Without this flag, list only.
+  --clear     release every FINISHED video (every segment answered, or cuts
+              set by hand and sent there for segmentation), or only the named
+              ones. Without this flag, list only.
+  --held      with --clear, release the HELD BACK videos too (all of them, or
+              the named ones). Run without --clear first and read their
+              reasons.
+
+Example: mousereach-review-release (list, with reasons), then mousereach-
+review-release VIDEO1 VIDEO2 --clear
 ```
 
 ## Pipeline census: total workload, per-stage breakdown, pace and ETA (headless JSON)

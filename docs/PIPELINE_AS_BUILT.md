@@ -8550,3 +8550,8 @@ it runs while paused): at the first turn and every ten minutes it reads OBS's ac
 message box per episode (`watcher.recording_size_check`, default true).
 
 Operator's description: docs/RECORDING_ISSUES.md. Tests: `tests/test_recording_size.py`.
+
+## held-back videos in the re-segmentation queue can be released when a person chooses them
+
+A video whose cuts a person set after it arrived, sent there for something other than segmentation and with pellets open ("held back"), could be released only by the review window's Clear button, one at a time. `mousereach-review-release VIDEO ... --clear` (or `--clear --held`) and "Release held videos..." on the Review Queues tab now release them through the same function as the other releases (`review/release_cli.release_finished`), on Clear's condition (`resegmented_since_entry`: every cut set or confirmed since arrival). The plain `--clear` and "Release finished videos" still never do: the routing reason is a concern a person has to have seen, so it is listed with each video and the video must be chosen. One whose reason changed since the list was made, or that is open in a review window, is left.
+

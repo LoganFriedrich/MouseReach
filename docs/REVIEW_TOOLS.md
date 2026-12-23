@@ -982,7 +982,8 @@ terminal.)
 When napari opens, find the **Review Queues** tab in the right-hand dock. It
 shows how many videos are waiting in each queue and has three buttons that each
 open a review tool in its own window: *Open Triage Review*, *Open Re-segmentation
-Review*, and *Open Re-segmentation*. Below them are *Release finished videos -> back
+Review*, and *Open Re-segmentation*. Below them are *Release held videos...* (held-back
+videos, chosen one by one with their reasons shown), *Release finished videos -> back
 into pipeline*, *Show and resolve...* (folders left for a person) and *Refresh counts*.
 
 **Which button to press.** Deep-review videos are there for one of two broad
@@ -1036,7 +1037,9 @@ released in one of two ways once its cuts are saved: if every pellet is
 already answered, the **Release finished videos** button on the Review Queues
 tab (or `mousereach-review-release --clear`) lists it as complete and releases
 it; otherwise open **Re-segmentation Review**, which shows its open pellets,
-answer them and press **Clear -> re-enter pipeline**. That is the release:
+answer them and press **Clear -> re-enter pipeline**, or, when the reason it
+was sent for is dealt with and you are not going to answer them first, release
+it from **Release held videos...** (below). That is the release:
 the watcher then re-runs the video from the step after segmentation -- your
 cuts are kept as they are; reaches, pellet outcomes and reach assignment are
 made again on them, then the quality check, the hand-score comparison and the
@@ -1107,6 +1110,7 @@ The same widget with `deep_review=True` (`causal_review_widget.py:198-203`). Dif
   - **The segmentation fixer** refuses to save cuts for a video that is no longer in the queue ("This video has left the queue"; nothing is saved), and releases after a save only if the video is still there.
   WHY: writing through a helper that creates missing folders would bring the video back as a folder holding only a clear marker -- a "cleared" video with no files, held for ever -- or only a review copy. Every clear marker is now written by one create-only writer (`causal_review_io.write_clear_marker_once`), and the review save is told not to create a queue folder (`save_causal_review(create_folder=False)`, `ReviewFolderGone`).
 - The same marker can be written in bulk from a terminal: `mousereach-review-release` lists every re-segmentation bundle's completeness and with `--clear` releases the fully-answered ones. "Answered" is the one definition, `is_answered`, applied to the answers whose frames match each segment of the video's CURRENT cuts: a pellet left with no outcome picked, or sent back with "are you sure?", is open even though an outcome is written in its record. Counting any record with an outcome in it as answered would let a video be released, or reported complete, with a pellet nobody had decided. It is the button's bulk form for reviews completed without the second step, not an automatic release.
+- **Releasing held-back videos.** A video whose cuts are set but which was sent for another reason, with pellets still open, is *held back*: **Release finished videos** and `mousereach-review-release --clear` never release it. To release one, some or all of them, press **Release held videos...** on the Review Queues tab: it lists each with the reason it was sent (for a quality hold, what the check found), nothing ticked; tick the ones whose reason is dealt with and press **Release ticked**. From a terminal: `mousereach-review-release` lists them with their reasons, then `mousereach-review-release VIDEO1 VIDEO2 --clear` releases the named ones, or `--clear --held` all of them. It is the same release as the Clear button, on the same condition (every cut set or confirmed since the video arrived), and only writes the release marker. A video that is open in a review window, or was sent back for another reason since the list was made, is left and said so.
 - A bundle whose every segment is answered is **complete whoever cut it**. A bundle whose cuts a person re-set after it arrived and whose pellets were all answered is not "held back" when it was sent for a reason other than segmentation (the window would not open it, with nothing to answer, and the fixer would not list it, already re-cut, so nothing could release it). Held back now means: cuts re-set, sent for another reason, and pellets still open -- which the window shows.
 
 It has no console command. It opens from the "Review Queues" launcher tab (`queue_launcher_widget.py:123`) or from the pipeline dashboard for one named video (`dashboard/widget.py`, `_open_review_for_video`; the dashboard's database buttons open only the watcher's existing database and never create one, see PIPELINE_AS_BUILT; its Publication Lock buttons work only on the processing server, or on a GPU PC with also_process on, as `mousereach-crystallize` does).
