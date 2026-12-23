@@ -22,11 +22,13 @@ DONE, COULD_NOT_RUN, NOT_YET, NOTHING = "done", "could not run", "not run yet", 
 
 
 def video_record(video_id: str, places=None, rows: Optional[List[dict]] = None) -> Dict:
-    """``{"video", "where", "state", "written", "by_stage": {stage: n}, "not_written": {why: n}, "cause"}`` for one video. ``rows`` (its rows of the
+    """``{"video", "where", "state", "written", "by_stage": {stage: n}, "not_written": {why: n}, "set_aside": [NOT WRITTEN entries of answers that no
+    longer fit], "cause"}`` for one video. ``rows`` (its rows of the
     answers table, when the report was given the table): a video with no record of a run and no row that could be written where it lies now is
     NOTHING, with the reasons the plan gives."""
     from mousereach.added_steps.lot import _places
-    rec = {"video": video_id, "where": "nowhere", "state": NOT_YET, "written": 0, "by_stage": {}, "not_written": {}, "cause": ""}
+    from .apply import MISFIT_WHYS
+    rec = {"video": video_id, "where": "nowhere", "state": NOT_YET, "written": 0, "by_stage": {}, "not_written": {}, "set_aside": [], "cause": ""}
     for where, folder in (places if places is not None else _places(video_id)):
         p = Path(folder) / ("%s_pellet_outcomes.json" % video_id)
         try:
@@ -51,6 +53,8 @@ def video_record(video_id: str, places=None, rows: Optional[List[dict]] = None) 
             for x in run.get("not_written") or []:
                 why = str(x.get("why") or x.get("reason") or "no reason recorded")
                 rec["not_written"][why] = rec["not_written"].get(why, 0) + 1
+                if why in MISFIT_WHYS:
+                    rec["set_aside"].append(x)
         elif rows is not None:
             from . import apply
             try:
@@ -61,6 +65,8 @@ def video_record(video_id: str, places=None, rows: Optional[List[dict]] = None) 
                 rec["state"] = NOTHING
                 for x in p_["not_written"]:
                     rec["not_written"][x["why"]] = rec["not_written"].get(x["why"], 0) + 1
+                    if x["why"] in MISFIT_WHYS:
+                        rec["set_aside"].append(x)
         break
     if rows is not None and not rows and rec["state"] in (NOT_YET, NOTHING):
         rec["state"] = NOTHING
@@ -92,6 +98,9 @@ def lot_report(video_ids, places_of=None, by_video: Optional[Dict[str, List[dict
                                                                  if by_stage else ""),
              "rows NOT WRITTEN: %d" % sum(not_written.values())]
     lines += ["    %-75s %d" % (why, n) for why, n in sorted(not_written.items(), key=lambda kv: -kv[1])]
+    aside = [(r["video"], x) for r in records for x in r["set_aside"]]
+    lines.append("answers set aside because they no longer fit (the segment is left for a person): %d" % len(aside))
+    lines += ["        %s frames %s-%s: %s" % (v, x.get("seg_start"), x.get("seg_end"), x.get("reason")) for v, x in aside]
     lines.append("videos for which the answers COULD NOT be written (nothing judged; send them again): %d" % sum(len(v) for v in could.values()))
     for cause, vids in sorted(could.items(), key=lambda kv: -len(kv[1])):
         lines.append("    %d video(s): %s" % (len(vids), cause))

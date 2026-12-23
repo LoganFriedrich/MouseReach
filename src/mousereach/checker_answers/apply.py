@@ -35,9 +35,16 @@ THE RULES (plan), each with its reason. A row is written only when all hold:
     open is kept under ``before`` (its flag reason), and the block says ``hand_score_question``: true. The hand-score check then leaves a segment the
     checkers decided alone, as it leaves a person's answer (watcher/hand_scores.check): otherwise it would ask the same question again.
 
-    NOTHING IS WRITTEN FOR A VIDEO ONE OF WHOSE ANSWERS DOES NOT FIT ITS FILES (rules 3 and 4, or two different answers for one segment): then the
-    table and the files disagree about what the video is, and every answer of the video is recorded as NOT WRITTEN with the reason. Rules 5 to 7
+    AN ANSWER THAT NO LONGER FITS IS SET ASIDE BY ITSELF (misfits: MISFIT_WHYS): no segment has exactly its frames (a boundary was added or moved
+    since the checkers looked), its reach is not exactly one detected reach of the segment, or the table holds two different answers for those
+    frames. It is recorded as NOT WRITTEN with the reason, that segment stays open for a person, and the video's other answers are written. WHY: an
+    answer whose two cuts and reach are still in the files is about the same footage, whatever happened to another segment. Rules 5 to 7 likewise
     hold back their own segment only: a person answering one pellet says nothing about the others.
+
+    NOTHING IS WRITTEN FOR THE WHOLE VIDEO when what is wrong is the video's: it was cut again on the way (rule 2), its cuts are in doubt (rule 7),
+    or its own files disagree with each other -- the reaches file stores a segment as other frames than the cuts give it, or the outcomes file has no
+    record of it. Then segment numbers cannot be trusted to mean the same footage from one file to the next. A table whose answers are for other
+    cuts altogether (or another video) has no answer that fits, so none is written.
 
     A video open in a review window (a claim), a copy of its review that cannot be read, or a file that cannot be read is COULD NOT RUN: nothing is
     judged, nothing written, the cause recorded (``checker_answers_could_not_run``), and the lot report asks for it to be sent again.
@@ -72,7 +79,9 @@ WHY_RECUT = "the video was cut again, the answers were given on the earlier segm
 WHY_FRAMES = "its frames are not exactly a segment of the video's files"
 WHY_REACH = "the named reach is not exactly one detected reach of the segment"
 WHY_TWO_ANSWERS = "the answers file holds two different answers for it"
-WHY_VIDEO_MISFIT = "another answer of this video does not fit its files"
+WHY_FILES = "the video's own files disagree about its segments"
+# The reasons that say ONE answer no longer fits its segment: it is set aside and the segment stays open for a person.
+MISFIT_WHYS = (WHY_FRAMES, WHY_REACH, WHY_TWO_ANSWERS)
 WHY_NOT_OPEN = "the segment is no longer open"
 WHY_PERSON = "a person answered or marked it"
 WHY_RECHECK = "a person's \"are you sure?\" on it is still open"
@@ -207,22 +216,20 @@ def plan(folder, video_id: str, rows: List[dict], starts_at: str = STARTS_AT_STE
             continue
         by_seg.setdefault((r.get("seg_start"), r.get("seg_end")), []).append(r)
     chosen: List[dict] = []
-    misfits: List[dict] = []
     for key in sorted(by_seg, key=lambda k: (k[0] is None, k[0] or 0, k[1] or 0)):
         row, bad, differ = _choose(by_seg[key])
         if differ:
-            misfits.append(_entry(by_seg[key][0], WHY_TWO_ANSWERS, differ))
+            out["not_written"].append(_entry(by_seg[key][0], WHY_TWO_ANSWERS, differ))
         elif row is None:
             r, why, sentence = bad[-1]              # the latest row of the table for it (a second try comes after the first)
             out["not_written"].append(_entry(r, why, sentence))
         else:
             chosen.append(row)
-    if not chosen and not misfits:
+    if not chosen:
         return out
     if starts_at == STARTS_AT_SEGMENTATION:
         out["not_written"] += [_entry(r, WHY_RECUT, "the video was cut again before this step, and the answer was given on the segment as it was cut "
                                                     "before (frames %s-%s)" % (r.get("seg_start"), r.get("seg_end"))) for r in chosen]
-        out["not_written"] += misfits
         return out
     try:
         seg_path, out_path, asg_path, reach_path = _paths(folder, video_id)
@@ -250,24 +257,25 @@ def plan(folder, video_id: str, rows: List[dict], starts_at: str = STARTS_AT_STE
     out_segs = {int(s["segment_num"]): s for s in (out_doc.get("segments") or []) if isinstance(s, dict) and s.get("segment_num") is not None}
     reach_segs = {int(s["segment_num"]): s for s in (reach_doc.get("segments") or []) if isinstance(s, dict) and s.get("segment_num") is not None}
     fits: List[tuple] = []
+    broken: List[dict] = []          # the video's own files disagree: nothing is written for it
     for r in chosen:
         sf, ef = r["seg_start"], r["seg_end"]
         hits = [i + 1 for i, b in enumerate(bounds[:-1]) if b == sf]
         if len(hits) != 1:
-            misfits.append(_entry(r, WHY_FRAMES, "no segment of the video's files starts at frame %s (its cuts are not the ones the checkers saw)" % sf))
+            out["not_written"].append(_entry(r, WHY_FRAMES, "no segment of the video's files starts at frame %s (its cuts are not the ones the checkers saw)" % sf))
             continue
         n = hits[0]
         if bounds[n] != ef:
-            misfits.append(_entry(r, WHY_FRAMES, "the segment starting at frame %s ends at the cut %s in the video's files, the answer was given on "
+            out["not_written"].append(_entry(r, WHY_FRAMES, "the segment starting at frame %s ends at the cut %s in the video's files, the answer was given on "
                                                  "%s-%s" % (sf, bounds[n], sf, ef), n))
             continue
         rs = reach_segs.get(n)
         if rs is None or (rs.get("start_frame"), rs.get("end_frame")) != (sf, ef):
-            misfits.append(_entry(r, WHY_FRAMES, "the reaches file stores segment %d as %s-%s, the answer was given on %s-%s"
-                                  % (n, (rs or {}).get("start_frame"), (rs or {}).get("end_frame"), sf, ef), n))
+            broken.append(_entry(r, WHY_FRAMES, "the reaches file stores segment %d as %s-%s, the answer was given on %s-%s"
+                                 % (n, (rs or {}).get("start_frame"), (rs or {}).get("end_frame"), sf, ef), n))
             continue
         if n not in out_segs:
-            misfits.append(_entry(r, WHY_FRAMES, "the outcomes file has no record of segment %d" % n, n))
+            broken.append(_entry(r, WHY_FRAMES, "the outcomes file has no record of segment %d" % n, n))
             continue
         reach = None
         if r["outcome"] != "untouched":
@@ -275,17 +283,17 @@ def plan(folder, video_id: str, rows: List[dict], starts_at: str = STARTS_AT_STE
             in_file = [x for x in (rs.get("reaches") or []) if isinstance(x, dict) and (x.get("start_frame"), x.get("end_frame")) == want]
             in_asg = [x for x in _segment_reaches(asg_doc, n) if (x.get("start_frame"), x.get("end_frame")) == want]
             if len(in_file) != 1 or len(in_asg) != 1:
-                misfits.append(_entry(r, WHY_REACH, "the reach the checkers named (%s, frames %d-%d) is not exactly one detected reach of segment %d "
+                out["not_written"].append(_entry(r, WHY_REACH, "the reach the checkers named (%s, frames %d-%d) is not exactly one detected reach of segment %d "
                                                     "(found %d in the reaches file, %d in the assignments file)"
                                       % (r.get("reach") or "?", want[0], want[1], n, len(in_file), len(in_asg)), n))
                 continue
             reach = [int(want[0]), int(want[1])]
         fits.append((n, r, reach))
-    if misfits:
-        first = misfits[0]
-        out["not_written"] += misfits
-        out["not_written"] += [_entry(r, WHY_VIDEO_MISFIT, "nothing is written for a video one of whose answers does not fit its files (the answer on "
-                                                           "frames %s-%s: %s)" % (first["seg_start"], first["seg_end"], first["reason"]), n)
+    if broken:
+        first = broken[0]
+        out["not_written"] += broken
+        out["not_written"] += [_entry(r, WHY_FILES, "nothing is written for a video whose own files disagree about its segments (the answer on "
+                                                    "frames %s-%s: %s)" % (first["seg_start"], first["seg_end"], first["reason"]), n)
                                for n, r, _reach in fits]
         return out
     from mousereach.review.triage_answers import is_bench_mismatch

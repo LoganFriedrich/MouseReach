@@ -826,18 +826,35 @@ MouseReach settings exits with a message to run `mousereach-setup` or pass
 ### `mousereach-review-release`
 
 ```
-usage: mousereach-review-release [-h] [--clear]
+usage: mousereach-review-release [-h] [--clear] [--held] [VIDEO ...]
 
-List re-segmentation-queue bundles by review completeness (every segment
-answered); --clear writes the release marker for fully-answered bundles. A
-finished video goes back into the pipeline at the next pass: by itself within
-about 2 minutes when the automatic watcher runs; otherwise press 'Run the
-pipeline now' on the Run Pipeline tab (or run mousereach-watch --once).
+List the videos in the re-segmentation queue by whether they can leave it;
+--clear releases them by writing {stem}_deep_review_cleared.json (nothing else
+is changed: no cuts, answers or routing record). A video never leaves unless
+every cut was set or confirmed since it arrived. A HELD BACK video (cuts set
+by hand, but sent there for something else and with pellets open) is released
+only when you name it or add --held: that says, like the review window's Clear
+button, that its reason is dealt with. The window form is the Review Queues
+tab (Release finished videos, Release held videos...). A finished video goes
+back into the pipeline at the next pass: by itself within about 2 minutes when
+the automatic watcher runs; otherwise press 'Run the pipeline now' on the Run
+Pipeline tab (or run mousereach-watch --once).
+
+positional arguments:
+  VIDEO       videos in the queue: list only these; with --clear, release only
+              these, held-back ones included
 
 options:
   -h, --help  show this help message and exit
-  --clear     write {stem}_deep_review_cleared.json for every COMPLETE bundle
-              (every segment answered). Without this flag, list only.
+  --clear     release every FINISHED video (every segment answered, or cuts
+              set by hand and sent there for segmentation), or only the named
+              ones. Without this flag, list only.
+  --held      with --clear, release the HELD BACK videos too (all of them, or
+              the named ones). Run without --clear first and read their
+              reasons.
+
+Example: mousereach-review-release (list, with reasons), then mousereach-
+review-release VIDEO1 VIDEO2 --clear
 ```
 
 ## Save review work for many videos from a table
@@ -2251,10 +2268,15 @@ options:
                         segment is still open; and no person answered, marked
                         or asks about it. A bench / hand-score question is
                         written like any other (the sheet is not changed).
-                        Nothing is written for a video one of whose answers
-                        does not fit its files. Every row not written is
-                        recorded with its reason (NOT WRITTEN: reason). A
-                        video the version 3 segmenter or a person cut keeps
+                        An answer that no longer fits (no segment has exactly
+                        its frames, or its reach is not exactly one detected
+                        reach of it) is set aside by itself: the video's other
+                        answers are written and that segment stays open for a
+                        person. Nothing is written for a video whose own files
+                        disagree about its segments or whose cuts are in
+                        doubt. Every row not written is recorded with its
+                        reason (NOT WRITTEN: reason). A video the version 3
+                        segmenter or a person cut keeps
                         its cuts, reaches, outcomes and assignments (entry NEW
                         STEPS ONLY); any other video is re-run from
                         segmentation as without this flag and gets NO checker
@@ -2271,7 +2293,8 @@ options:
                         report is also written beside the list file. Exit code
                         1 when a video could not run or has not been run yet.
                         With --checker-answers it is the checker answers'
-                        report instead (videos run, segments written by stage,
+                        report instead (answers set aside are listed with
+                        video, frames and reason; videos run, segments written by stage,
                         rows NOT WRITTEN by reason, videos for which the
                         answers could not be written, videos not run yet),
                         with the same exit code
@@ -2882,9 +2905,12 @@ usage: mousereach-recording-issue [-h] [--reason REASON] [--by BY] [--check] [--
                                   [--undo-video VIDEO] [file]
 
 Set a multi-animal recording aside as a RECORDING ISSUE: a recording that
-failed (empty, a fraction of a second, unreadable). It is moved to
+failed (empty, a fraction of a second, unreadable) or that must not be cut for
+another reason (for example far too long). It is moved to
 Processing/Review/_Problematic with a reason file, never cut, never reviewed,
-never deleted, and every watcher stops trying to cut it.
+never deleted, and every watcher stops trying to cut it. The reason file holds
+your --reason and says what the automatic check found, or that it found nothing
+wrong.
 
 positional arguments:
   file             the recording's file name (in the intake
@@ -2900,6 +2926,9 @@ options:
   --undo-video VIDEO
                    put a single video that was set aside as unusable back
                    into its review queue
+
+Example: mousereach-recording-issue "<recording file name>" --reason "the
+camera was left running for hours"
 ```
 
 See docs/RECORDING_ISSUES.md.
