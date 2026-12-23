@@ -987,6 +987,100 @@ class BaseOrchestrator:
         logger.warning(f"Assignment (algo-4) failed for {video_id}: {why} -- every "
                        f"touched pellet goes to a person in triage")
 
+    def _steps_after_assignment(self, video_id: str, raw=None, folder=None) -> None:
+        """What runs between reach assignment and the manifest, checks and gate,
+        for a video with outcomes. The one sequence of the processing server
+        (_run_pipeline) and of a pose PC that analyses what it posed
+        (_run_local_pipeline); ``folder`` holds the video's files."""
+        self._checker_answers(video_id, folder=folder)
+        self._added_steps(video_id, raw, folder=folder)
+
+    def _checker_answers(self, video_id: str, folder=None) -> None:
+        """The turn of the blind AI checkers' answers
+        (checker_answers.run_step_status says what is written and when). Never
+        raises and never fails or parks the video: answers that cannot be
+        written leave the files as the steps before wrote them and say why in
+        the log, and the checks and the gate decide as they always do."""
+        step_start = time.time()
+        try:
+            from mousereach import checker_answers
+            folder = folder or self.processing_dir
+            if checker_answers.ordered_for(folder, video_id):
+                self.db.log_step(video_id, 'checker_answers', 'started')
+            status = checker_answers.run_step_status(folder, video_id)
+            said, could_not = status["said"], status["could_not_run"]
+        except Exception as e:
+            could_not = str(e)
+            said = f"checker answers COULD NOT BE WRITTEN ({e}); the video goes on"
+        if said:
+            (logger.warning if could_not else logger.info)(f"{video_id}: {said}")
+            try:
+                self.db.log_step(video_id, 'checker_answers', 'failed' if could_not else 'completed',
+                                 message=said, duration=time.time() - step_start)
+            except Exception:
+                pass
+
+    def _added_steps(self, video_id: str, raw=None, folder=None) -> None:
+        """The turn of the added outcome and reach steps (added_steps.run_step
+        says what they do and when). Never raises and never fails or parks the
+        video: steps that cannot run leave the files as the steps before them
+        wrote them and say why in the log, and the checks and the gate decide
+        as they always do."""
+        step_start = time.time()
+        try:
+            from mousereach import added_steps
+            folder = folder or self.processing_dir
+            if (not added_steps.already_ran(folder, video_id)
+                    and added_steps.enabled_for(folder, video_id, added_steps.settings())
+                    and added_steps.open_pellets(folder, video_id)):
+                # the chain reads the video: beside the pose before it starts
+                why = self._video_beside_pose(video_id, raw, step='added outcome and reach',
+                                              folder=folder)
+                if why:
+                    logger.warning(f"{video_id}: {why}")
+                self.db.log_step(video_id, 'added_steps', 'started')
+            status = added_steps.run_step_status(folder, video_id)
+            said, could_not = status["said"], status["could_not_run"]
+        except Exception as e:
+            could_not = str(e)
+            said = f"added outcome / reach steps COULD NOT RUN ({e}); the video goes on"
+        if said:
+            # A could-not-run is a WARNING in the watcher's log and a 'failed' line of the
+            # 'added_steps' step in the processing log (what the lot report and the
+            # dashboard's step log read); the video itself is never failed by it.
+            (logger.warning if could_not else logger.info)(f"{video_id}: {said}")
+            try:
+                self.db.log_step(video_id, 'added_steps', 'failed' if could_not else 'completed',
+                                 message=said, duration=time.time() - step_start)
+            except Exception:
+                pass
+
+    def _video_beside_pose(self, video_id: str, raw=None, step: str = 'outcome',
+                           folder=None) -> Optional[str]:
+        """Put ``<video>.mp4`` in the processing folder beside the pose
+        (``folder``; a pose PC has no self.processing_dir and passes its own).
+        None when it is there; else why it could not be (words for a person).
+
+        Searched as locate_video_file searches (the recorded path, the posed
+        folder, a review bundle, the filed folder); a hit is COPIED, so a
+        filed or queued copy is never disturbed."""
+        local = Path(folder or self.processing_dir) / f"{video_id}.mp4"
+        if local.is_file():
+            return None
+        try:
+            found = locate_video_file(video_id, raw=raw,
+                                      extra_dirs=[d for d in (getattr(self, "staging_dir", None),) if d])
+        except Exception as e:
+            found = None
+            logger.warning(f"{video_id}: looking for the video failed ({e})")
+        if found is None:
+            return (f"no {video_id}.mp4 on this node: the {step} step needs the "
+                    f"video for its checks and does not run without it")
+        if not safe_copy(Path(found), local, verify=True):
+            return f"{found} could not be copied beside the pose"
+        logger.info(f"{video_id}: video fetched from {found} for the {step} step")
+        return None
+
     def _run_quality_triage(self, video_id: str, processing_dir: Path, dlc_path,
                             triage_video) -> str:
         """Run the unified quality triage (pipeline.triage.triage_video) and
@@ -6779,6 +6873,12 @@ class DLCOrchestrator(BaseOrchestrator):
                     # (_hold_for_failed_assignment says how).
                     self._hold_for_failed_assignment(video_id, processing_dir, str(e))
 
+            # Steps 3.6+: the checkers' answers and the added steps, as on the
+            # processing server (_steps_after_assignment).
+            if not skip_outcomes:
+                self._steps_after_assignment(video_id, video_data.get('current_path'),
+                                             folder=processing_dir)
+
             # Generate provenance manifest (travels with the bundle if held)
             pipeline_duration = time.time() - pipeline_start
             try:
@@ -6799,6 +6899,8 @@ class DLCOrchestrator(BaseOrchestrator):
             qc_verdict = self._run_quality_triage(video_id, processing_dir,
                                                   dlc_path, triage_video)
             from mousereach.watcher.review_gate import QC_POSE_UNUSABLE
+            if qc_verdict == QC_RESTARTED:
+                return True     # started over from a new cut (or listed red)
             if qc_verdict == QC_POSE_UNUSABLE:
                 self._pose_is_unusable(
                     video_id, getattr(self, "_pose_unusable_reason", {}).pop(
@@ -10524,8 +10626,7 @@ class ProcessingOrchestrator(BaseOrchestrator):
         # open afterwards. On every other pass this only puts the reaches the
         # checkers named back on an assignments file written anew.
         if not skip_outcomes:
-            self._checker_answers(video_id)
-            self._added_steps(video_id, video_data.get('current_path'))
+            self._steps_after_assignment(video_id, video_data.get('current_path'))
 
         # --- Provenance manifest (travels with the bundle if the video is held) ---
         pipeline_duration = time.time() - pipeline_start
@@ -10584,65 +10685,6 @@ class ProcessingOrchestrator(BaseOrchestrator):
                                           pipeline_duration,
                                           keep_filed_decisions=_reuses_analysis)
 
-    def _checker_answers(self, video_id: str) -> None:
-        """The turn of the blind AI checkers' answers
-        (checker_answers.run_step_status says what is written and when). Never
-        raises and never fails or parks the video: answers that cannot be
-        written leave the files as the steps before wrote them and say why in
-        the log, and the checks and the gate decide as they always do."""
-        step_start = time.time()
-        try:
-            from mousereach import checker_answers
-            folder = self.processing_dir
-            if checker_answers.ordered_for(folder, video_id):
-                self.db.log_step(video_id, 'checker_answers', 'started')
-            status = checker_answers.run_step_status(folder, video_id)
-            said, could_not = status["said"], status["could_not_run"]
-        except Exception as e:
-            could_not = str(e)
-            said = f"checker answers COULD NOT BE WRITTEN ({e}); the video goes on"
-        if said:
-            (logger.warning if could_not else logger.info)(f"{video_id}: {said}")
-            try:
-                self.db.log_step(video_id, 'checker_answers', 'failed' if could_not else 'completed',
-                                 message=said, duration=time.time() - step_start)
-            except Exception:
-                pass
-
-    def _added_steps(self, video_id: str, raw=None) -> None:
-        """The turn of the added outcome and reach steps (added_steps.run_step
-        says what they do and when). Never raises and never fails or parks the
-        video: steps that cannot run leave the files as the steps before them
-        wrote them and say why in the log, and the checks and the gate decide
-        as they always do."""
-        step_start = time.time()
-        try:
-            from mousereach import added_steps
-            folder = self.processing_dir
-            if (not added_steps.already_ran(folder, video_id)
-                    and added_steps.enabled_for(folder, video_id, added_steps.settings())
-                    and added_steps.open_pellets(folder, video_id)):
-                # the chain reads the video: beside the pose before it starts
-                why = self._video_beside_pose(video_id, raw, step='added outcome and reach')
-                if why:
-                    logger.warning(f"{video_id}: {why}")
-                self.db.log_step(video_id, 'added_steps', 'started')
-            status = added_steps.run_step_status(folder, video_id)
-            said, could_not = status["said"], status["could_not_run"]
-        except Exception as e:
-            could_not = str(e)
-            said = f"added outcome / reach steps COULD NOT RUN ({e}); the video goes on"
-        if said:
-            # A could-not-run is a WARNING in the watcher's log and a 'failed' line of the
-            # 'added_steps' step in the processing log (what the lot report and the
-            # dashboard's step log read); the video itself is never failed by it.
-            (logger.warning if could_not else logger.info)(f"{video_id}: {said}")
-            try:
-                self.db.log_step(video_id, 'added_steps', 'failed' if could_not else 'completed',
-                                 message=said, duration=time.time() - step_start)
-            except Exception:
-                pass
-
     def _park_for_missing_video(self, video_id: str, why: str, step: str) -> None:
         """A step needs the video and this node has none: the row is
         'unresolvable', not failed. The reason starts with db.INTAKE_MISS_REASON
@@ -10657,30 +10699,6 @@ class ProcessingOrchestrator(BaseOrchestrator):
         except Exception as e:
             logger.warning(f"{video_id}: could not let go of the posed claim ({e})")
         logger.warning(f"{video_id}: {why}")
-
-    def _video_beside_pose(self, video_id: str, raw=None, step: str = 'outcome') -> Optional[str]:
-        """Put ``<video>.mp4`` in the processing folder beside the pose.
-        None when it is there; else why it could not be (words for a person).
-
-        Searched as locate_video_file searches (the recorded path, the posed
-        folder, a review bundle, the filed folder); a hit is COPIED, so a
-        filed or queued copy is never disturbed."""
-        local = Path(self.processing_dir) / f"{video_id}.mp4"
-        if local.is_file():
-            return None
-        try:
-            found = locate_video_file(video_id, raw=raw,
-                                      extra_dirs=[d for d in (getattr(self, "staging_dir", None),) if d])
-        except Exception as e:
-            found = None
-            logger.warning(f"{video_id}: looking for the video failed ({e})")
-        if found is None:
-            return (f"no {video_id}.mp4 on this node: the {step} step needs the "
-                    f"video for its checks and does not run without it")
-        if not safe_copy(Path(found), local, verify=True):
-            return f"{found} could not be copied beside the pose"
-        logger.info(f"{video_id}: video fetched from {found} for the {step} step")
-        return None
 
     def _resume_point(self, video_id: str, wanted: str, dlc_path) -> str:
         """Where a review return's run really starts: ``wanted`` (the row's

@@ -186,7 +186,7 @@ That only rescues a video whose pose file made it to disk. A watcher stopped DUR
 
 Step 6 - what happens after pose, and the setting that decides it. watcher.also_process in the machine's settings file controls this:
   - also_process = false: the machine is finished. Every file belonging to that video - the mp4, the .h5, the .csv - is MOVED out of the local DLC_Queue onto the shared network folder Processing\Posed, and the video is recorded as done-on-this-machine with both recorded paths (video and pose) pointing at the staged copies. Some other machine picks it up from there and runs the analysis steps. This is the arrangement the plain description assumes.
-  - also_process = true: the machine keeps the work. It stages the pose and the video into its local Processing folder, runs segmentation, reach detection, outcome detection and reach assignment there, and then archives the results from that folder straight to the network under Analyzed\{project}\{cohort}, deleting its local copies in both Processing and DLC_Queue. Nothing is ever staged to Processing\Posed.
+  - also_process = true: the machine keeps the work. It stages the pose and the video into its local Processing folder, runs segmentation, reach detection, outcome detection and reach assignment there (followed, as on the server, by the checkers' answers and the added steps), and then archives the results from that folder straight to the network under Analyzed\{project}\{cohort}, deleting its local copies in both Processing and DLC_Queue. Nothing is ever staged to Processing\Posed.
 On a machine configured with also_process = true, the crop-and-pose watcher in fact runs the entire pipeline, and the "hand off to the server" route is unused.
 
 Step 7 - what eventually happens to the collage. It stays in Unanalyzed\Multi-Animal throughout everything above. It is removed only by the OTHER watcher - the analysis-server one - which runs a slow sweep every 3 hours (the first pass 3 hours after the watcher starts) over that folder. For each collage it works out the set of single-mouse children implied by the filename and checks whether every one of them has reached the final Analyzed output, was processed with the currently declared tool versions, and has no review outstanding. Only if all of that holds for every child does it stamp a completion record and MOVE the collage (and its provenance file, if one exists) to Analyzed\Multi-Animal, which the backup watcher can mirror to a backup location. It never deletes. So a collage still sitting in Unanalyzed means at least one of its children is unfinished, out of date, or waiting on a human.
@@ -8517,3 +8517,14 @@ block with the batch, the answers file and its hash, and what the segment said `
 reaches are misses, each marked `checkers`. No algorithm version is raised and no review record is written. Readers see the source `checkers`
 (`outcome_source`, `causal_reach_source`), never `human_review`; a person's answer or ground truth outranks it. The replaced files are kept in
 `_archived/outcomes_before_checker_answers_<time>`.
+
+## the pose PC's local pipeline runs the server's steps after reach assignment
+
+The local pipeline of a graphics-card PC with `watcher.also_process` on (`watcher/orchestrator.py: _run_local_pipeline`) runs the same steps after reach
+assignment as the processing server, through the one method both call (`BaseOrchestrator._steps_after_assignment`): the checkers' answers (only for a video
+carrying their run marker), then the added outcome and reach steps, on the PC's own processing folder, before the manifest, the checks and the gate. Trays
+without outcomes (E, F) get neither. Added steps that cannot run on a PC (for example the frozen chain's folder is not reachable from it) are logged as a
+`failed` line of the `added_steps` step and the video goes on. A video the quality check started over from a new cut stops there, as on the server. The local
+pipeline does not have the server's resume of a returned review or partial re-run: apart from a hand-score hold or a refused route it runs every step again.
+
+Tests: `tests/test_gpu_node_pipeline_runs_the_server_post_pose_steps.py`.
