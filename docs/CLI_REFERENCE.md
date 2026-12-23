@@ -2590,12 +2590,25 @@ Handle DB rows whose video file this node cannot find anywhere.
               filed, in a review queue, decided by a person or held by a
               machine are left alone; nothing is moved or deleted. Use
               --dry-run first.
+  --forget-recordings FILE
+              FILE: one recording file name per line. Deletes this machine's
+              rows and the shared rows and claim markers for each recording
+              and the videos cut from it, so it is taken up as new. No video
+              or result file is touched. Stop the watcher first and delete
+              the files made from the recording; this command does neither.
+              --dry-run shows the counts and changes nothing. In a window:
+              Pipeline Dashboard > "Every video" > "Redo a recording...",
+              which shows the same preview and refuses while a watcher is
+              running on this computer. Example:
+                mousereach-watch-unresolvable --forget-recordings names.txt --dry-run
+  --local-only  With --forget-recordings: this machine's rows only (use it
+              once another machine has cleared the shared ones).
   --ids FILE  With --decide/--undecide/--recut: a text file, one video id
               (for --recut: one recording file name) per line.
   --reason T  With --decide: why, in one sentence (kept on the row).
   --by WHO    With --decide: who decided (default: this login).
-  --dry-run   With --sweep/--retry/--decide/--undecide/--recut: show what
-              would change, change nothing.
+  --dry-run   With --sweep/--retry/--decide/--undecide/--recut/
+              --forget-recordings: show what would change, change nothing.
 ```
 
 **Forgetting recordings.** When a recording file is replaced (for example it
@@ -2612,6 +2625,12 @@ it, and their claims, and prints a count for each. The replaced file in
 `Unanalyzed/Multi-Animal` is then taken up as new. After one machine has done
 this and the file is back in the queue, run it on the other machines with
 `--local-only`, so the shared records of the new cut are not deleted.
+
+The window form is **Redo a recording...** on the dashboard's Pipeline Overview
+tab (chosen or all recordings, the same preview lines, then a question). It
+also refuses while a watcher runs on the computer, and deletes nothing when
+the counts differ from the preview. The command makes neither of those two
+checks.
 
 **Deciding a row.** An `unresolvable` row normally means "this machine has no
 file for the video, another machine has it". Some rows are for a video that

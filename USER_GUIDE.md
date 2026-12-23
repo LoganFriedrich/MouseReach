@@ -633,6 +633,41 @@ three reasons a start is refused, and each is on purpose:
   panel, press **Save config**, and start again: Save config also moves **Run as** to the
   mode it saved, so nothing else needs changing.
 
+### A recording file was replaced (Redo a recording)
+
+Use this when the recording file in the intake was replaced, for example
+because it was recorded at the wrong frame size and every video cut from it is
+wrong. The pipeline still remembers the old one, so it would not cut the new
+file. **Redo a recording** removes what is on record about the recording and
+about the videos cut from it (their records and claims). No video or result
+file is touched.
+
+1. Stop the watcher, and delete the files made from the old recording. The
+   window does neither of these.
+2. On the Pipeline Dashboard press **Every video**, then on the **Pipeline
+   Overview** tab press **Redo a recording...**.
+3. Select one or several recordings (**Select all** for all) and press
+   **Preview**. It shows how many records would be deleted and changes nothing.
+4. Press **Forget...** and answer **Yes**. **Cancel** changes nothing. The new
+   file is then taken up as new.
+
+When it says:
+
+- **"A watcher (or a run of the pipeline) is working on this computer"** -- stop
+  it and try again. A watcher on another computer cannot be seen from here, so
+  stop those too.
+- **"The records changed since the preview"** -- press **Preview** again and
+  read the new numbers.
+- **"the shared database cannot be reached"** -- the shared drive is not
+  available; try again when it is.
+
+After one computer has done this and the file is back in the queue, do the same
+on the other computers with **This computer only** ticked, so the records of
+the new cut are not deleted. The command is
+`mousereach-watch-unresolvable --forget-recordings <file of names>` (add
+`--dry-run` for the preview, `--local-only` for this computer only); unlike the
+window it does not check for a running watcher.
+
 ### Segmentation boundaries incorrect
 - Use Napari review tool to manually adjust
 - Check that pellet delivery mechanism is visible in video
