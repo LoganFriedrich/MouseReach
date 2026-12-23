@@ -65,7 +65,7 @@ from .hand_cuts import (invalidate_stale_downstream, mark_as_hand_cuts,  # noqa:
                         is_released, suggest_to_recording, login_name)
 
 
-from qtpy.QtCore import QEvent, Qt, QTimer
+from qtpy.QtCore import Qt, QTimer
 from qtpy.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QGroupBox, QMessageBox,
@@ -286,10 +286,8 @@ class FixSegmentationWidget(QWidget):
 
         self._build_ui()
         self._load_queue()
-        QApplication.instance().installEventFilter(self)
         self.idle_timer = QTimer(self)
         self.idle_timer.timeout.connect(self.idle_check)
-        self.idle_timer.start(30 * 1000)
 
     # ---------------------------------------------------------------- ui
 
@@ -483,6 +481,7 @@ is opened.
             "answers are still here." % (IDLE_CLOSE_S // 60))
         self.paused_button.setMinimumHeight(48)
         self.paused_button.setVisible(False)
+        self.paused_button.clicked.connect(lambda: self.paused_button.setVisible(False))
         outer.insertWidget(0, self.paused_button)
 
         # --- block 1: the question and the three answers, PINNED ------------
@@ -954,15 +953,30 @@ is opened.
             self._lazy.close()              # the next frame asked for reopens it
             self.paused_button.setVisible(True)
 
+    # Watching for input starts when the panel is first shown: a panel that was
+    # never on screen has nobody to be idle.
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._last_input = time.time()
+        QApplication.instance().installEventFilter(self)
+        self.idle_timer.start(30 * 1000)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        # The window holding this docked panel was closed. Qt sends the panel
+        # no closeEvent then, and the program may stay running.
+        if not event.spontaneous() and not self.window().isVisible():
+            self._let_go_on_close()
+            self._stop_watching()
+
+    def _stop_watching(self) -> None:
+        self.idle_timer.stop()
+        QApplication.instance().removeEventFilter(self)
+
     def eventFilter(self, obj, e):
-        kind = e.type()
-        if kind in _INPUT:
+        if e.type() in _INPUT:
             self._last_input = time.time()
             self.paused_button.setVisible(False)
-        elif kind == QEvent.Hide and not e.spontaneous() and obj is self.window():
-            # The window holding this docked panel was closed. Qt sends the
-            # panel no closeEvent then, and the program may stay running.
-            self._let_go_on_close()
         return False
 
     def _let_go_on_close(self) -> None:
@@ -1081,8 +1095,7 @@ is opened.
     def closeEvent(self, event):
         """Closing the window lets its video go (file and review_claims)."""
         self._let_go_on_close()
-        self.idle_timer.stop()
-        QApplication.instance().removeEventFilter(self)
+        self._stop_watching()
         super().closeEvent(event)
 
     # ------------------------------------------------------------ guided walk
