@@ -9,7 +9,17 @@ import pytest
 from mousereach.review import release_cli
 from mousereach.review.release_cli import classify_queue, release_finished
 
+pytestmark = pytest.mark.real_full_count     # only 21 cuts are a finished set
+
 A, B, C = "20990101_ABC9901_P1", "20990101_ABC9902_P1", "20990101_ABC9903_P1"
+FULL = list(range(100, 2200, 100))          # 21 cuts: a finished set
+
+
+def _segments(cuts):
+    return json.dumps(
+        {"boundaries": cuts, "boundary_source": "human",
+         "corrected_at": "2099-01-11T09:00:00",
+         "boundary_calls": [{"frame": f, "action": "accepted"} for f in cuts]})
 
 
 def _bundle(root, stem, reason="qc_needs_review", arrived="2099-01-10T09:00:00"):
@@ -17,11 +27,7 @@ def _bundle(root, stem, reason="qc_needs_review", arrived="2099-01-10T09:00:00")
     b.mkdir(parents=True)
     (b / f"{stem}_routing.json").write_text(json.dumps(
         {"routed_at": arrived, "routed_reason": reason}), encoding="utf-8")
-    (b / f"{stem}_segments.json").write_text(json.dumps(
-        {"boundaries": [100, 200, 300], "boundary_source": "human",
-         "corrected_at": "2099-01-11T09:00:00",
-         "boundary_calls": [{"frame": f, "action": "accepted"} for f in (100, 200, 300)]}),
-        encoding="utf-8")
+    (b / f"{stem}_segments.json").write_text(_segments(FULL), encoding="utf-8")
     return b
 
 
@@ -120,3 +126,40 @@ def test_the_window_shows_reasons_ticks_nothing_and_releases_only_the_ticked(que
     monkeypatch.setattr(q, "show_error", lambda *a: pytest.fail(str(a)))
     q.ReviewQueuesWidget._release_held_clicked(Panel())
     assert _marker(queue, B).exists() and not _marker(queue, A).exists()
+
+
+def test_a_held_video_with_unfinished_cuts_is_released_by_no_route(queue, monkeypatch, capsys):
+    """By name, by --held, and by the window button, also from a list made while
+    its cuts still looked finished."""
+    from qtpy.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])          # noqa: F841
+    from mousereach.review import queue_launcher_widget as q
+    stale = classify_queue(queue)
+    assert A in [s for s, _ in stale["fixed_held"]]
+    (queue / A / f"{A}_segments.json").write_text(_segments(FULL[:5]), encoding="utf-8")
+    assert A not in [s for s, _ in classify_queue(queue)["fixed_held"]]
+
+    assert release_cli.main([A, "--clear"]) == 1
+    assert "not a finished set" in capsys.readouterr().out
+    assert not _marker(queue, A).exists()
+    assert release_cli.main(["--clear", "--held"]) == 0
+    assert not _marker(queue, A).exists() and _marker(queue, B).exists()
+
+    class TicksAll(q.HeldReleaseDialog):
+        def __init__(self, items, parent=None):
+            super().__init__(items)
+
+        def exec_(self):
+            self.tick_all()
+            return q.QDialog.Accepted
+
+    class Panel:
+        _release_cls = stale
+
+        def _refresh_counts(self):
+            pass
+    monkeypatch.setattr(q, "HeldReleaseDialog", TicksAll)
+    monkeypatch.setattr(q, "show_info", lambda *a: None)
+    monkeypatch.setattr(q, "show_error", lambda *a: pytest.fail(str(a)))
+    q.ReviewQueuesWidget._release_held_clicked(Panel())
+    assert not _marker(queue, A).exists()
