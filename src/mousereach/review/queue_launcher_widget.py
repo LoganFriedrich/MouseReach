@@ -123,6 +123,9 @@ or "Run chosen videos..." there (just the one you pick).
 * Open Triage Review -- per-segment questions (which reach, what outcome,
   bench-sheet disagreements). Resolving every flagged segment finishes the
   video; it goes back at the next pass (above).
+* Save answers from a table... -- the same save as Open Triage Review, for
+  many videos at once: choose the CSV table (video, segment, outcome, reach),
+  check it (nothing is written), then save the ticked videos.
 * Open Re-segmentation Review -- full-video walk for videos held for their
   cuts; its "Clear -> re-enter pipeline" button releases one, once its cuts
   were saved in Re-segmentation since it arrived.
@@ -130,6 +133,9 @@ or "Run chosen videos..." there (just the one you pick).
   segment-by-segment. Use for boundary/numbering problems. Saving now
   releases the video by itself IF it was routed here for segmentation;
   otherwise the status bar says why it stays.
+* Save cuts from a table... -- the same save as Open Re-segmentation, for
+  many videos at once: choose the CSV table of boundary frames, check it
+  (nothing is written), then save the ticked videos.
 * Release finished videos -- one button that removes every FINISHED
   video from the re-segmentation queue and sends it back through the
   pipeline: a video whose cuts were set or confirmed since it arrived AND
@@ -183,6 +189,12 @@ Each tool opens in its own window and has its own ? guide.
         tbtn.setStyleSheet("background:#16405a; color:white; font-weight:bold;")
         tbtn.clicked.connect(self._open_triage)
         tl.addWidget(tbtn)
+        abtn = QPushButton("Save answers from a table...")
+        abtn.setToolTip(
+            "Save the triage answers of many videos from a CSV table, checked "
+            "first, through the same save as Triage Review.")
+        abtn.clicked.connect(self._save_triage_table)
+        tl.addWidget(abtn)
         root.addWidget(tri)
 
         # --- Deep review ---
@@ -206,6 +218,12 @@ Each tool opens in its own window and has its own ? guide.
         )
         sbtn.clicked.connect(self._open_reseg)
         dl.addWidget(sbtn)
+        cbtn = QPushButton("Save cuts from a table...")
+        cbtn.setToolTip(
+            "Save the boundary frames of many re-segmentation videos from a CSV "
+            "table, checked first, through the same save as Re-segmentation.")
+        cbtn.clicked.connect(self._save_cuts_table)
+        dl.addWidget(cbtn)
 
         # Release panel. The target user has no computing background -- the
         # GUI is the product, and a button's label must state its effect
@@ -566,6 +584,14 @@ Each tool opens in its own window and has its own ? guide.
             show_error(f"Could not open Re-segmentation: {e}")
             logger.exception("open re-segmentation failed")
         self._refresh_counts()
+
+    def _save_triage_table(self):
+        from mousereach.review.save_from_table_dialog import triage_dialog
+        triage_dialog(self, on_saved=self._refresh_counts).exec_()
+
+    def _save_cuts_table(self):
+        from mousereach.review.save_from_table_dialog import cuts_dialog
+        cuts_dialog(self, on_saved=self._refresh_counts).exec_()
 
     def _open_queue(self, queue_root, triage_only, deep_review, title):
         if not queue_root or not Path(queue_root).exists():

@@ -241,6 +241,7 @@ mousereach-review-pellet-outcomes --outcomes video_pellet_outcomes.json
 |---------|-------------|
 | `mousereach-review-tool` | Review window: answer triaged segments (saves a review record) |
 | `mousereach-fix-segmentation` | Segmentation Fixer: correct a video's cuts |
+| `mousereach-save-from-table` | Save segment cuts or triage answers for many videos from a CSV table, as the review windows save them |
 | `mousereach-phone-triage` | Phone triage window: triage pellets in a phone-shaped, full-screen window, with a Progress tab (see docs/PHONE_TRIAGE.md) |
 | `mousereach-unified-review` | Launch GT Tool (creates GT files) |
 | `mousereach-review-legacy` | Retired old Review Tool: prints which tool to use and stops |

@@ -301,8 +301,11 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
   slit middle here?" -- with three large one-word buttons: **Yes** (the
   boundary is right), **Here** (move it to the frame the video is on) and
   **None** (no boundary here); each button's tooltip says it in full. Block 2
-  has the play and step controls, the frame and time, and *Back a boundary*.
-  Block 3, pinned at the bottom, is **Save these cuts** / **Skip this video**;
+  has the play and step controls, *Back a boundary*, and the frame and time.
+  Under it is **the list of cuts** as they stand (cut number, frame, time, your
+  answer), with the cut being asked about highlighted; click a row to go to it.
+  Block 3, pinned at the bottom, is a **Notes** box (below) above
+  **Save these cuts** / **Skip this video**;
   a small line under it says what the last action did, for a save
   `Saved N cuts. Released.` (the video left the queue: its clear marker is
   there) or `Saved N cuts. Not released.` (it stays; hover the line for why).
@@ -310,8 +313,8 @@ about 215 px wide. Now, however the tool is opened (`mousereach-fix-segmentation
   behind the **?** (the reason line and the status line also carry their full
   text as a tooltip, and the last save's account is a section of the help);
 - every other control is in one section, **More** (the candidate frames,
-  *Go to frame*, *Back to the algorithm's cuts* with the cut count, the cut
-  table with its add/drop buttons, and the segment table). It is closed when
+  *Go to frame*, *Back to the algorithm's cuts* with the cut count, the table of
+  cuts and proposed frames with its add/drop buttons, and the segment table). It is closed when
   the tool opens and closed again for every video; click its title to open it.
 
 The code is `review/small_screen.py`. A window that was already open keeps
@@ -385,7 +388,8 @@ to ask about, and it stops holding the video.
 
 ### Bad video, or a segment is missing: a recording that started late, ended early or cannot be used
 
-Both review tools have one amber button, **Bad video, or a segment is missing**. Press it
+Both review tools have one amber button, **Bad video, or a segment is missing**
+(its window stays inside the screen and scrolls if it must). Press it
 and choose what is wrong:
 
 | Choose | Then type | What happens |
@@ -1225,6 +1229,28 @@ boundary is already correctly placed or have corrected it." So:
 - *Save these cuts* refuses unless there are 21 boundaries: one at the start of
   each of the 20 segments and one at the end of segment 20, where the tray moves
   out to the right. With fewer, it asks whether this is all the video has.
+- **Stopping part way**: the same question has **Save as unfinished, finish
+  later**. The boundaries and your answers on them are kept
+  (`<video>_cuts_unfinished.json` in the queue folder, read only by this tool)
+  and come back when the video is opened. The segments file is not changed, the
+  video is not cut, nothing is released and it stays in the queue. A message
+  says so, and the next video loads. Saving finished cuts removes the file.
+- **Notes**: what is typed in the box above *Save these cuts* is written when you
+  save, skip or close, to the video's review (`<video>_causal_review.json`, the
+  queue copy and the lasting copy) as a note that belongs to no pellet: it
+  answers nothing and no later save or re-cut drops it. The video's notes,
+  pellet notes included, are shown above the box when it is opened (hover for
+  all of them).
+- *Save these cuts* on a video that has meanwhile left the queue says so and
+  loads the next one. After the last video the panel says the queue is finished
+  and the video is taken off the screen.
+  The same rule holds for every way cuts are saved or released
+  (`hand_cuts.finished_cuts`, `hand_cuts.incomplete_reason`): a saved set that
+  is not 21 boundaries and does not say which segments the video has is not
+  released by the return scan, Clear, *Release finished videos* or the boundary
+  review screen, and the fixer lists the video again. After *started late* or
+  *missing segments* the last boundary must still close segment 20; a video that
+  really stops early is answered with *only some segments are usable*.
 - **A video with fewer than 20 segments**: set the boundaries it has, then press
   **No more: this is all the video has** (under *Add*). Say which segments they
   are, `1-8` or, when there is no segment 1, `2-9`, and press *Yes, save*. Later
@@ -1275,6 +1301,56 @@ Nothing routes videos here on the strength of `needs_human` alone. That routing 
 ### What the segmenter says about each cut
 
 A video the tray-chain segmenter left to a person arrives with the cuts it placed (the guided walk's proposals) and a record of each (`boundary_decisions`): the question's tooltip says for each cut whether the segmenter decided it (and how) or left it to the person, a small line under the answer buttons says `The segmenter left this cut to you` where it did, the segment table (under **More**) marks the segments whose first cut it left to the person, and the full reason (the tooltip of the "Here because" line, and the **?** help) says how many cuts are marked, which pellets have no cut and that the tray stopped early (`review/resegmented.py: boundary_marks, boundary_note, segmenter_summary`). Every cut is still walked; the save refuses until each one is accepted, moved or removed.
+
+## Saving triage answers for many videos from a table
+
+For answers that are already written down: the Review Queues tab's **Save
+answers from a table...** button, or `mousereach-save-from-table triage`. Both
+call the same function, which saves each video through the triage window's own
+save (`triage_answers.save_answers`): the review file, its lasting copy, the
+index and the reach calls.
+
+The table is a CSV file with one row per segment and the columns `video`,
+`segment`, `outcome`, `reach_start`, `reach_end`, and if wanted `notes`,
+`segment_start`, `segment_end`. `outcome` is `untouched`, `displaced_sa`,
+`displaced_outside`, `retrieved` or `abnormal`; the reach is the first and last
+frame of one detected reach and is empty for `untouched`.
+
+Use it as for cuts below: check the table first (nothing is written), then save
+the ticked videos. A segment a person has already answered or marked, one that
+is not open, and one whose frames or reach do not fit the files is refused and
+says why; the rest of the video is saved. `--replace-own` also replaces answers
+saved earlier under the same name. Another person's answer is never replaced.
+
+---
+
+## Saving cuts for many videos from a table
+
+For cuts that are already written down: the Review Queues tab's **Save cuts
+from a table...** button, or `mousereach-save-from-table cuts`. Both call the
+same function, which saves each video through the Segmentation Fixer's own save,
+so the result is what the fixer would have written.
+
+The table is a CSV file (in Excel: Save As "CSV"), one row per boundary with the
+columns `video`, `boundary` (1 to 21) and `frame`; or one row per video, the
+video followed by its 21 frames. A boundary is the frame where the wall is on
+the slit middle.
+
+In the window: choose the table, type who the answers are from (required), press
+**Check the table**. Nothing is written; each video and segment is listed, with
+what would be refused and why. Untick any video you want left out, then press
+**Save the ticked videos**. On the command line, `--dry-run` is the check and
+`--video` picks videos.
+
+A video is refused, and the others still saved, when it is not in the
+re-segmentation queue, does not have 21 boundaries, has frames out of order,
+doubled or outside the video, has cuts a person saved since it arrived, would
+move a boundary a person already answered, is open in a review window, or has a
+filming problem (use the fixer). "Replace own" (`--replace-own`) allows
+replacing what was saved under the same name, while the video is still in the
+queue.
+
+---
 
 ## Ground Truth Tool
 
