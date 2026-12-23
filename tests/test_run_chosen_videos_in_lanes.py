@@ -205,3 +205,77 @@ def test_the_window_passes_the_number_in_its_box(tab, monkeypatch):
     finally:
         w.close()
         tab.app.processEvents()
+
+
+def test_take_back_and_posed_scan_beside_a_lane_leave_its_video_alone(chosen, monkeypatch,
+                                                                     tmp_path):
+    """The watcher never returns a review or scans the posed folder while a lane
+    works; a chosen run does, for another chosen video. Here both happen while
+    the first video is held in the middle of its analysis."""
+    import shutil
+    import time
+
+    import mousereach.archive.core as ac
+    import mousereach.watcher.review_return as rr
+    from mousereach.config import Paths
+    from mousereach.review import causal_review_io as cio
+    from mousereach.watcher import orchestrator as orch_mod
+    from mousereach.watcher.state import WatcherStateManager
+    from test_run_chosen_takes_back_one_finished_review import triage_bundle
+
+    db, local, _nas = chosen([A])
+    proc, marks = local / "Processing", local / "marks"
+    monkeypatch.setattr(cio, "_default_index_dir", lambda: tmp_path / "review_records")
+    monkeypatch.setattr(ac, "get_archive_destination",
+                        lambda stem: Path(Paths.ANALYZED_OUTPUT) / "PRJ" / "C01")
+    monkeypatch.setattr(rr, "_return_retry_after", {})
+    monkeypatch.setattr(rr, "_status_cache", {})
+
+    # B: its triage review is finished. C: waiting in the posed folder, unknown.
+    bundle = triage_bundle({"roots": {"TRIAGE_REVIEW": Path(Paths.TRIAGE_REVIEW)}}, stem=B)
+    pose = next(bundle.glob("*DLC*.h5")).name
+    db.register_video(B, source_path=str(proc / f"{B}.mp4"))
+    db.force_state(B, "triage", reason="test fixture", dlc_output_path=str(proc / pose))
+    staged = Path(Paths.DLC_STAGING)
+    (staged / f"{C}.mp4").write_bytes(b"video c")
+    (staged / f"{C}DLC_resnet50_testShuffle1_1000.h5").write_bytes(b"pose c " * 40)
+    (marks / f"{A}.hold").touch()
+
+    def intake(self, work):
+        for f in list(staged.glob(work["id"] + "*")):
+            shutil.move(str(f), str(proc / f.name))
+        self.db.force_state(work["id"], "processing", reason="test intake",
+                            dlc_output_path=str(next(proc.glob(work["id"] + "DLC*.h5"))))
+        return True
+    monkeypatch.setattr(orch_mod.ProcessingOrchestrator, "_intake_from_staging", intake)
+
+    def a_now():
+        return (dict(db.get_video(A)), {p.name: p.read_bytes() for p in proc.glob(A + "*")})
+
+    beside = []
+
+    def watched(name, real):
+        def call(*args, **kwargs):
+            end = time.monotonic() + 60
+            while not _marks(local).get(A) and time.monotonic() < end:
+                time.sleep(0.05)                       # A is really being analysed
+            before = a_now()
+            out = real(*args, **kwargs)
+            held = [e for e, _pid, _ns in _marks(local)[A]] == ["start"]
+            beside.append((name, held, before == a_now()))
+            if name == "posed scan":
+                (marks / f"{A}.hold").unlink()
+            return out
+        return call
+
+    monkeypatch.setattr(rr, "scan_review_queues",
+                        watched("take back", rr.scan_review_queues))
+    monkeypatch.setattr(WatcherStateManager, "discover_dlc_staged",
+                        watched("posed scan", WatcherStateManager.discover_dlc_staged))
+
+    res, _said = _run([A, B, C], lanes=2)
+
+    assert beside == [("take back", True, True), ("posed scan", True, True)], beside
+    assert all(r["done"] for r in res), res
+    assert not bundle.exists()
+    assert [e for e, _pid, _ns in sorted(_marks(local)[A], key=lambda m: m[2])] == ["start", "end"]
