@@ -49,6 +49,8 @@ def pytest_configure(config):
         "markers", "real_recording_check: run the real recording check (no stand-in)")
     config.addinivalue_line(
         "markers", "real_full_count: only 21 boundaries are a full video")
+    config.addinivalue_line(
+        "markers", "real_recording_size: run the real recording size checks (no stand-in)")
 
 
 def pytest_collectreport(report):
@@ -147,6 +149,29 @@ def _recording_check_passes(request, monkeypatch):
     from mousereach.watcher import recording_issue
     monkeypatch.setattr(recording_issue, "assess",
                         lambda path, settings=None, **kw: recording_issue.Verdict("ok"))
+
+
+@pytest.fixture(autouse=True)
+def _recording_size_passes(request, monkeypatch):
+    """Every test's stand-in recordings have the expected frame size
+    (watcher/recording_size.py) unless the test is marked
+    ``real_recording_size``. WHY: the same as the recording check above -- a
+    few bytes standing for a collage have no readable size, so would not be
+    cut."""
+    if request.node.get_closest_marker("real_recording_size"):
+        return
+    from mousereach.watcher import recording_size
+    monkeypatch.setattr(recording_size, "read_frame_size",
+                        lambda path: recording_size.expected_size())
+
+
+@pytest.fixture(autouse=True)
+def _no_real_recording_program_settings(monkeypatch):
+    """No test reads this machine's recording program settings (%APPDATA%),
+    whose sizes would decide whether a test's watcher raises an alarm. A test
+    of the settings check points obs_config_dir at its own folder."""
+    from mousereach.watcher import recording_size
+    monkeypatch.setattr(recording_size, "obs_config_dir", lambda: None)
 
 
 @pytest.fixture(autouse=True)

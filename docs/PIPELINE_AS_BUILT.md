@@ -129,7 +129,7 @@ The cropping step itself
 
 The collage is copied - copied, not moved - from the network folder to a scratch folder on the machine's own fast disk, at PROCESSING_ROOT/watcher_working (watcher/orchestrator.py:146, 741-745). The original stays on the network untouched; nothing in the watcher ever moves or deletes it. (A separate archive_collages function, reachable only from the hand-run command `mousereach-prep --archive` and never from the watcher, moves a collage to Analyzed/Multi-Animal - only when every single-animal video cut from it is filed with the current versions and has no review pending, the watcher's own retire_completed_collages rule; see "the hand crop tools use the claim; prep --archive moves only finished collages" near the end of this document.)
 
-crop_collage then does the split (video_prep/core/cropper.py:105-184). It reads the eight mouse identifiers out of the file name and pairs them, strictly in order, with eight fixed rectangles: four across the top row and four across the bottom, each 480 pixels wide and 540 tall, which assumes the collage is exactly 1920 by 1080 (video_prep/core/cropper.py:39-48, 129). Nothing checks the real resolution of the incoming file. For each occupied position it shells out to ffmpeg with a crop filter and writes an .mp4 (video_prep/core/cropper.py:149-158). Video is re-encoded (only audio is copied through). Failures are recorded per position and the other positions continue.
+crop_collage then does the split (video_prep/core/cropper.py:105-184). It reads the eight mouse identifiers out of the file name and pairs them, strictly in order, with eight fixed rectangles: four across the top row and four across the bottom, each 480 pixels wide and 540 tall, which assumes the collage is exactly 1920 by 1080 (video_prep/core/cropper.py:39-48, 129). The cropper itself does not check the resolution of the incoming file; the watcher does before it calls it (see "a recording of the wrong frame size is not cut" at the end of this document). For each occupied position it shells out to ffmpeg with a crop filter and writes an .mp4 (video_prep/core/cropper.py:149-158). Video is re-encoded (only audio is copied through). Failures are recorded per position and the other positions continue.
 
 How the single-mouse files get their names
 
@@ -8517,3 +8517,21 @@ block with the batch, the answers file and its hash, and what the segment said `
 reaches are misses, each marked `checkers`. No algorithm version is raised and no review record is written. Readers see the source `checkers`
 (`outcome_source`, `causal_reach_source`), never `human_review`; a person's answer or ground truth outranks it. The replaced files are kept in
 `_archived/outcomes_before_checker_answers_<time>`.
+
+## a recording of the wrong frame size is not cut
+
+The cut takes each animal's video from a fixed place in the picture, so a recording made at
+another canvas or output size would be cut in the wrong places and nothing would say so. After
+the recording-issue check and under the same claim, `_process_collage` reads the file's frame
+size from its header (`watcher/recording_size.py`). The expected size is
+`CropSettings.COLLAGE_WIDTH`x`COLLAGE_HEIGHT`, or `watcher.collage_expected_size`. Another size:
+the file is neither cut nor moved, the claim is released, the row goes to `failed` with
+`wrong recording size: ...`, and it is listed in `attention/<host>_recording_size.json`. The
+usual failed-collage retries read the size again. A size that cannot be read: not cut, asked
+again after ten minutes. Cutting by hand (the prep window and command) does not check the size.
+The main loop also calls `periodic_settings_check` (before the shared-drive and pause checks, so
+it runs while paused): at the first turn and every ten minutes it reads OBS's active profile
+(read only), lists a wrong size in `attention/<host>_recording_settings.json` and shows one
+message box per episode (`watcher.recording_size_check`, default true).
+
+Operator's description: docs/RECORDING_ISSUES.md. Tests: `tests/test_recording_size.py`.

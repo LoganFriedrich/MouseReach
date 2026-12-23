@@ -2551,6 +2551,11 @@ class BaseOrchestrator:
                     break
                 self._loop_turn_at = time.monotonic()
 
+                # The recording program's frame size (watcher/recording_size.py).
+                # Before the share and pause checks: it must run while paused.
+                from mousereach.watcher import recording_size
+                recording_size.periodic_settings_check(self)
+
                 # The shared drive is away: no shared-drive work this turn at
                 # all -- no scan, no claim, no pick, no pause upkeep (which
                 # touches the drive too). Claims and local files stay as they
@@ -5815,6 +5820,13 @@ class DLCOrchestrator(BaseOrchestrator):
         # machine moves it.
         if self._set_aside_if_recording_issue(collage_filename, collage_data):
             return True
+
+        # A recording of the wrong frame size would be cut in the wrong places:
+        # not cut, not moved (watcher/recording_size.py).
+        from mousereach.watcher import recording_size
+        held = recording_size.intake_check(self, collage_filename, collage_data)
+        if held is not None:
+            return held
 
         # A collage whose children are ALL finished or held needs no crop.
         # Asked before cropping because the children's ids follow from the
