@@ -20,9 +20,21 @@ after each test any record fails that test and names the path, so code that
 swallows the error still fails. A record made outside a test (while modules are
 collected) fails the whole run. What the guard covers and how to supply roots,
 for a person who does not read code: docs/TEST_GUARD.md.
+
+The guard refuses writes; it cannot stop a test from READING the lab's folders
+or this machine's settings, which made results depend on the machine and on
+what was in the pipeline that day. So once the real roots are collected, the
+run is pointed at empty scratch settings (_isolate_from_this_machine).
+
+The run also stops at once when the mousereach it imported is not this
+repository's own src (pytest_configure): otherwise a clone's tests pass or
+fail on whatever copy happens to be installed.
 """
+import json
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -35,12 +47,72 @@ import real_root_guard  # noqa: E402
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 GUARD = real_root_guard.install(repo_root=_REPO_ROOT)
 
+
+def _isolate_from_this_machine():
+    """Point this run, and every program a test starts, at scratch settings:
+    home folders moved, the tools' variables removed, and a config.json whose
+    folders are empty scratch folders (configured, so code that needs a
+    pipeline folder still finds one). After the guard is installed, so the real
+    roots are already known and stay refused."""
+    home = Path(tempfile.mkdtemp(prefix="mousereach-tests-"))
+    roots = {key: home / key for key in ("processing_root", "nas_root", "nas_drive")}
+    for folder in list(roots.values()) + [home / ".mousereach", home / "AppData" / "Local",
+                                          home / "AppData" / "Roaming"]:
+        folder.mkdir(parents=True)
+    (home / ".mousereach" / "config.json").write_text(
+        json.dumps({key: str(folder) for key, folder in roots.items()}), encoding="utf-8")
+    for name in list(os.environ):
+        upper = name.upper()
+        if upper.startswith(("MOUSEREACH_", "MOUSEDB_", "MOUSEBRAIN_")) or upper == "CONNECTOME_ROOT":
+            del os.environ[name]
+    os.environ.update(USERPROFILE=str(home), HOME=str(home),
+                      APPDATA=str(home / "AppData" / "Roaming"),
+                      LOCALAPPDATA=str(home / "AppData" / "Local"))
+    # The guard has already imported the settings module, with the real ones.
+    if "mousereach.config" in sys.modules:
+        import importlib
+        importlib.reload(sys.modules["mousereach.config"])
+    return home
+
+
+_SCRATCH_HOME = _isolate_from_this_machine()
+
+# Qt's offscreen platform ships no fonts, so text measures wrong and the layout
+# tests fail there and nowhere else; the system's own fonts give it real ones.
+if os.name == "nt":
+    os.environ.setdefault("QT_QPA_FONTDIR",
+                          os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
+
 # Records made outside any test (module import, collection); reported at the end.
 _outside_tests = []
 _in_test = [False]
 
 
+def _require_own_source():
+    """Stop the run unless ``import mousereach`` gives this repository's src."""
+    own = _REPO_ROOT / "src" / "mousereach"
+    try:
+        import mousereach
+        found = Path(mousereach.__file__).resolve().parent
+    except ImportError:
+        found = None
+    if found is not None and own.is_dir() and os.path.samefile(found, own):
+        return
+    pytest.exit(
+        "these tests would check the wrong copy of MouseReach.\n"
+        "  imported: %s\n"
+        "  expected: %s\n"
+        "Set PYTHONPATH to %s and run again (not with python -I, which ignores it)."
+        % (found or "nothing (mousereach cannot be imported)", own, _REPO_ROOT / "src"),
+        returncode=4)
+
+
+def pytest_unconfigure(config):
+    shutil.rmtree(_SCRATCH_HOME, ignore_errors=True)
+
+
 def pytest_configure(config):
+    _require_own_source()
     # A --basetemp given on the command line is pytest's own temporary folder.
     basetemp = getattr(config.option, "basetemp", None)
     if basetemp:
