@@ -1,4 +1,5 @@
-"""How a segment decided by the checkers reads downstream: its own source, "checkers" -- never a person's, never the algorithms'.
+"""How checker answers read downstream. Files written the OLD way keep their own source, "checkers"; an answer saved now reads as a saved
+triage answer does, under the name "decided by the checkers" (the last test).
 
 What is pinned, per reader:
   * review/truth_resolver.py (the truth layering the feature extractor calls): ``outcome_source`` "checkers";
@@ -11,7 +12,7 @@ What is pinned, per reader:
   * the added steps' calls still read "algo" / "reach_assignment" (the two are told apart), and a person's answer or a reopened segment outranks
     the checkers.
 
-The files are written by the writer itself (checker_answers/apply.write_answers) on an invented video under tmp_path; no real folder or configuration.
+Old-way files are made by tests/checker_answers_support.write_old_way on an invented video under tmp_path; no real folder or configuration.
 """
 import json
 import pickle
