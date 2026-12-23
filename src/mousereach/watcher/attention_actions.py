@@ -127,6 +127,10 @@ def actions_for(item: dict, db=None) -> List[Action]:
     None and one exists on this computer)."""
     if item.get("kind") in ("left_for_a_person", "queue_folder_in_the_way"):
         return _folder_actions(item)
+    if item.get("kind") == "return_blocked":
+        return [("note:wait", "No button",
+                 "Nothing to press: do what the line above says; the watcher tries "
+                 "again by itself and the line then goes away.")]
     if item.get("kind") == "triage_ground_truth_not_counted":
         # Only a listing written by older code: ground truth
         # inside a triage bundle counts as its answers and the return scan

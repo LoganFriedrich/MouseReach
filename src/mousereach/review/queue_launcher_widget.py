@@ -273,8 +273,9 @@ Each tool opens in its own window and has its own ? guide.
         self._left_btn = QPushButton("Show and resolve...")
         self._left_btn.setToolTip(
             "Lists every folder in the queues that is not a video's live bundle but "
-            "holds a person's work with no copy anywhere else, and every route "
-            "refused because of a queue folder, with why and what you can do.")
+            "holds a person's work with no copy anywhere else, every route "
+            "refused because of a queue folder, and every finished video that "
+            "could not be taken back, with why and what you can do.")
         self._left_btn.clicked.connect(self._open_left_for_a_person)
         ll.addWidget(self._left_btn)
         root.addWidget(left)
@@ -375,7 +376,7 @@ Each tool opens in its own window and has its own ? guide.
             self._show_release_info(data.get("release"), data.get("release_error"))
             n_left = data["left"]
             self._left_count.setText(
-                f"{n_left} folder(s) or refused route(s) need a person" if n_left
+                f"{n_left} folder(s) or refused move(s) need a person" if n_left
                 else "Nothing left for a person.")
         if self._count_again:
             self._count_again = False
@@ -384,9 +385,10 @@ Each tool opens in its own window and has its own ? guide.
     @staticmethod
     def _left_items() -> list:
         """The rows of 'Folders left for a person': every leftover in the
-        queues (read from the folders, review_routing.leftover_folders) and
-        every route refused because of a queue folder that is not already
-        listed (from the machines' lists, watcher/attention.read_items)."""
+        queues (read from the folders, review_routing.leftover_folders), and
+        every route refused because of a queue folder or finished video that
+        could not be taken back, not already listed (from the machines' lists,
+        watcher/attention.read_items)."""
         items = []
         try:
             from mousereach.watcher.review_routing import leftover_folders
@@ -400,6 +402,7 @@ Each tool opens in its own window and has its own ? guide.
             seen = {i["folder"] for i in items}
             for i in (read_items(nas) if nas else []):
                 if (i.get("kind") in ("queue_folder_in_the_way",
+                                      "return_blocked",
                                       "triage_ground_truth_not_counted")
                         and i.get("folder") not in seen
                         and Path(str(i.get("folder") or "")).is_dir()):

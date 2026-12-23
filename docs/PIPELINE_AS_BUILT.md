@@ -5344,6 +5344,11 @@ queue never deletes or overwrites a person's file".
   return of that bundle goes through); an identical file or an older run's machine output is
   replaced. WHY: the move replaced it (a person's hand-set cuts were lost), and setting it aside in
   a hidden folder hid it from everyone. Tests: section (f) of `tests/test_review_return_safety.py`.
+  A return stopped because the video file is held open (WinError 32) is listed the same way, saying
+  a review window or another program has it, and `return_blocked` items are also rows of the Review
+  Queues tab's "Folders left for a person" (no button: closing that window is the action). WHY: it
+  was only logged, and the video waited unseen for as long as the window stayed open. Test:
+  `tests/test_blocked_return_is_shown.py`.
 - **Person's files.** `review_routing.is_person_file` / `is_machine_output` / `is_input_file`
   classify a video's files: machine outputs are `archive.supersede._ALGO_SUFFIXES` plus the queue
   records; anything else not an input, and a `_segments.json` with `boundary_source` 'human' (or
