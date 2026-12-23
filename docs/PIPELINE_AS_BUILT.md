@@ -6736,7 +6736,10 @@ and held such files on the recording PC.
   and judged on that length, never called unreadable for the missing header.
 * **Set aside.** An issue's reason file
   (`Processing/Review/_Problematic/<collage>.recording_issue.json`: reason,
-  measurements, flagged_by, flagged_at, original_path, sessions) is written
+  what_it_means, measurements, flagged_by, flagged_at, original_path,
+  sessions; `what_it_means` and the start of `says` are worded from
+  `measurements.case`, and a recording a person set aside that the check
+  passed reads `recording set aside`, not `recording failed`) is written
   FIRST, then the collage is moved beside it. A reason file whose collage is
   still in the intake is an interrupted move, finished by the next scan. A
   different file of the same name already in `_Problematic` stops the move

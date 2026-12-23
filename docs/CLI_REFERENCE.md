@@ -2719,9 +2719,12 @@ usage: mousereach-recording-issue [-h] [--reason REASON] [--by BY] [--check] [--
                                   [--undo-video VIDEO] [file]
 
 Set a multi-animal recording aside as a RECORDING ISSUE: a recording that
-failed (empty, a fraction of a second, unreadable). It is moved to
+failed (empty, a fraction of a second, unreadable) or that must not be cut for
+another reason (for example far too long). It is moved to
 Processing/Review/_Problematic with a reason file, never cut, never reviewed,
-never deleted, and every watcher stops trying to cut it.
+never deleted, and every watcher stops trying to cut it. The reason file holds
+your --reason and says what the automatic check found, or that it found nothing
+wrong.
 
 positional arguments:
   file             the recording's file name (in the intake
@@ -2737,6 +2740,9 @@ options:
   --undo-video VIDEO
                    put a single video that was set aside as unusable back
                    into its review queue
+
+Example: mousereach-recording-issue "<recording file name>" --reason "the
+camera was left running for hours"
 ```
 
 See docs/RECORDING_ISSUES.md.

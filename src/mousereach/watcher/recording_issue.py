@@ -48,7 +48,10 @@ the pipeline cannot process at all -- with a reason file beside it:
 
     <collage name>.recording_issue.json
 
-holding: the reason in plain words, the measurements, who or what flagged it
+holding: the reason in plain words, what it means (worded for the fault the
+automatic check found; a recording a person set aside for a fault the check
+does not look for, such as an over-long one, is not called failed), the
+measurements, who or what flagged it
 (the intake check on a named machine, or a person through
 ``mousereach-recording-issue``), when, where the file was, and the
 single-animal sessions the recording was meant to hold. The reason file is
@@ -106,6 +109,16 @@ DEFAULT_MIN_MINUTES = 5.0
 DEFAULT_MIN_FRAMES = 3000
 DEFAULT_MIN_KB_PER_SECOND = 5.0
 PROBE_TIMEOUT_S = 120
+
+# What the automatic check can find (measurements["case"]), as the reason
+# file's "what_it_means" words it.
+CASES = {
+    "unreadable": "the file cannot be read as a video",
+    "too_short": "it is shorter than the shortest recording accepted",
+    "too_few_frames": "it holds fewer frames than the fewest accepted",
+    "too_small": "the file is too small to hold a recording of its length",
+    "cannot_decode": "its start or its end cannot be decoded",
+}
 
 
 def _ascii(text) -> str:
@@ -346,6 +359,7 @@ def assess(path: Path, settings: Optional[CheckSettings] = None,
     if info.get("duration_from"):
         m["duration_from"] = info["duration_from"]
     if not info.get("readable"):
+        m["case"] = "unreadable"
         return Verdict("issue", _ascii(
             "recording issue: the file cannot be read as a video (%d bytes; %s) -- "
             "the recording failed" % (size, info.get("error") or "no video stream")), m)
@@ -356,11 +370,13 @@ def assess(path: Path, settings: Optional[CheckSettings] = None,
         short.append("%d frames" % frames)
     short.append(_fmt_seconds(duration))
     if duration < settings.min_seconds:
+        m["case"] = "too_short"
         return Verdict("issue", _ascii(
             "recording issue: %s -- the recording failed (shorter than the %g-minute "
             "minimum, setting recording_min_minutes)"
             % (", ".join(short), settings.min_seconds / 60.0)), m)
     if frames is not None and frames < settings.min_frames:
+        m["case"] = "too_few_frames"
         return Verdict("issue", _ascii(
             "recording issue: %s -- the recording failed (fewer than the %d-frame "
             "minimum, setting recording_min_frames)"
@@ -368,6 +384,7 @@ def assess(path: Path, settings: Optional[CheckSettings] = None,
     kbps = (size / 1000.0) / duration if duration > 0 else 0.0
     m["kb_per_second"] = round(kbps, 2)
     if kbps < settings.min_kb_per_second:
+        m["case"] = "too_small"
         return Verdict("issue", _ascii(
             "recording issue: only %d KB for %s (%.1f KB per second; the minimum is %g, "
             "setting recording_min_kb_per_second) -- the file is too small to hold the "
@@ -380,6 +397,7 @@ def assess(path: Path, settings: Optional[CheckSettings] = None,
             return Verdict("cannot_check", _ascii(str(e)), m)
         m["decodes_at_" + where] = ok
         if not ok:
+            m["case"] = "cannot_decode"
             return Verdict("issue", _ascii(
                 "recording issue: the %s of the recording cannot be decoded (%s) -- the "
                 "recording is broken" % (where, why)), m)
@@ -460,6 +478,26 @@ def _flagged_by_machine() -> str:
     return "intake check on %s" % socket.gethostname()
 
 
+def _wording(measurements: dict) -> Tuple[str, str]:
+    """(start of "says", start of "what_it_means") for a reason file. WHY: a
+    person also sets aside recordings the check passes (an over-long one, a
+    wrong set-up); those hold a recording, so they are not called failed."""
+    case = measurements.get("case")
+    if case in CASES:
+        return "recording failed", ("This recording failed: the automatic check found "
+                                    "that %s." % CASES[case])
+    # "automatic_check" is recorded only when a person ran the command.
+    check = measurements.get("automatic_check")
+    if check == "ok":
+        return "recording set aside", ("A person set this recording aside for the reason "
+                                       "above. The automatic check found nothing wrong "
+                                       "with the file.")
+    if check == "cannot_check":
+        return "recording set aside", ("A person set this recording aside for the reason "
+                                       "above. The automatic check could not run.")
+    return "recording failed", "This recording failed the automatic check."
+
+
 def set_aside(collage_path: Path, reason: str, flagged_by: str,
               measurements: Optional[dict] = None, nas_root=None) -> Path:
     """Write the reason file, then move the recording into _Problematic.
@@ -476,19 +514,20 @@ def set_aside(collage_path: Path, reason: str, flagged_by: str,
         raise FileExistsError(
             "a file named %s is already in %s; nothing was moved -- compare the two "
             "and keep the right one" % (collage_path.name, folder))
+    says, meaning = _wording(measurements or {})
     record = {
         "kind": KIND,
         "collage": collage_path.name,
         "reason": _ascii(reason),
-        "says": _ascii("recording failed: %s, %s" % (collage_path.name, reason)),
+        "says": _ascii("%s: %s, %s" % (says, collage_path.name, reason)),
         "measurements": measurements or {},
         "flagged_by": _ascii(flagged_by),
         "flagged_at": datetime.now().isoformat(timespec="seconds"),
         "original_path": str(collage_path),
         "sessions": expected_sessions(collage_path.name),
-        "what_it_means": ("This recording is not a usable recording, so it was never cut "
-                          "into single-animal videos and is not reviewed. Its sessions "
-                          "have hand scores (if they were scored) but no kinematics."),
+        "what_it_means": (meaning + " It was never cut into single-animal videos and is "
+                          "not reviewed. Its sessions have hand scores (if they were "
+                          "scored) but no kinematics."),
     }
     from mousereach.pipeline.fsutil import write_json_atomic
     write_json_atomic(reason_path(folder, collage_path.name), record, indent=1)
@@ -618,9 +657,14 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(
         prog="mousereach-recording-issue",
         description=("Set a multi-animal recording aside as a RECORDING ISSUE: a recording "
-                     "that failed (empty, a fraction of a second, unreadable). It is moved to "
-                     "Processing/Review/_Problematic with a reason file, never cut, never "
-                     "reviewed, never deleted, and every watcher stops trying to cut it."))
+                     "that failed (empty, a fraction of a second, unreadable) or that must "
+                     "not be cut for another reason (for example far too long). It is moved "
+                     "to Processing/Review/_Problematic with a reason file, never cut, never "
+                     "reviewed, never deleted, and every watcher stops trying to cut it. The "
+                     "reason file holds your --reason and says what the automatic check "
+                     "found, or that it found nothing wrong."),
+        epilog=("Example: mousereach-recording-issue \"<recording file name>\" "
+                "--reason \"the camera was left running for hours\""))
     p.add_argument("file", nargs="?", help="the recording's file name (in the intake "
                                             "Unanalyzed/Multi-Animal) or full path")
     p.add_argument("--reason", help="why, in plain words (required to set one aside)")
