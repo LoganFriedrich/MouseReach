@@ -145,7 +145,12 @@ def resegmented_since_entry(bundle: Path, stem: str) -> Tuple[bool, str]:
             # person's explicit accept or move (hand_cuts.BOUNDARY_CALLS_KEY). A save that left boundaries
             # unwalked does not let the video leave; the fixer lists it
             # again and carries the calls already made (carried_calls).
-            from .hand_cuts import uncalled_reason
+            from .hand_cuts import incomplete_reason, uncalled_reason
+            short = incomplete_reason(seg)
+            if short:
+                return False, ("not re-segmented: %s. Open it in the segmentation "
+                               "fixer and finish it; it leaves the queue after "
+                               "that." % short)
             left = uncalled_reason(seg)
             if left:
                 return False, ("not re-segmented: %s. Open it in the segmentation "

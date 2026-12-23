@@ -8,7 +8,7 @@ from qtpy.QtCore import Qt
 from qtpy.QtGui import QImage, QPixmap
 from qtpy.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
                             QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-                            QPushButton, QRadioButton, QVBoxLayout, QWidget)
+                            QPushButton, QRadioButton, QScrollArea, QVBoxLayout, QWidget)
 
 from . import filming_problem as fp
 
@@ -21,6 +21,9 @@ ALL_THERE_IS_TIP = ("The video is shorter than 20 segments. Say which segments t
                     "(1-8, or 2-9 when it starts at segment 2), and it is saved.")
 BUTTON_STYLE = "background: #8a5a00; color: white; font-weight: bold;"
 NOTE_ONLY = "note"
+# What ask_all_there_is returns for "keep these cuts, I will finish later".
+UNFINISHED = "unfinished"
+UNFINISHED_TEXT = "Save as unfinished, finish later"
 
 
 class RecordingPictures(QWidget):
@@ -95,7 +98,15 @@ class ProblemDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Problem with %s" % stem)
         self._cuts, self._by, self.answer, self.cleared = list(cuts), by, None, False
-        box = QVBoxLayout(self)
+        # Everything but OK/Cancel sits in a scroll area: with the pictures the
+        # window is bigger than some screens.
+        outer = QVBoxLayout(self)
+        self.scroll, self.body = QScrollArea(), QWidget()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QScrollArea.NoFrame)
+        self.scroll.setWidget(self.body)
+        outer.addWidget(self.scroll, 1)
+        box = QVBoxLayout(self.body)
         title = QLabel("What is wrong with this video?")
         title.setStyleSheet("font-weight: bold; font-size: 14px;")
         box.addWidget(title)
@@ -127,6 +138,8 @@ class ProblemDialog(QDialog):
         if self.pictures is not None:
             self.pictures.setVisible(False)
             box.addWidget(self.pictures)
+        else:
+            box.addWidget(QLabel("No other video of this recording is in a review queue."))
         self.says = QLabel("")
         self.says.setWordWrap(True)
         self.says.setMinimumHeight(48)
@@ -138,7 +151,7 @@ class ProblemDialog(QDialog):
         if current and not current.get("from_video"):
             clear = buttons.addButton("Remove this answer", QDialogButtonBox.ResetRole)
             clear.clicked.connect(self._clear)
-        box.addWidget(buttons)
+        outer.addWidget(buttons)
         if current and current.get("kind") in self._rows:
             radio, _, field = self._rows[current["kind"]]
             if field is not None:
@@ -146,6 +159,29 @@ class ProblemDialog(QDialog):
             self.note.setPlainText(str(current.get("note") or ""))
             radio.setChecked(True)
         self._refresh()
+
+    def _screen_area(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        return screen.availableGeometry()
+
+    def fit_screen(self):
+        """Size the window to what it holds, never past the screen, and move it
+        back onto the screen (it grows from its corner when the pictures open)."""
+        area = self._screen_area()
+        self.body.layout().activate()
+        want = self.body.sizeHint()
+        extra = self.height() - self.scroll.height() if self.isVisible() else 90
+        # 40 px: the window's own title bar and frame.
+        w = min(want.width() + 30, area.width() - 20)
+        h = min(want.height() + max(extra, 60) + 4, area.height() - 40)
+        self.resize(w, h)
+        x = max(area.left(), min(self.x(), area.right() - w - 8))
+        y = max(area.top(), min(self.y(), area.bottom() - h - 36))
+        self.move(x, y)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.fit_screen()
 
     def _clear(self):
         self.cleared = True
@@ -165,7 +201,7 @@ class ProblemDialog(QDialog):
             self._ticked_for = kind
             self.pictures.tick(kind not in (None, NOTE_ONLY, fp.UNUSABLE))
             self.pictures.setVisible(kind not in (None, NOTE_ONLY))
-            self.adjustSize()
+            self.fit_screen()
         self.answer = None
         try:
             if kind is None:
@@ -253,9 +289,18 @@ class AllThereIsDialog(QDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("No, go back and add more")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        self.unfinished = False
+        self.later = buttons.addButton(UNFINISHED_TEXT, QDialogButtonBox.ActionRole)
+        self.later.setToolTip("There are more segments to cut. Keeps what you have; the video "
+                              "stays in the queue and nothing is released.")
+        self.later.clicked.connect(self._later)
         box.addWidget(buttons)
         self.field.textChanged.connect(self._refresh)
         self._refresh()
+
+    def _later(self):
+        self.unfinished = True
+        self.accept()
 
     @staticmethod
     def _first_guess(m: int, suggested: Optional[dict]) -> str:
@@ -292,9 +337,11 @@ class AllThereIsDialog(QDialog):
 
 
 def ask_all_there_is(parent, cuts, n_frames, by, suggested=None) -> Optional[dict]:
-    """The answer to save with the cuts, or None to go back."""
+    """The answer to save with the cuts, UNFINISHED, or None to go back."""
     d = AllThereIsDialog(parent, cuts, n_frames, by, suggested)
-    return d.answer if d.exec_() == QDialog.Accepted else None
+    if d.exec_() != QDialog.Accepted:
+        return None
+    return UNFINISHED if d.unfinished else d.answer
 
 
 def told(result) -> str:

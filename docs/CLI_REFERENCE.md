@@ -805,6 +805,115 @@ options:
               (every segment answered). Without this flag, list only.
 ```
 
+## Save review work for many videos from a table
+
+### `mousereach-save-from-table`
+
+```
+usage: mousereach-save-from-table cuts [-h] --answered-by LABEL
+                                       [--video VIDEO [VIDEO ...]] [--dry-run]
+                                       [--replace-own] [--queue-dir QUEUE_DIR]
+                                       table
+
+Save segment cuts for many videos from a table, as the segmentation fixer
+(mousereach-fix-segmentation) saves them one video at a time.
+
+TABLE (CSV; in Excel use Save As "CSV"), one row per boundary:
+    video,boundary,frame
+    20250101_ABC0101_P1,1,212
+    20250101_ABC0101_P1,2,2015
+    ...  (boundaries 1 to 21 for each video)
+or one row per video:  video,frame1,frame2,...,frame21
+A boundary is the frame where the wall is on the slit middle.
+
+A video is refused, with the reason, and the others are still saved, when:
+it is not in the re-segmentation queue; it does not have 21 boundaries; the
+frames are not in increasing order, are (almost) doubled or lie outside the
+video; a person has saved its cuts since it was sent there; it moves a
+boundary a person has already answered; a review window has it open; or it has
+a filming problem (use the fixer for that).
+
+SAVING CHANGES, for each video, exactly what the fixer changes: the segments
+file is replaced (the old one is archived), reaches, outcomes, assignments and
+features computed from the old cuts are archived and removed, and the video is
+released from the queue when it was sent there for its cuts. People's review
+answers are kept. Videos not named, and refused videos, are left alone.
+
+example:
+    mousereach-save-from-table cuts cuts.csv --answered-by "my name" --dry-run
+    mousereach-save-from-table cuts cuts.csv --answered-by "my name"
+
+positional arguments:
+  table                 the CSV table (see above)
+
+options:
+  -h, --help            show this help message and exit
+  --answered-by LABEL   who these answers are from; stored with them
+                        (required)
+  --video VIDEO [VIDEO ...]
+                        only these videos of the table (default: every video
+                        in it)
+  --dry-run             check and print per video and segment what would be
+                        saved; write nothing
+  --replace-own         also replace cuts or boundary answers that were saved
+                        under this same --answered-by label, on a video still
+                        waiting in the queue. Another person's are never
+                        replaced.
+  --queue-dir QUEUE_DIR
+                        the queue folder (default: the re-segmentation queue)
+```
+
+```
+usage: mousereach-save-from-table triage [-h] --answered-by LABEL
+                                         [--video VIDEO [VIDEO ...]]
+                                         [--dry-run] [--replace-own]
+                                         [--queue-dir QUEUE_DIR]
+                                         table
+
+Save triage answers for many videos from a table, as the triage window
+(mousereach-review-tool) saves them one video at a time.
+
+TABLE (CSV; in Excel use Save As "CSV"), one row per segment:
+    video,segment,outcome,reach_start,reach_end,notes,segment_start,segment_end
+    20250101_ABC0101_P1,3,retrieved,5012,5030,,,
+    20250101_ABC0101_P1,4,untouched,,,,,
+outcome: untouched, displaced_sa, displaced_outside, retrieved or abnormal.
+reach_start, reach_end: first and last frame of ONE detected reach of the
+segment; empty for untouched. notes, segment_start, segment_end may be left
+out; the last two refuse the answer if the segment's frames have changed.
+
+A segment is refused, with the reason, when a person has already answered or
+marked it, it is not open in triage, or its frames or reach do not fit the
+video's files. A video is refused when it is not in the triage queue, waits for
+re-segmentation, or a review window has it open. Everything else is still saved.
+Ranges of an abnormal event cannot be given here (use the window).
+
+SAVING CHANGES exactly what the triage window changes: the video's review file,
+its lasting copy and the review index. Nothing else is moved or removed.
+
+example:
+    mousereach-save-from-table triage answers.csv --answered-by "my name" --dry-run
+    mousereach-save-from-table triage answers.csv --answered-by "my name"
+
+positional arguments:
+  table                 the CSV table (see above)
+
+options:
+  -h, --help            show this help message and exit
+  --answered-by LABEL   who these answers are from; stored with them
+                        (required)
+  --video VIDEO [VIDEO ...]
+                        only these videos of the table (default: every video
+                        in it)
+  --dry-run             check and print per video and segment what would be
+                        saved; write nothing
+  --replace-own         also replace answers saved earlier under this same
+                        --answered-by label. Another person's are never
+                        replaced.
+  --queue-dir QUEUE_DIR
+                        the queue folder (default: the triage queue)
+```
+
 ## Pipeline census: total workload, per-stage breakdown, pace and ETA (headless JSON)
 
 ### `mousereach-census`

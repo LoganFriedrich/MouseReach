@@ -618,7 +618,11 @@ The notes box travels with the video.
         self._escalate_btn.clicked.connect(self._escalate_to_deep_review)
         self._escalate_btn.setVisible(not self._deep_review)
         self._escalate_btn.setEnabled(False)
-        footer_row2.addWidget(self._escalate_btn)
+        # Its own row: beside the two buttons above it, its text was cut off
+        # on a small screen.
+        footer_row3 = QHBoxLayout()
+        footer_outer.addLayout(footer_row3)
+        footer_row3.addWidget(self._escalate_btn)
 
         # Deep-review only: mark this video cleared so the watcher re-injects it.
         self._clear_deep_btn = QPushButton("Clear -> re-enter pipeline")
@@ -2309,8 +2313,6 @@ The notes box travels with the video.
 
         summary = QLabel("Ignore windows: (none)")
         summary.setWordWrap(True)
-        layout.addWidget(summary)
-
         ranges: List[Dict[str, Any]] = []
 
         def _refresh():
@@ -2351,11 +2353,17 @@ The notes box travels with the video.
         btn_row.addWidget(clear_btn)
         btn_row.addStretch()
         layout.addLayout(btn_row)
+        # Under the button that fills it, so a press is seen to do something.
+        layout.addWidget(summary)
 
         def _add():
             s, e = int(start_spin.value()), int(end_spin.value())
             if e < s:
                 s, e = e, s
+            if any(r["start_frame"] == s and r["end_frame"] == e for r in ranges):
+                summary.setText("Already added: %d-%d. Change Start or End to add another."
+                                % (s, e))
+                return
             ranges.append({"start_frame": s, "end_frame": e, "reason": ""})
             _refresh()
 

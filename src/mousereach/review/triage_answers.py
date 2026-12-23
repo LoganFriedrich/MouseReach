@@ -20,6 +20,8 @@ call them:
 - the check before saving an answer both the algorithm and the tray sheet
   contradict (double_check, keep_answer);
 - the save itself (write_review);
+- all of the above for answers that come from no window, one video's chosen
+  pellets at once (save_answers);
 - which video of the queue is handed to a person next (pick_by_priority,
   bundle_needs_review, triage_bundle_eligible).
 
@@ -1201,7 +1203,8 @@ def write_review(video_stem: str, review_dir: Path, algo_dir: Path,
                  segment_list, review_records, unmatched_answers=None,
                  segments_data=None, video_path: Optional[Path] = None,
                  in_queue_bundle: bool = True,
-                 problems: Optional[List[str]] = None) -> SavedReview:
+                 problems: Optional[List[str]] = None,
+                 reviewer: Optional[str] = None) -> SavedReview:
     """Save a video's review: every segment's record in order (a "not
     reviewed" placeholder for a segment with no record), the review file
     beside ``review_dir`` and its durable copy (save_causal_review), then the
@@ -1211,6 +1214,9 @@ def write_review(video_stem: str, review_dir: Path, algo_dir: Path,
     never recreated -- if it left the queue while open, the save keeps the
     answers in the lasting copy and raises ReviewFolderGone instead of making
     the folder again as a one-file leftover.
+
+    ``reviewer``: the name on the answers given in this save; default the
+    person logged in. Answers kept from earlier saves keep their own.
 
     A durable-copy failure does not stop the save (refusing would lose the
     answers outright); it is appended to ``problems`` (also returned) for the
@@ -1241,7 +1247,7 @@ def write_review(video_stem: str, review_dir: Path, algo_dir: Path,
             ))
 
     provenance = io.collect_provenance(Path(algo_dir), video_stem)
-    reviewer = io._get_username()
+    reviewer = reviewer or io._get_username()
     timestamp = io._get_timestamp()
     problems = [] if problems is None else problems
     out_path = io.save_causal_review(
@@ -1276,6 +1282,351 @@ def write_review(video_stem: str, review_dir: Path, algo_dir: Path,
         logger.warning("%s: corpus index not updated: %s", video_stem, e)
         index_error = str(e)
     return SavedReview(out_path, segments, reviewer, timestamp, problems, index_error)
+
+
+# ---------------------------------------------------------------------------
+# Answers given without a window: the same save, one video's chosen pellets
+# ---------------------------------------------------------------------------
+#
+# WHY HERE: what the checkers decided counts exactly as a person's triage
+# answer does, so it is written by the functions above, the ones the windows
+# call -- the same pellet list, record, review file, lasting copy, index entry
+# and reach calls. Only the name on the answer differs.
+
+# The name on an answer the checkers decided, used exactly. An answer under
+# this name may be replaced by a later one; an answer under any other name is
+# a person's and is never written over.
+CHECKER_LABEL = "decided by the checkers"
+
+# Why a pellet's answer is not saved: short fixed words reports count by (the
+# sentence saved beside them says which pellet and what was found).
+WHY_FRAMES = "its frames are not exactly a pellet of the video's files"
+WHY_REACH = "the named reach is not exactly one detected reach of the segment"
+WHY_TWO_ANSWERS = "two different answers were given for it"
+WHY_PERSON = "a person answered or marked it"
+WHY_RECHECK = "a person's \"are you sure?\" on it is still open"
+WHY_SHORT = "the segment is too short to be a presentation"
+WHY_CUTS = "the video's cuts are in doubt"
+WHY_NOT_OPEN = "the segment is no longer open"
+WHY_ANSWER = "the answer cannot count for the segment"
+
+_PERSON_MARKS = ("human_verified", "human_corrected", "triage_cleared")
+
+
+class _CouldNotSave(Exception):
+    """Nothing can be judged for the video; nothing is written."""
+
+
+def _claim_holder(folder: Path, video_stem: str) -> Optional[str]:
+    """Who has the video open in a review window (its own folder or a queue
+    bundle of it), None when nobody."""
+    from . import review_claims
+    places = [folder] if folder.name == video_stem else []
+    try:
+        from mousereach.config import Paths
+        for q in (getattr(Paths, "TRIAGE_REVIEW", None), getattr(Paths, "DEEP_REVIEW", None)):
+            if q and (Path(q) / video_stem) not in places:
+                places.append(Path(q) / video_stem)
+    except Exception:
+        pass
+    for bundle in places:
+        held = review_claims.holder(bundle)
+        if held:
+            return held
+    return None
+
+
+def persons_words(folder: Path, video_stem: str, spans,
+                  replaceable=(CHECKER_LABEL,)) -> Tuple[Dict[int, str], set]:
+    """({segment number: what a person left on its frames}, {segment numbers
+    with an open "are you sure?"}) from EVERY copy of the video's review.
+    ``spans``: {segment number: (first, last frame)}. A record counts for each
+    pellet its frames touch; one without frames for the pellet it numbers. An
+    answer under a name in ``replaceable`` (CHECKER_LABEL unless the caller
+    says otherwise) is not counted. Raises when a copy cannot be read."""
+    from .causal_review_io import (_span_of, is_answered, note_only,
+                                   open_recheck, review_copies, review_dirs,
+                                   segment_reviewer)
+    copies = review_copies(video_stem, review_dirs(video_stem, folder), strict=True)
+    said: Dict[int, str] = {}
+    asked = set()
+    for doc in copies:
+        if not isinstance(doc, dict):
+            continue
+        for rec in list(doc.get("segments") or []) + list(doc.get("unmatched_answers") or []):
+            if not isinstance(rec, dict) or (rec.get("answers") or {}).get("is_boundary"):
+                continue
+            recheck = open_recheck(rec)
+            if recheck:
+                what = "an open \"are you sure?\""
+            elif note_only(rec):
+                what = "a person's note"
+            elif (is_answered(rec) and isinstance(rec.get("human"), dict)
+                    and segment_reviewer(rec, doc)[0] not in replaceable):
+                what = "a person's answer"
+            else:
+                continue
+            span = _span_of(rec)
+            if span is None:
+                hit = {int(rec["segment_num"])} if isinstance(rec.get("segment_num"), int) else set()
+            else:
+                hit = {n for n, (a, b) in spans.items() if a <= span[1] and span[0] <= b}
+            for n in hit:
+                if recheck:
+                    asked.add(n)
+                said.setdefault(n, "%s on frames %s" % (
+                    what, ("%d-%d" % span) if span else "of pellet %s" % rec.get("segment_num")))
+    return said, asked
+
+
+def _wanted_reach(answer) -> Optional[Tuple[int, int]]:
+    r = answer.get("reach")
+    return None if not r else (int(r[0]), int(r[1]))
+
+
+def save_answers(video_stem: str, folder, answers, *, answerer: str,
+                 dry_run: bool = False, algo: Optional[Dict[str, Any]] = None,
+                 video_path: Optional[Path] = None,
+                 replace_own: bool = False) -> Dict[str, Any]:
+    """Save triage answers for chosen pellets of ONE video, by the triage
+    window's own save, under the name ``answerer``.
+
+    ``folder``: where the video's segments, reaches, outcomes and assignments
+    files are (its queue bundle, the processing folder or its filed folder);
+    the review file is written there, its lasting copy and the index entries
+    as a window writes them.
+
+    ``answers``: one dict per pellet::
+
+        {"segment_num": 2,            # and/or "frames": (first, last)
+         "outcome": "retrieved",      # one of OUTCOME_CHOICES
+         "reach": (2000, 2015),       # first, last frame of ONE detected reach
+                                      # of the pellet; None for untouched
+         "notes": ""}                 # optional
+
+    Each pellet is saved or set aside by itself. Set aside: its frames or
+    reach do not fit the files; a person's answer, note, mark, ground truth or
+    open "are you sure?" is on it; the video's cuts are in doubt; it is not
+    open and holds no earlier answer of the checkers; or the window would not
+    record the answer. An earlier answer under CHECKER_LABEL is replaced; with
+    ``replace_own`` so is an earlier answer under ``answerer`` itself. The same
+    answer again changes nothing.
+
+    ``dry_run``: judge everything, write nothing. ``algo``: the four algorithm
+    documents (load_algo_files) to judge against instead of those in
+    ``folder``.
+
+    Returns ``{"video", "could_not_run": cause or None, "saved": [{segment_num,
+    outcome, reach, frames, record}], "unchanged": [the same, without record],
+    "set_aside": [{segment_num, frames, why, reason}], "path": the review file
+    or None, "problems": [sentences], "index_error"}``. With ``dry_run``
+    "saved" lists what would be saved. Never raises for a video it cannot
+    judge: "could_not_run" says why, and nothing was written."""
+    out: Dict[str, Any] = {"video": video_stem, "could_not_run": None, "saved": [],
+                           "unchanged": [], "set_aside": [], "path": None,
+                           "problems": [], "index_error": None}
+    if not str(answerer or "").strip():
+        raise ValueError("save_answers needs the name to put on the answers")
+    try:
+        _save_answers(out, video_stem, Path(folder), list(answers or []),
+                      str(answerer).strip(), dry_run, algo, video_path, replace_own)
+    except Exception as err:
+        logger.warning("%s: answers not saved: %s", video_stem, err,
+                       exc_info=not isinstance(err, _CouldNotSave))
+        out["could_not_run"] = str(err)
+        out["saved"] = []
+    return out
+
+
+def _bundle_video(folder: Path, video_stem: str):
+    """(manifest or None, the video file or None) as the windows open it."""
+    from .bundle_media import resolve_bundle_video
+    from .causal_review_io import bundle_manifest_path
+    manifest = None
+    try:
+        p = bundle_manifest_path(folder, video_stem)
+        if p.is_file():
+            manifest = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        manifest = None
+    try:
+        video = resolve_bundle_video(manifest, folder) if manifest else None
+    except Exception:
+        video = None
+    if video is None and (folder / ("%s.mp4" % video_stem)).is_file():
+        video = folder / ("%s.mp4" % video_stem)
+    return manifest, (Path(video) if video else None)
+
+
+def _save_answers(out, video_stem, folder, answers, answerer, dry_run, algo,
+                  video_path, replace_own=False) -> None:
+    from . import causal_review_io as io
+    from .triage_status import held_for_segmentation, triage_status
+    if not folder.is_dir():
+        raise _CouldNotSave("its folder %s is not there" % folder)
+    if algo is None:
+        algo = load_algo_files(folder, video_stem)
+    for key in ("segments", "reaches", "outcomes", "assignments"):
+        if not algo.get(key):
+            raise _CouldNotSave("its %s file is missing or empty" % key)
+    held = _claim_holder(folder, video_stem)
+    if held:
+        raise _CouldNotSave("it is open in a review window (%s)" % held)
+    segment_list, other_cuts = build_segment_list(
+        algo["segments"], algo["reaches"], algo["outcomes"], algo["assignments"])
+    spans = {s["segment_num"]: (s["start_frame"], s["end_frame"]) for s in segment_list}
+    by_num = {s["segment_num"]: s for s in segment_list}
+    manifest, found = _bundle_video(folder, video_stem)
+    video_path = Path(video_path) if video_path else found
+
+    def _aside(answer, n, why, reason):
+        out["set_aside"].append({"segment_num": n, "frames": answer.get("frames"),
+                                 "why": why, "reason": reason})
+
+    # one pellet per answer, one answer per pellet
+    by_pellet: Dict[int, List[dict]] = {}
+    for a in answers:
+        n = a.get("segment_num")
+        frames = a.get("frames")
+        if frames is not None:
+            hits = [k for k, sp in spans.items() if sp == (int(frames[0]), int(frames[1]))]
+            if len(hits) != 1 or (n is not None and int(n) != hits[0]):
+                _aside(a, n, WHY_FRAMES, "no pellet of the video's files runs from frame %s to %s "
+                                         "(its cuts are not the ones the answer was given on)"
+                       % (frames[0], frames[1]))
+                continue
+            n = hits[0]
+        if n is None or int(n) not in by_num:
+            _aside(a, n, WHY_FRAMES, "the video's files have no segment %s" % n)
+            continue
+        by_pellet.setdefault(int(n), []).append(a)
+
+    st_problems: list = []
+    st = triage_status(folder, video_stem, problems=st_problems)
+    if st_problems:
+        raise _CouldNotSave("an input of its triage status could not be read (%s)"
+                            % "; ".join(str(p) for p in st_problems))
+    cuts_in_doubt = None
+    if other_cuts:
+        cuts_in_doubt = str(other_cuts)
+    elif held_for_segmentation(folder, video_stem, st):
+        cuts_in_doubt = "its segmentation failed and waits for a person"
+    elif getattr(st, "seg_pending_reseg", False):
+        cuts_in_doubt = "a person said a segment is another pellet, so it waits for re-segmentation"
+    elif getattr(st, "reach_outside", None):
+        cuts_in_doubt = "a person's answer names a reach outside its pellet on these cuts"
+
+    replaceable = {CHECKER_LABEL} | ({answerer} if replace_own else set())
+    said, asked = persons_words(folder, video_stem, spans, replaceable)
+    candidates = [folder]
+    if video_path and video_path.parent not in candidates:
+        candidates.append(video_path.parent)
+    restored = restore_saved_review(video_stem, candidates, segment_list, algo["segments"])
+    records = dict(restored.records)
+    gt_done = ground_truth_answered(video_stem, candidates, restored.current, restored.human)
+
+    dlc_df = None
+    pose_read = False
+    new: List[Dict[str, Any]] = []
+    for n in sorted(by_pellet):
+        given = by_pellet[n]
+        a = given[0]
+        seg = by_num[n]
+        calls = {(x.get("outcome"), _wanted_reach(x)) for x in given}
+        if len(calls) > 1:
+            _aside(a, n, WHY_TWO_ANSWERS, "segment %d was given different answers" % n)
+            continue
+        outcome, want = a.get("outcome"), _wanted_reach(a)
+        entry = {"segment_num": n, "outcome": outcome, "reach": list(want) if want else None,
+                 "frames": list(spans[n])}
+        algo_seg = next((s for s in algo["outcomes"].get("segments") or []
+                         if s.get("segment_num") == n), {})
+        marked = {k for k in _PERSON_MARKS if algo_seg.get(k)}
+        marked |= {k for r in algo["assignments"].get("reaches") or []
+                   if r.get("segment_num") == n for k in _PERSON_MARKS if r.get(k)}
+        earlier = records.get(n)
+        ours = bool(io.is_answered(earlier) and earlier.get("reviewer") in replaceable)
+        if cuts_in_doubt:
+            _aside(a, n, WHY_CUTS, cuts_in_doubt)
+            continue
+        if n in asked:
+            _aside(a, n, WHY_RECHECK, "a person asked \"are you sure?\" about it and nobody has answered that yet")
+            continue
+        if marked:
+            _aside(a, n, WHY_PERSON, "a person's check is saved on it in the files (%s)" % ", ".join(sorted(marked)))
+            continue
+        if n in said:
+            _aside(a, n, WHY_PERSON, "the video's review holds %s" % said[n])
+            continue
+        if n in gt_done:
+            _aside(a, n, WHY_PERSON, "ground truth answers it")
+            continue
+        if outcome not in OUTCOME_CHOICES:
+            _aside(a, n, WHY_ANSWER, "\"%s\" is not an outcome" % outcome)
+            continue
+        if (outcome in OUTCOMES_WITHOUT_A_REACH) != (want is None):
+            _aside(a, n, WHY_REACH, "a %s pellet %s" % (
+                outcome, "has no causal reach and one was named" if want else "needs a causal reach and none was named"))
+            continue
+        pick = None
+        if want is not None:
+            hits = [r for r in seg.get("all_reaches") or [] if (r["start"], r["end"]) == want]
+            if len(hits) != 1:
+                _aside(a, n, WHY_REACH, "the reach named (frames %d-%d) is not exactly one detected reach of segment %d (found %d)"
+                       % (want[0], want[1], n, len(hits)))
+                continue
+            pick = dict(hits[0])
+        if ours:
+            human = earlier.get("human") or {}
+            cr = human.get("causal_reach")
+            if human.get("outcome") == outcome and (
+                    (cr["start"], cr["end"]) if cr else None) == want:
+                out["unchanged"].append(entry)
+                continue
+        elif n in (getattr(st, "too_short", None) or {}):
+            _aside(a, n, WHY_SHORT, "segment %d is too short to be a pellet presentation" % n)
+            continue
+        elif not is_triaged(seg):
+            _aside(a, n, WHY_NOT_OPEN, "segment %d is not open: the pipeline has decided it" % n)
+            continue
+
+        if not pose_read:
+            pose_read = True
+            dlc_df = read_pose(pose_candidates(
+                video_path or folder / ("%s.mp4" % video_stem), video_stem, manifest, folder))
+        cand_ids = candidate_reach_ids(seg, dlc_df)
+        kind, cands = segment_triage(seg, cand_ids)
+        pinned = cands[0] if (kind == "outcome_uncertain" and cands) else None
+        named = pick if pick is not None else pinned
+        rec = triage_record(
+            seg, kind, outcome_text=outcome, reach_pick=pick, pinned_reach=pinned,
+            abnormal_ranges=[], notes=a.get("notes") or "",
+            bounds=None if named is None else {"start": named["start"], "end": named["end"]})
+        problem, _recorded = answer_check(rec, restored.human)
+        if problem:
+            _aside(a, n, WHY_ANSWER, problem)
+            continue
+        # The window asks once more about an answer the algorithm and the tray
+        # sheet both contradict; an answer given here is already the decision.
+        question = double_check(rec, records, algo["outcomes"], video_stem)
+        if question is not None:
+            keep_answer(rec, question)
+        records[n] = rec
+        new.append(dict(entry, record=rec))
+
+    out["saved"] = new
+    if dry_run or not new:
+        return
+    problems: List[str] = []
+    saved = write_review(
+        video_stem=video_stem, review_dir=folder, algo_dir=folder,
+        segment_list=segment_list, review_records=records,
+        unmatched_answers=restored.unmatched, segments_data=algo["segments"],
+        video_path=video_path, in_queue_bundle=True, problems=problems,
+        reviewer=answerer)
+    out["path"] = str(saved.path)
+    out["problems"] = list(saved.problems)
+    out["index_error"] = saved.index_error
 
 
 # ---------------------------------------------------------------------------
