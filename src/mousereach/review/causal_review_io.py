@@ -1916,9 +1916,24 @@ def answered_segments(review_doc, current_segments=None,
     Without ``current_segments`` this falls back to numbers, the
     only handle a video without a segmentation file has.
     """
+    return set(applied_answers(review_doc, current_segments,
+                               human_segmentation=human_segmentation))
+
+
+def applied_answers(review_doc, current_segments=None,
+                    human_segmentation: bool = False) -> Dict[int, Dict[str, Any]]:
+    """``{current segment number: the answered record applied to it}``: what
+    answered_segments counts, with the records (index_review_by_segment).
+
+    THE test of "a person's answer is on this pellet" for anything that
+    writes an answer (triage_answers.persons_words). WHY one test: a writer
+    that looked for any answer whose frames touch the pellet refused a pellet
+    whose only answer a re-cut had set aside -- an answer applied nowhere, its
+    pellet asked again. The pellet was open and could not be written: void and
+    binding at once. An answer binds exactly where it is applied."""
     mapping, _ = index_review_by_segment(review_doc, current_segments,
                                          human_segmentation=human_segmentation)
-    return {int(sn) for sn, rec in mapping.items() if is_answered(rec)}
+    return {int(sn): rec for sn, rec in mapping.items() if is_answered(rec)}
 
 
 def index_review_by_segment(review_doc, current_segments=None,
