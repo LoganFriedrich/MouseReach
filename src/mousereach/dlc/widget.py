@@ -19,6 +19,7 @@ Install as plugin:
 from pathlib import Path
 from typing import Optional
 import threading
+from mousereach.ui.idle_guard import BusyThread
 import subprocess
 import sys
 
@@ -423,7 +424,8 @@ deeplabcut.launch_dlc()
         self.progress_bar.setValue(0)
         self.status_label.setText("Processing...")
 
-        self.worker_thread = threading.Thread(target=self._analysis_worker)
+        self.worker_thread = BusyThread(target=self._analysis_worker,
+                                        reason="running DLC on videos")
         self.worker_thread.start()
 
     def _analysis_worker(self):
@@ -537,7 +539,8 @@ def main():
     print("Run DLC (DeepLabCut) on videos.")
     print()
 
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("DLC Processing")
 
 
 if __name__ == "__main__":

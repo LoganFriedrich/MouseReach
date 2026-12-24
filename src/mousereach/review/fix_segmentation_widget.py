@@ -64,6 +64,7 @@ from .hand_cuts import (invalidate_stale_downstream, mark_as_hand_cuts,  # noqa:
                         is_released, suggest_to_recording, login_name)
 
 
+from mousereach.ui.idle_guard import busy_during
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
@@ -270,6 +271,8 @@ class FixSegmentationWidget(QWidget):
         self._video_ok: bool = False       # a video is loaded in the viewer
         self._adding: bool = False         # the panel asks to add, not to answer
         self._gw_frame: Optional[int] = None   # the cut the question shows
+        self._lazy = None                  # the video on screen (holds its file)
+        self._as_opened = None             # _work() when the video was opened
 
         from qtpy.QtCore import QTimer
         self.is_playing = False
@@ -400,8 +403,9 @@ answer a person gave on the old cuts follows its frames: it stands on the new
 pellet that is the same presentation (a cut moved a little keeps it); one that
 cannot be placed (a merge, a split) is kept and its pellet is asked again in
 triage with the earlier answer shown. A video
-sent for another reason (a flagged session, a quality hold) is released once
-its cuts are saved: by the "Release finished videos" button on the Review
+held for something else (a quality hold, a quality check that could not run, a
+staged review, a frozen picture, a flagged session whose note is about another
+problem) is released once its cuts are saved: by the "Release finished videos" button on the Review
 Queues tab if every pellet is already answered, otherwise by answering its
 open pellets in Re-segmentation Review (it releases on the save that answers
 the last one, or with "Clear -> re-enter pipeline"). A released video is run
@@ -883,6 +887,8 @@ is opened.
     def _show_no_video(self, header: str) -> None:
         """Nothing is left to open: take the last video off the screen, so it
         is not taken for one still to be done."""
+        self._release_video()
+        self._as_opened = None
         if self.seg_path:
             from . import review_claims
             review_claims.release(Path(self.seg_path).parent)
@@ -907,6 +913,62 @@ is opened.
         self.gw_status.setText("")
         self.notes_edit.clear()
         self.earlier_notes.setVisible(False)
+
+    # ---------------------------------------------------- letting the video go
+    # An open video file cannot be moved on Windows, so the watcher could not
+    # take back a video this window still held.
+
+    def _release_video(self) -> None:
+        """The video on screen is being left: close its file and hide it."""
+        video, self._lazy = getattr(self, "_lazy", None), None
+        if video is None:
+            return
+        self._stop_play()
+        self._video_ok = False
+        video.close(for_good=True)
+        layer = self._video_layer
+        if layer is not None and layer in self.viewer.layers:
+            layer.visible = False
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        # The window holding this docked panel was closed. Qt sends the panel
+        # no closeEvent then, and the program may stay running.
+        if not event.spontaneous() and not self.window().isVisible():
+            self._let_go_on_close()
+
+    def _work(self) -> tuple:
+        """The cuts and the person's calls on them, to compare."""
+        return (sorted(self.boundaries),
+                {f: r.get("action") for f, r in self._calls.items()},
+                len(self._removed_calls), self._problem)
+
+    def before_idle_close(self) -> None:
+        """What happens before the idle guard closes the tool (ui/idle_guard.py):
+        cuts changed or answered since the video was opened are kept as
+        unfinished, as "Save as unfinished" keeps them, with nothing asked or
+        said; then the video is let go."""
+        worked = bool(self._calls or self._removed_calls
+                      or sorted(self.boundaries) != self.original_boundaries)
+        if self._as_opened is not None and worked and self._work() != self._as_opened:
+            bundle = Path(self.seg_path).parent
+            if bundle.is_dir():             # it may have left the queue
+                save_unfinished(
+                    bundle, self.video_stem, self.seg, self.boundaries,
+                    [self._calls[f] for f in sorted(self._calls)
+                     if f in self.boundaries],
+                    self._removed_calls, login_name(), self._problem)
+        self._let_go_on_close()
+        self._release_video()
+
+    def _let_go_on_close(self) -> None:
+        self._keep_note()
+        self._stop_play()
+        if self._lazy is not None:
+            self._lazy.close()
+        if getattr(self, "seg_path", None):
+            from . import review_claims
+            review_claims.release(Path(self.seg_path).parent)
 
     def _skip(self) -> None:
         """Leave this video as it is (a typed note is kept) and load the next."""
@@ -945,6 +1007,8 @@ is opened.
 
     def _load_bundle(self, bundle: Path):
         stem = bundle.name
+        self._release_video()           # whatever comes next, this one is left
+        self._as_opened = None
         # One review window per video (review_claims): two people
         # re-cutting the same video at once would each save over the other's
         # cuts. The video left is let go; one another window holds is skipped.
@@ -1010,13 +1074,11 @@ is opened.
                 self._gw_show_adding()          # where it was left: add the next
             self.gw_status.setText(UNFINISHED_LINE % (len(self.boundaries), FULL_BOUNDARIES))
         self._mark_cut_list()
+        self._as_opened = self._work()
 
     def closeEvent(self, event):
-        """Closing the window lets its video go (review_claims)."""
-        self._keep_note()
-        if getattr(self, "seg_path", None):
-            from . import review_claims
-            review_claims.release(Path(self.seg_path).parent)
+        """Closing the window lets its video go (file and review_claims)."""
+        self._let_go_on_close()
         super().closeEvent(event)
 
     # ------------------------------------------------------------ guided walk
@@ -1394,6 +1456,7 @@ is opened.
             _say(self, "Set aside: %s." % stem)
             self._next_video()
 
+    @busy_during("loading a video")
     def _load_video(self, bundle: Path, stem: str):
         """Decode-on-demand layer, added once (swapping layers crashes the
         renderer -- see the causal review tool, which learned this the hard way)."""
@@ -1415,6 +1478,7 @@ is opened.
             w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             cap.release()
             lazy = _LazyVideo(mp4, n, h, w)
+            self._lazy = lazy
             # On the next video the SAME layer gets the new video (as the
             # causal review window does): removing it and adding another
             # rebuilds napari's display objects, which can fail.
@@ -1790,6 +1854,7 @@ is opened.
              "Back to the algorithm's cuts. Walk every boundary again.")
         self._refresh_candidates(); self._refresh_segments()
 
+    @busy_during("saving cuts")
     def _save(self):
         if not self.seg_path or not self.boundaries:
             _say(self, NOTHING_TO_SAVE_LINE)
@@ -1985,7 +2050,8 @@ def main(argv=None):
     dock = viewer.window.add_dock_widget(widget, name="Fix segmentation",
                                          area="right")
     fit_review_window(viewer, widget, dock)
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Fix Segmentation")
     return 0
 
 

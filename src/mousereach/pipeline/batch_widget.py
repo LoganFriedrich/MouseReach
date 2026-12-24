@@ -79,7 +79,6 @@ but this module prints nothing to the terminal.
 from __future__ import annotations
 
 import logging
-import threading
 
 from qtpy.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QGroupBox,
@@ -93,6 +92,7 @@ from mousereach.ui.panel_fit import short_note
 from qtpy.QtCore import QObject, Signal
 
 from mousereach.watcher.control_widget import WatcherControlWidget, status_headline
+from mousereach.ui.idle_guard import BusyThread
 
 logger = logging.getLogger(__name__)
 
@@ -501,8 +501,9 @@ class UnifiedPipelineWidget(WatcherControlWidget):
 
         self._chosen_log.append(f"Running {len(files)} chosen file(s)...")
         self.chosen_btn.setEnabled(False)
-        self._chosen_thread = threading.Thread(target=_work, daemon=True,
-                                               name="run-chosen-videos")
+        self._chosen_thread = BusyThread(target=_work, daemon=True,
+                                         name="run-chosen-videos",
+                                         reason="running chosen videos")
         self._chosen_thread.start()
 
     def _pick_and_rerun(self):
@@ -587,7 +588,9 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self.chosen_btn.setEnabled(False)
         self.rerun_btn.setEnabled(False)
         self.convert_btn.setEnabled(False)
-        self._chosen_thread = threading.Thread(target=_work, daemon=True, name="convert-checker-answers")
+        self._chosen_thread = BusyThread(target=_work, daemon=True,
+                                         name="convert-checker-answers",
+                                         reason="converting checker answers")
         self._chosen_thread.start()
 
     def _confirm_convert(self):
@@ -623,7 +626,8 @@ class UnifiedPipelineWidget(WatcherControlWidget):
         self._chosen_log.append(f"Re-running {len(ids)} triage video(s) from segmentation...")
         self.chosen_btn.setEnabled(False)
         self.rerun_btn.setEnabled(False)
-        self._chosen_thread = threading.Thread(target=_work, daemon=True, name="rerun-from-segmentation")
+        self._chosen_thread = BusyThread(target=_work, daemon=True, name="rerun-from-segmentation",
+                                          reason="re-running videos from segmentation")
         self._chosen_thread.start()
 
     def _chosen_finished(self):
@@ -719,7 +723,8 @@ def main():
     viewer = napari.Viewer(title="MouseReach - Run Pipeline")
     viewer.window.add_dock_widget(UnifiedPipelineWidget(viewer), name="Run Pipeline",
                                   area="right")
-    napari.run()
+    from mousereach.ui.idle_guard import run_app
+    run_app("Run Pipeline")
 
 
 if __name__ == "__main__":

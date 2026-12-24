@@ -8,9 +8,9 @@ cropping window and from the dashboard's "Resolve..." window.
 """
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
+from mousereach.ui.idle_guard import BusyThread
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
     QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
@@ -122,7 +122,7 @@ class ResizeDialog(QDialog):
             finally:
                 self.finished_work.emit()
 
-        self._worker = threading.Thread(target=work, daemon=True)
+        self._worker = BusyThread(target=work, daemon=True)
         self._worker.start()
 
     def _idle(self):

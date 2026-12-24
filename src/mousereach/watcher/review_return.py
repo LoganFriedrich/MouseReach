@@ -1445,6 +1445,17 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
             f"Return {stem}: could not complete ({e}); every file moved so far "
             f"was put back and the bundle stays in the queue. (Tried again in "
             f"{RETURN_RETRY_S // 60} min.)")
+        # The video held open (WinError 32) is something only a person can
+        # end, so it is listed where the queue windows show it.
+        if (getattr(e, "winerror", None) == 32 and current is not None
+                and current[0].name == f"{stem}.mp4"):
+            from .review_routing import note_for_a_person
+            note_for_a_person(
+                "return_blocked", stem, bundle,
+                f"{stem}: finished, but the video file is open in a review window "
+                f"(or another program) on this computer; it will be taken back "
+                f"when that window is closed (tried again within "
+                f"{RETURN_RETRY_S // 60} minutes).")
         _return_failed(stem)
         return False
     moved = len(done)

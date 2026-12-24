@@ -239,6 +239,9 @@ and what to do (every recorded reason is shown):
 
 - a reason about the **cuts** (it names segmentation or a mislabel): fix or
   confirm the cuts in the Re-segmentation tool and save; saving releases it;
+  for a flagged session or a typed reason below, saving also releases it when
+  the video was waiting for its cuts (the banner says which: "saving releases
+  the video" or "then press Clear"; see the Segmentation Fixer's release rule);
 - **the automatic quality check could not run** (reason starts
   `triage_failed`): nothing has checked the video, so watch enough to judge the
   tracking and the cuts; if they are fine confirm the cuts in the
@@ -1251,7 +1254,15 @@ boundary is already correctly placed or have corrected it." So:
   released by the return scan, Clear, *Release finished videos* or the boundary
   review screen, and the fixer lists the video again. After *started late* or
   *missing segments* the last boundary must still close segment 20; a video that
-  really stops early is answered with *only some segments are usable*.
+  really stops early is answered with *only some segments are usable*. When a late start
+  pushes the first boundary along to make room (it was on frame 0), the person's
+  answer about that boundary moves with it.
+- **The window does not keep a video's file open once it is done with it** (an
+  open file cannot be moved on Windows, so the watcher could not take the video
+  back): the file is closed on going to another video, when the queue is
+  finished and when the window is closed. Like every tool it closes itself
+  after 30 minutes without use (below); cuts changed or answered and not yet
+  saved are first kept as unfinished cuts, with nothing asked.
 - **A video with fewer than 20 segments**: set the boundaries it has, then press
   **No more: this is all the video has** (under *Add*). Say which segments they
   are, `1-8` or, when there is no segment 1, `2-9`, and press *Yes, save*. Later
@@ -1292,7 +1303,7 @@ new file and kept in the archived copy).
 Two things it does not do:
 
 - **The save archives only what it replaces.** The `_archived/segmentation_before_human_fix_<time>` folder is made only when a segments file or a computed output is copied into it; a first save for a video with no segments file and nothing computed leaves no empty folder.
-- **It releases the video only when the routing reason names segmentation.** On save it writes `{stem}_deep_review_cleared.json` when the bundle's recorded routing reason mentions segmentation/mislabel -- fixing cuts is then exactly the work the video was routed for. A bundle routed on other grounds (a QC hold, an unrecorded reason) is deliberately NOT released by a cut-fix, because the clear marker is a blanket human-clear token the watcher gate honors; the status bar says so and the Re-segmentation Review tool's Clear (or `mousereach-review-release`) remains the path out once the real concern is resolved.
+- **It releases the video when its cuts are what it was waiting for** (`release_cli.cuts_answer_the_hold`, the one rule for this save, *Release finished videos*, `mousereach-review-release` and the table save). On save it writes `{stem}_deep_review_cleared.json` for a video held in the re-segmentation queue (or recorded as held at segmentation), however its reason is worded, and for any reason that names segmentation or a mislabel. It does NOT release a video held for something else: a quality-check hold (`qc_needs_review`), a quality check that could not run (`triage_failed`), a staged review, a reason saying the video froze, a flagged session whose note is about something other than the cuts, or a video with no recorded reason. The clear marker is a blanket human-clear token the watcher gate honors; the status bar says so and the Re-segmentation Review tool's Clear (or `mousereach-review-release`) remains the path out once the real concern is resolved. **Why:** judged by words alone, a reason such as "the filed boundaries are wrong" saved the cuts and never released the video.
 - **It does not re-run anything.** The bundle's reaches, outcomes and assignments still describe the old cuts until the video goes back through the pipeline. The re-run keeps the human cuts: segmentation preserves a `boundary_source: "human"` segments file instead of overwriting it (`segmentation/core/batch.py::process_single`).
 
 Nothing routes videos here on the strength of `needs_human` alone. That routing is deliberately switched off — the gate records the verdict and ignores it, with the reasoning written out in full at `review_gate.py:89-105`. What DOES route videos here: a reviewer setting a corrected segment number in triage (the return scan diverts the video instead of re-injecting it, `review_return.py`), the triage tool's "Escalate: bad segmentation" button, and the ReprocessingScanner's divert when a pending review declares a mislabel (`reprocessor.py`).
@@ -1429,6 +1440,26 @@ If the old file cannot be archived or the old outputs cannot be removed, nothing
 **The reach and outcome review screens are NOT changed and still save into the algorithm's files.** Outcome review ("Step 3b - Review Outcomes", `mousereach-review-pellet-outcomes`) and reach review ("Step 4b - Review Reaches", `mousereach-review-reaches`, including its "mark as causal reach" button), each also in the napari plugin menu and as the Reaches and Outcomes tabs of "Review Tool (Tabbed)", save into that step's own file and mark it `validation_status: "validated"`. They, and the boundary screen, also still send an entry to the algorithm-versus-human comparison log (`PerformanceLogger`) and to the pipeline index (`PipelineIndex.record_validation_changed`); the retired Review Tool never did either. **Why they stay:** for a person running the steps by hand, without the watcher, a per-step screen's save is the only way to sign off a step that triage marked `needs_review` -- reach detection skips a video whose segmentation still reads `needs_review` (unless run with `--skip-validation-check`), and `mousereach-archive` files only a video whose three steps read `validated` or `auto_approved`. **Their limit is the same as the Review Tool's:** a later run of that step writes the file again from the algorithm, so a correction saved there lasts only until that step is run again, and the watcher's review queues never read it. With the watcher, review from the Review Queues tab. `mousereach-resolve-triage-from-gt` still writes `triage_cleared` into `_reaches.json` and `_pellet_outcomes.json`.
 
 Files that the retired Review Tool already edited keep their marks (`validation_status: "validated"`, `human_corrected`, `human_verified`); the clean-up rules still treat such a file as a person's file. The code that refuses is `review/retired_saves.py`.
+
+---
+
+## Every tool closes itself when it is not used
+
+An open tool that nobody is using still holds memory (a loaded video, a queue of bundles), and on a shared computer that memory is wanted. So every MouseReach window closes itself after **30 minutes without activity**. This applies to the main `mousereach` window and to each tool opened on its own (`mousereach-review-tool`, `mousereach-fix-segmentation`, `mousereach-gt`, `mousereach-unified-review`, `mousereach-segment-review`, the dashboard and the other single-tool windows). The watcher and the commands that open no window are not affected. The code is `src/mousereach/ui/idle_guard.py`.
+
+**What counts as activity.** A key press, a mouse click, the wheel, the mouse moving, or a finger or pen on the screen, in any window of the tool (a review window opened from the Review Queues tab belongs to the same tool). Scrubbing through a video (dragging the frame slider, stepping with the keys or the wheel) and typing a note are therefore activity. So is anything the tool itself is busy with: loading a video, a folder scan, a pipeline run (the Run Pipeline tab, the dashboard's Run pipeline button, a chosen-videos run, a watcher started from Watcher Control), a crop or DLC run, a backup, the dashboard's scans, the Review Queues count. The 30 minutes are counted only while the tool is idle: they start again when the last of that work has finished, so a person who is waiting on the tool is never closed out. A watcher started from Watcher Control keeps its window open for as long as it runs (closing the window would stop it). A video that is only playing, with nobody touching the keyboard or mouse, is not activity.
+
+**The warning.** Two minutes before closing, a window says the tool will close because nobody has used it, how long is left, and that **work that is not saved will be lost**. It has one button, **Keep open**. Using the tool in any way (a key, a click, the mouse) also cancels the warning and starts the 30 minutes again.
+
+**What is lost.** Closing saves no answers. A triage answer given in the review window and not yet filed with its video, a ground-truth entry not yet saved are gone; only what a tool's own save button or "next video" step already wrote is kept. The one exception: the fix-segmentation window first keeps unsaved cuts as unfinished cuts, which come back when the video is opened; they are still not saved and the video is not released. Save as you go; the warning is the last chance.
+
+**When it does not close.** While a question of the tool's own is open on the screen and waiting for an answer (a dialog that must be answered before the tool goes on), the tool does not close; the 30 minutes start again once it is answered.
+
+**The log.** When a tool closes for inactivity it writes one line saying so to its log: `MouseReach <tool> closed for inactivity: no activity for 30 minutes.` The line goes to the tool's log output and to `~/.mousereach/idle_close.log` (next to the person's own `config.json`).
+
+**Settings.** Two lab settings, in the person's own `config.json` or the shared lab settings file (see the README, "Lab settings file"): `idle_timeout_minutes` (default 30; **0 turns closing for inactivity off**) and `idle_warning_minutes` (default 2, kept between 10 seconds and half the time-out). A value that is not a number or is negative is read as the default. They are read when a tool opens.
+
+**How a new tool takes part.** A tool's entry point ends with `idle_guard.run_app(<name>)` instead of `napari.run()`; work that takes a while is marked with `idle_guard.busy(...)`, `@idle_guard.busy_during(...)` or `idle_guard.BusyThread` (a thread that is busy from `start()` until its function returns). `tests/test_idle_guard_wiring.py` fails when an entry point calls `napari.run()` directly or a window command is left without the guard, and `tests/test_idle_guard_busy_marks.py` fails when a worker thread is started without the mark. `tests/test_idle_guard_in_use.py` shows the rule on real windows with the default times: dragging a video's frame slider, typing and a running worker keep a tool open for hours; an unused tool warns at 28 minutes and closes at 30; closing saves nothing; and no window file starts a plain worker thread. The phone triage window (`mousereach-phone-triage`) is not a napari window and keeps its own 30-minute rule (docs/PHONE_TRIAGE.md).
 
 ---
 

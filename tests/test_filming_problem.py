@@ -219,3 +219,32 @@ def test_the_other_videos_are_seen_before_they_are_ticked(monkeypatch):
     d._rows[fp.ENDED_EARLY][0].setChecked(True)
     assert d.same_problem == [B1, B2]
     d.close()
+
+
+@pytest.mark.parametrize("pellet, placed", [("2", [0]), ("4", [0, 1, 2])])
+def test_a_late_start_on_frame_zero_keeps_the_persons_yes_and_is_released(
+        tmp_path, monkeypatch, pellet, placed):
+    """The first cut moves along to make room for the places before it; the
+    person's answer about it moves with it."""
+    pytest.importorskip("napari")
+    import fixseg_support as fx
+    from mousereach.review import fix_segmentation_widget as W
+    from mousereach.review import causal_review_io as io, resegmented
+    from mousereach.review.hand_cuts import is_released, uncalled_boundaries
+    monkeypatch.setattr(io, "_default_index_dir", lambda: tmp_path / "records")
+    _, _, p = fx.build_panel(tmp_path, monkeypatch, n_cuts=4, first=0, human=False,
+                             reason="segmentation: cuts wrong")
+    monkeypatch.setattr(W, "ADD_DELAY_MS", 0)
+    for _ in range(4):
+        fx.button(p, "Yes").click()
+    cuts, path, stem = list(p.boundaries), p.seg_path, p.video_stem
+    assert cuts[0] == 0
+    p._set_problem(fp.record(fp.STARTED_LATE, pellet, "", "me",
+                             fp.plan(cuts, fp.STARTED_LATE, pellet)))
+    p._save()
+    seg = json.loads(path.read_text())
+    moved_to = len(placed)
+    assert seg["boundaries"] == placed + [moved_to] + cuts[1:]
+    assert not uncalled_boundaries(seg)
+    assert resegmented.resegmented_since_entry(path.parent, stem)[0]
+    assert is_released(path.parent, stem)
