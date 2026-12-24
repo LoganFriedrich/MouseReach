@@ -2373,12 +2373,25 @@ def _earlier_other(held, rec, review_doc, recut) -> bool:
     answered: an earlier answer landed on it that is not the one applied
     (two old pellets in one new one), and a person must see both. WHY: asking
     only unanswered pellets left such an answer kept but asked nowhere. An
-    answer given on the new cuts settles it."""
+    answer given on the new cuts settles it.
+
+    Nor is the pellet asked when ``held`` sits on exactly the pellet's current
+    frames and says what ``rec`` says: a person answered these very frames,
+    and the answer kept aside (an older copy of it on the stretch as an
+    earlier re-cut had it, a few frames off) adds nothing a person has yet to
+    see. WHY: a later save of the same cuts makes that answer "given before
+    the re-cut"; comparing the two answers' frames alone then asked a pellet
+    a person had answered on its own frames, and the video waited in triage
+    for the same answer once more. Two answers that differ are never settled
+    here (index_review_by_segment applies neither)."""
     if held is None or recut is None:
         return False
     if recut_verdict(held, review_doc, recut) == RECUT_AFTER:
         return False
-    return not (_span_of(held) == _span_of(rec) and _same_answer(held, rec))
+    if not _same_answer(held, rec):
+        return True
+    span = _span_of(held)
+    return not (span == _span_of(rec) or (span is not None and span in recut.current))
 
 
 def recut_answer_fates(review_doc, current_segments=None, human_segmentation: bool = False) -> Dict[str, list]:

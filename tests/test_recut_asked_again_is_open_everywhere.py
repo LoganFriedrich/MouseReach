@@ -2,11 +2,14 @@
 one answer closes it.
 
 WHY: an answer set aside by an earlier re-cut sits on a pellet that also holds a
-newer answer, and a later re-cut leaves the pellet's frames as they were. The
-review gate asked that pellet while the open-pellet count called it answered:
+newer answer, itself given before the last re-cut on the stretch as it was then
+(a few frames off the pellet's own). The review gate asked that pellet while the
+open-pellet count called it answered:
 the return scan took the video back, the gate sent it to triage again, without
 end, and neither review window offered it. Confirming the same answer also has
-to end the question.
+to end the question. (An applied answer on exactly the pellet's own frames that
+agrees with the one aside is not asked at all:
+test_answer_on_current_frames_is_not_asked_again.)
 
 Built under tmp_path with invented ids.
 """
@@ -43,13 +46,14 @@ def _rec(num, span, outcome="untouched"):
 
 
 def _bundle(queue, asked=(1,)):
-    """Pellets ``asked`` hold an answer and, kept aside, the same answer given
-    on still older cuts; the last re-cut moved none of them."""
+    """Pellets ``asked`` hold an answer given on the cuts the last re-cut
+    replaced (two frames off, so it is applied as the same presentation) and,
+    kept aside, the same answer given on still older cuts."""
     b = make_bundle(queue)
     (b / f"{STEM}_segments.json").write_text(json.dumps({
         "video_name": STEM, "boundaries": [50, 150, 250, 350],
         "boundary_source": "human", "corrected_at": CUT_AT,
-        "algo_boundaries": [50, 150, 250, 350]}), encoding="utf-8")
+        "algo_boundaries": [48, 148, 248, 350]}), encoding="utf-8")
     (b / f"{STEM}_pellet_outcomes.json").write_text(json.dumps({
         "video_name": STEM, "segments": [
             {"segment_num": n, "outcome": "untouched",
@@ -59,8 +63,8 @@ def _bundle(queue, asked=(1,)):
     (b / f"{STEM}_causal_review.json").write_text(json.dumps({
         "type": "causal_review", "video_stem": STEM, "reviewer": "reviewer-b",
         "reviewed_at": BEFORE,
-        "segments": [_rec(n, SPANS[n]) for n in asked],
-        "unmatched_answers": [_rec(n, (SPANS[n][0] - 2, SPANS[n][1])) for n in asked]}),
+        "segments": [_rec(n, (SPANS[n][0] - 2, SPANS[n][1] - 2)) for n in asked],
+        "unmatched_answers": [_rec(n, (SPANS[n][0] - 5, SPANS[n][1] - 5)) for n in asked]}),
         encoding="utf-8")
     return b
 
