@@ -5349,6 +5349,23 @@ queue never deletes or overwrites a person's file".
   Queues tab's "Folders left for a person" (no button: closing that window is the action). WHY: it
   was only logged, and the video waited unseen for as long as the window stayed open. Test:
   `tests/test_blocked_return_is_shown.py`.
+  **One exception: the video itself, held open but readable.** When the move that fails is the
+  video's own `<stem>.mp4`, the failure is a sharing violation (WinError 32), and the copy in the
+  processing folder is proven complete -- the same size and the same bytes, compared in full
+  (`_video_copy_stands`; it makes the copy itself when the move was a rename within one drive and
+  left none) -- the return goes on with that copy: the other files move, the state is set, the
+  queue records are dropped. The held file is not deleted and not waited for. Its folder stays in
+  the queue and is marked as a leftover (`review_routing.clear_leftover` with no live copy named,
+  so the machine deletes nothing there): it gets `LEFT_FOR_A_PERSON.json`, is listed under
+  "Folders left for a person", and is passed over by the return scan, the gate, the review tools'
+  lists and the counts, so the video is in one place and is never taken back a second time. A
+  person deletes the folder from that list once the window is closed. If a later move or the state
+  write fails, the kept copy is deleted with everything else put back. A video that cannot be
+  read, a copy that is short or differs, and every other held file stop the return as before.
+  WHY: a window that shows a video lets other programs read it but not move or delete it; a
+  finished video waited for as long as such a window stayed open, days when it was left open in a
+  session nobody was sitting at, while every byte the pipeline needs could be read. Tests:
+  `tests/test_return_when_video_is_held_open.py`.
 - **Person's files.** `review_routing.is_person_file` / `is_machine_output` / `is_input_file`
   classify a video's files: machine outputs are `archive.supersede._ALGO_SUFFIXES` plus the queue
   records; anything else not an input, and a `_segments.json` with `boundary_source` 'human' (or
