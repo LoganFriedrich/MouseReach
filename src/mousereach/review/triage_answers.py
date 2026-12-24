@@ -767,6 +767,9 @@ class RestoredReview(NamedTuple):
     history_doc: Dict[str, Any]          # the review document without its segments
     current: List[Dict[str, Any]]        # the current segments as the matching sees them
     human: bool                          # the cuts were made by a person
+    # Pellets a re-cut sent back to be asked again (recut_voided_segments):
+    # open although ``records`` may hold an answer for them.
+    asked_again: frozenset = frozenset()
 
 
 def restore_saved_review(video_stem, candidates, segment_list,
@@ -783,6 +786,7 @@ def restore_saved_review(video_stem, candidates, segment_list,
     copy empty, and the save would overwrite the durable copy's earlier
     answers with "not reviewed" placeholders."""
     from .causal_review_io import (merge_review_copies, recut_keys,
+                                   recut_voided_segments,
                                    restore_review_for_segments, review_copies)
     copies = review_copies(video_stem, list(candidates))
     _cut = recut_keys(segments_data)
@@ -802,16 +806,23 @@ def restore_saved_review(video_stem, candidates, segment_list,
         notes = list(dict.fromkeys(list(merge_notes) + list(rnotes)))
         for n in notes:
             logger.debug("review restore %s: %s", video_stem, n)
-    return RestoredReview(records, unmatched, notes, history, current, human)
+    asked = (recut_voided_segments(doc, current, human_segmentation=human)
+             if doc is not None else set())
+    return RestoredReview(records, unmatched, notes, history, current, human,
+                          frozenset(asked))
 
 
 def open_pellets(triaged, segment_list, restored: RestoredReview, video_stem,
                  candidates) -> List[int]:
-    """The triaged pellets triage walks: those no person has answered, and
+    """The triaged pellets triage walks: those no person has answered, those a
+    re-cut sent back to be asked again (restored.asked_again), and
     never one ground truth already answered on these same frames (a person's
     answer about the correct pellet is never asked again;
     triage_status.gt_resolved_segments, the rule the release check applies)."""
-    still_open = open_triaged_indices(triaged, segment_list, restored.records)
+    unanswered = set(open_triaged_indices(triaged, segment_list, restored.records))
+    still_open = [i for i in triaged
+                  if i in unanswered
+                  or segment_list[i]["segment_num"] in restored.asked_again]
     if len(still_open) < len(triaged):
         logger.debug("review restore %s: %d answered pellet(s) not walked",
                      video_stem, len(triaged) - len(still_open))
@@ -1270,6 +1281,14 @@ def write_review(video_stem: str, review_dir: Path, algo_dir: Path,
     reviewer = reviewer or io._get_username()
     timestamp = io._get_timestamp()
     problems = [] if problems is None else problems
+    # Read before the save changes the files: the pellets a re-cut sent back.
+    asked_again = set()
+    if segments_data:
+        dirs = [Path(review_dir)] + ([Path(video_path).parent] if video_path else [])
+        earlier = io.effective_review(video_stem, dirs, segments_data)
+        asked_again = io.recut_voided_segments(
+            earlier, io.segments_from_segmentation(segments_data),
+            human_segmentation=io.cuts_taken_as_made(segments_data))
     out_path = io.save_causal_review(
         video_stem=video_stem,
         output_dir=Path(review_dir),
@@ -1285,6 +1304,7 @@ def write_review(video_stem: str, review_dir: Path, algo_dir: Path,
         cuts_set_at=io.cuts_set_at(segments_data),
         cuts_replaced=io.replaced_cuts(segments_data),
         create_folder=not in_queue_bundle,
+        asked_again=asked_again,
     )
     index_error = None
     try:
