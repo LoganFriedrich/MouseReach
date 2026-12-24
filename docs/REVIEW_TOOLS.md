@@ -1717,6 +1717,18 @@ these rules:
   put back into the bundle, the bundle stays in its queue exactly as it was, the log says "could
   not complete ... every file moved so far was put back", and the return is tried again after an
   hour.
+  **The one exception is the video file itself, open in a window.** A window that shows a video
+  lets other programs read the file but not move or delete it. When that is the only thing in the
+  way, the return makes a complete copy of the video in the processing folder, checks it byte for
+  byte against the one in the queue, and goes on: the video is back in the pipeline. The file the
+  window holds stays where it is, in its queue folder, which is marked as a leftover (see
+  "Leftover queue folders" below): it appears under "Folders left for a person" in the Review
+  Queues tab, no review tool lists it as work, and the watcher does not take it back again. Close
+  the window and delete the folder from that list ("Nothing in it is needed: delete this folder").
+  If the copy cannot be made or does not match, nothing changes: every file is put back and the
+  video is listed as waiting for the window to be closed. **Why:** a finished video used to wait
+  for as long as the window stayed open, which was days when a window was left open in a session
+  nobody was sitting at.
   **A file of the same name already in the processing folder:** identical to the bundle's -- it
   is simply replaced (nothing is lost); a machine result of an earlier run (segments, reaches,
   outcomes ...) -- replaced by the bundle's, which is the video's current copy; **a person's file

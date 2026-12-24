@@ -8,6 +8,7 @@ import pytest
 
 import mousereach.watcher.review_return as rr
 from test_review_return_safety import FakeDB, _wire
+from test_return_when_video_is_held_open import held
 
 STEM = "20990101_PRJ0118_P1"
 
@@ -33,7 +34,11 @@ def test_an_open_video_is_listed_until_the_video_is_taken_back(tmp_path, monkeyp
         return [i for i in read_items(tmp_path) if i.get("kind") == "return_blocked"]
 
     proc, db = tmp_path / "proc", FakeDB()
-    with open(bundle / f"{STEM}.mp4", "rb"):              # a window holds the video
+    # A held video whose copy cannot be proven complete: one that can goes back
+    # from the copy (test_return_when_video_is_held_open).
+    proven = rr._video_copy_stands
+    monkeypatch.setattr(rr, "_video_copy_stands", lambda *a, **k: False)
+    with held(bundle / f"{STEM}.mp4"):                    # a window holds the video
         assert not rr._return_to_processing(bundle, STEM, proc, db, "triage_cleared")
     (item,) = listed()
     assert item["needs_person"] and "video file is open in a review window" in item["says"]
@@ -46,5 +51,6 @@ def test_an_open_video_is_listed_until_the_video_is_taken_back(tmp_path, monkeyp
     assert item["says"] in [r.get("says") for r in ReviewQueuesWidget._left_items()]
 
     rr._return_retry_after.clear()
+    monkeypatch.setattr(rr, "_video_copy_stands", proven)
     assert rr._return_to_processing(bundle, STEM, proc, db, "triage_cleared")
     assert listed() == []

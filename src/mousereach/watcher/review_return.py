@@ -1175,6 +1175,40 @@ def _undo_return_moves(stem: str, done, current) -> None:
                          "by hand: %s", stem, dst, src, err)
 
 
+def _video_copy_stands(stem: str, src: Path, dst: Path, err: Exception) -> bool:
+    """True when the move of ``src`` to ``dst`` failed only because the video
+    itself is held open against deletion, and ``dst`` now is a complete copy
+    of it: the return then goes on with that copy and leaves ``src`` where it
+    is (_return_to_processing marks the queue folder as a leftover).
+
+    Only the video (``<stem>.mp4``), only a sharing violation (WinError 32),
+    and only when the copy is proven: the same size and the same bytes,
+    compared in full. The copy is made here when the move left none (a move
+    within one drive is a rename and copies nothing). Anything else answers
+    False and the caller puts everything back, as before: a video that cannot
+    even be read, a copy that is short or differs, any other file.
+
+    WHY: a window that has the video open lets it be read but not moved or
+    deleted, and nothing in the video changes while it is open. Refusing the
+    whole return kept a finished video in its queue for as long as that
+    window stayed open -- days, in a session nobody was sitting at -- while
+    every byte the pipeline needs could be read. Never raises."""
+    try:
+        src, dst = Path(src), Path(dst)
+        if getattr(err, "winerror", None) != 32 or src.name != f"{stem}.mp4":
+            return False
+        if not src.is_file() or _same_path(src, dst):
+            return False
+        if not dst.is_file():
+            shutil.copy2(str(src), str(dst))
+        return (dst.is_file() and src.stat().st_size == dst.stat().st_size
+                and filecmp.cmp(str(src), str(dst), shallow=False))
+    except OSError as e:
+        logger.warning("Return %s: the video is held open and no complete copy of "
+                       "it could be made at %s (%s)", stem, dst, e)
+        return False
+
+
 def _files_in_the_way(stem: str, plan) -> List[str]:
     """The planned destinations a return may not replace: a different file
     of the same name already in the processing folder that is a person's
@@ -1361,6 +1395,9 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
     # put it back together. Inputs move first and the clear marker LAST, so
     # even an undo that cannot finish never leaves a clear in the queue
     # beside a bundle missing its files.
+    # ONE EXCEPTION: the video itself held open against deletion, when a
+    # complete copy of it is in Processing (_video_copy_stands). The return
+    # goes on with the copy and the folder stays as a marked leftover.
     h5_dest: Optional[Path] = pose_src
     from .resume_point import RUN_STAGES
     resume = (resume_from if resume_from in RUN_STAGES
@@ -1430,10 +1467,25 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
 
     done: List[tuple] = []
     current = None
+    # The video, when it is held open against deletion and the return goes on
+    # with a proven copy of it (_video_copy_stands says when and why):
+    # (file left in the bundle, its copy in Processing, copy was there before).
+    left_video = None
     try:
         for src, dst in plan:
             current = (src, dst, Path(dst).exists())
-            _safe_move(src, dst)
+            try:
+                _safe_move(src, dst)
+            except OSError as held:
+                if not _video_copy_stands(stem, src, dst, held):
+                    raise
+                left_video = current
+                current = None
+                logger.warning(
+                    f"Return {stem}: {src.name} is held open by another program "
+                    f"and cannot be moved; the return goes on with the complete "
+                    f"copy at {dst}, and the file stays in {bundle}")
+                continue
             done.append((src, dst))
             current = None
             if Path(src) == Path(pose_src):
@@ -1441,6 +1493,10 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
         _set_processing_state(db, stem, h5_dest, resume)
     except Exception as e:
         _undo_return_moves(stem, done, current)
+        if left_video is not None:
+            # The copy this return kept goes too: the video is still whole in
+            # the bundle, and the return is all or nothing again.
+            _undo_return_moves(stem, [], left_video)
         logger.error(
             f"Return {stem}: could not complete ({e}); every file moved so far "
             f"was put back and the bundle stays in the queue. (Tried again in "
@@ -1470,15 +1526,35 @@ def _return_to_processing(bundle: Path, stem: str, processing_dir: Path, db,
         except OSError:
             pass
 
-    # Remove the now-empty bundle dir so it leaves the queue.
-    try:
-        bundle.rmdir()
-    except OSError as e:
-        # Said, not swallowed: an emptied-but-present bundle folder stays in
-        # the queue listing although the video is now 'processing'.
-        logger.warning(f"Return {stem}: the video is back in Processing but "
-                       f"its bundle folder {bundle} could not be removed "
-                       f"({e}); it is left in the queue")
+    if left_video is not None:
+        # The folder still holds the video a window has open. It is marked as
+        # a leftover kept for a person (review_routing.clear_leftover writes
+        # LEFT_NOTE and lists it), which every reader of the queues passes
+        # over: this scan, the gate, the review tools' lists, the counts. So
+        # the video is in one place -- Processing -- and is not taken back a
+        # second time. No live copy is named to clear_leftover on purpose:
+        # the machine then deletes nothing in the folder, and a person deletes
+        # it (Review Queues tab, 'Folders left for a person') once the window
+        # that holds the file is closed.
+        from .review_routing import clear_leftover
+        clear_leftover(
+            bundle, stem, {},
+            why=(f"the video was taken back into the pipeline, but {left_video[0].name} "
+                 f"was held open by a review window or another program, so the "
+                 f"return went on with a complete copy of it and left this one "
+                 f"here; the video's live copy is in the pipeline, not in this folder"),
+            what_to_do=("close the window that has the video open (or ask whoever "
+                        "has it open). Nothing in this folder is needed after that."))
+    else:
+        # Remove the now-empty bundle dir so it leaves the queue.
+        try:
+            bundle.rmdir()
+        except OSError as e:
+            # Said, not swallowed: an emptied-but-present bundle folder stays in
+            # the queue listing although the video is now 'processing'.
+            logger.warning(f"Return {stem}: the video is back in Processing but "
+                           f"its bundle folder {bundle} could not be removed "
+                           f"({e}); it is left in the queue")
 
     _take_posed_claim(stem)
     _return_retry_after.pop(stem, None)
