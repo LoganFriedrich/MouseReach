@@ -1,7 +1,7 @@
 """The checkers' answers for one video saved as triage answers, decided by the checkers (mousereach/checker_answers/apply.py).
 
 What is pinned: only an agreed answer of a passed batch is saved, by the triage window's own save and under that name; each segment is saved or NOT
-WRITTEN by itself; a person's word is never written over; no algorithm file changes; the gate counts the answer; a leftover run marker is honoured;
+WRITTEN by itself; a person's word is never written over (an answer applied to no segment stays on record beside the new one); no algorithm file changes; the gate counts the answer; a leftover run marker is honoured;
 files written the old way keep their reaches through a later assignment pass. The save itself is pinned in test_save_answers.py, the conversion of old
 files in test_convert_checker_answers.py, the take-back in test_checker_answers_take_back.py.
 
@@ -138,12 +138,15 @@ def test_a_persons_answer_note_or_open_question_keeps_the_checkers_off_the_segme
     assert [r for r in doc["segments"] if r["segment_num"] == 1][0]["human"]["outcome"] == "retrieved"
 
 
-def test_an_earlier_answer_a_recut_could_not_place_still_keeps_the_checkers_off_its_frames(video, tmp_path):
+def test_an_earlier_answer_that_is_applied_to_no_segment_does_not_keep_the_checkers_off_and_stays_on_record(video, tmp_path):
+    # An answer binds where the queue applies it (causal_review_io.applied_answers); test_aside_answer_does_not_block_a_writer says why.
     (video / ("%s_causal_review.json" % S)).write_text(json.dumps({"video_name": S, "segments": [], "unmatched_answers": [
         {"segment_num": 7, "segment_span": {"start": 1500, "end": 2500}, "human": {"outcome": "untouched"}, "answers": {"reviewed": True}}]}),
         encoding="utf-8")
     res = _save(video, tmp_path, [answer(1, "displaced", (400, 412)), answer(2, "retrieved", (2000, 2015)), answer(3, "untouched")])
-    assert [w["segment_num"] for w in res["write"]] == [3] and _why(res) == {(100, apply.WHY_PERSON), (1900, apply.WHY_PERSON)}
+    assert [w["segment_num"] for w in res["write"]] == [1, 2, 3] and res["not_written"] == []
+    doc = json.loads((video / ("%s_causal_review.json" % S)).read_text(encoding="utf-8"))
+    assert [(r["segment_span"], r["human"]["outcome"]) for r in doc["unmatched_answers"]] == [({"start": 1500, "end": 2500}, "untouched")]
 
 
 @pytest.mark.parametrize("where", ["outcomes", "assignments"])

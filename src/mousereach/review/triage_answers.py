@@ -1377,19 +1377,43 @@ def _claim_holder(folder: Path, video_stem: str) -> Optional[str]:
 
 
 def persons_words(folder: Path, video_stem: str, spans,
-                  replaceable=(CHECKER_LABEL,)) -> Tuple[Dict[int, str], set]:
-    """({segment number: what a person left on its frames}, {segment numbers
-    with an open "are you sure?"}) from EVERY copy of the video's review.
-    ``spans``: {segment number: (first, last frame)}. A record counts for each
-    pellet its frames touch; one without frames for the pellet it numbers. An
-    answer under a name in ``replaceable`` (CHECKER_LABEL unless the caller
-    says otherwise) is not counted. Raises when a copy cannot be read."""
-    from .causal_review_io import (_span_of, is_answered, note_only,
+                  replaceable=(CHECKER_LABEL,), seg_doc=None) -> Tuple[Dict[int, str], set]:
+    """({segment number: what a person left on it}, {segment numbers with an
+    open "are you sure?"}) from EVERY copy of the video's review.
+    ``spans``: {segment number: (first, last frame)}.
+
+    A person's ANSWER counts for the pellet it is applied to, and for no
+    other: the queue's own test (causal_review_io.applied_answers on the
+    merged review, the one triage_status and the review gate read). An answer
+    a re-cut set aside -- applied nowhere, kept in the file, its pellet asked
+    again -- keeps nobody off the pellet: the new answer is saved for the
+    current segment and the earlier one stays on record. WHY: counting every
+    answer whose frames touch the pellet left such a pellet open and
+    unwritable at once. ``seg_doc``: the video's segments document, which that
+    test needs; without it (no cuts to match against) an answer counts for the
+    pellet it numbers.
+
+    A note and an open "are you sure?" count for each pellet their frames
+    touch; one without frames for the pellet it numbers. An answer under a
+    name in ``replaceable`` (CHECKER_LABEL unless the caller says otherwise)
+    is not counted. Raises when a copy cannot be read."""
+    from .causal_review_io import (_span_of, applied_answers, cuts_taken_as_made,
+                                   effective_review, is_answered, note_only,
                                    open_recheck, review_copies, review_dirs,
-                                   segment_reviewer)
-    copies = review_copies(video_stem, review_dirs(video_stem, folder), strict=True)
+                                   segment_reviewer, segments_from_segmentation)
+    dirs = review_dirs(video_stem, folder)
+    copies = review_copies(video_stem, dirs, strict=True)
     said: Dict[int, str] = {}
     asked = set()
+    current = segments_from_segmentation(seg_doc) if seg_doc else None
+    merged = effective_review(video_stem, dirs, seg_doc, strict=True)
+    for n, rec in sorted(applied_answers(
+            merged, current, human_segmentation=bool(seg_doc and cuts_taken_as_made(seg_doc))).items()):
+        if (n in spans and isinstance(rec.get("human"), dict)
+                and segment_reviewer(rec, merged)[0] not in replaceable):
+            span = _span_of(rec)
+            said[n] = "a person's answer on frames %s" % (
+                ("%d-%d" % span) if span else "of pellet %s" % rec.get("segment_num"))
     for doc in copies:
         if not isinstance(doc, dict):
             continue
@@ -1401,11 +1425,8 @@ def persons_words(folder: Path, video_stem: str, spans,
                 what = "an open \"are you sure?\""
             elif note_only(rec):
                 what = "a person's note"
-            elif (is_answered(rec) and isinstance(rec.get("human"), dict)
-                    and segment_reviewer(rec, doc)[0] not in replaceable):
-                what = "a person's answer"
             else:
-                continue
+                continue                      # an answer: by applied_answers, above
             span = _span_of(rec)
             if span is None:
                 hit = {int(rec["segment_num"])} if isinstance(rec.get("segment_num"), int) else set()
@@ -1445,8 +1466,10 @@ def save_answers(video_stem: str, folder, answers, *, answerer: str,
          "notes": ""}                 # optional
 
     Each pellet is saved or set aside by itself. Set aside: its frames or
-    reach do not fit the files; a person's answer, note, mark, ground truth or
-    open "are you sure?" is on it; the video's cuts are in doubt; it is not
+    reach do not fit the files; a person's answer is applied to it
+    (persons_words: an answer a re-cut set aside is not, and stays on record
+    beside the new one); a person's note, mark, ground truth or open "are you
+    sure?" is on it; the video's cuts are in doubt; it is not
     open and holds no earlier answer of the checkers; or the window would not
     record the answer. An earlier answer under CHECKER_LABEL is replaced; with
     ``replace_own`` so is an earlier answer under ``answerer`` itself. The same
@@ -1557,7 +1580,7 @@ def _save_answers(out, video_stem, folder, answers, answerer, dry_run, algo,
         cuts_in_doubt = "a person's answer names a reach outside its pellet on these cuts"
 
     replaceable = {CHECKER_LABEL} | ({answerer} if replace_own else set())
-    said, asked = persons_words(folder, video_stem, spans, replaceable)
+    said, asked = persons_words(folder, video_stem, spans, replaceable, algo["segments"])
     candidates = [folder]
     if video_path and video_path.parent not in candidates:
         candidates.append(video_path.parent)
@@ -1597,6 +1620,9 @@ def _save_answers(out, video_stem, folder, answers, answerer, dry_run, algo,
             continue
         if n in said:
             _aside(a, n, WHY_PERSON, "the video's review holds %s" % said[n])
+            continue
+        if io.is_answered(earlier) and not ours:
+            _aside(a, n, WHY_PERSON, "the video's review holds a person's answer on it")
             continue
         if n in gt_done:
             _aside(a, n, WHY_PERSON, "ground truth answers it")
