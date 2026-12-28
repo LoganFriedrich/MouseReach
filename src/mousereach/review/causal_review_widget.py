@@ -1116,7 +1116,7 @@ The notes box travels with the video.
     def _most_likely_reach(self, seg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """The candidate reach the reviewer most likely needs -- the one nearest
         the interaction frame, i.e. the SAME reach the question panel highlights.
-        Falls back to the last candidate, then any reach. Keeps the playhead and
+        Falls back to triage_answers.most_likely_reach's starting point. Keeps the playhead and
         the panel's suggested reach in agreement."""
         return ta.most_likely_reach(seg, self._candidate_reach_ids)
 
@@ -1801,6 +1801,7 @@ The notes box travels with the video.
                 cv_state = None
             else:
                 result = ta.candidate_reach_ids(seg, self.dlc_df, cv_state, cv_valid)
+        ta.note_when_the_pellet_left(seg, self.dlc_df)
         cache[key] = result
         return result
 
@@ -1916,9 +1917,13 @@ The notes box travels with the video.
         # correctable. Radio ids index into `ordered` (candidates first).
         # The list, the likely reach and the starting pick are
         # triage_answers.reach_choices (the phone triage window shows the same).
-        choices = ta.reach_choices(
-            seg, self._candidate_reach_ids(seg),
-            (getattr(self, "_review_records", None) or {}).get(seg["segment_num"]))
+        rec = (getattr(self, "_review_records", None) or {}).get(seg["segment_num"])
+        choices = ta.reach_choices(seg, self._candidate_reach_ids(seg), rec)
+        start_note = {
+            ta.BASIS_ALGORITHM: "   << algorithm's pick",
+            ta.BASIS_PELLET_LEFT: "   (starting point: last reach before the pellet left)",
+            ta.BASIS_START_ONLY: "   (starting point only)",
+        }.get(ta.starting_reach_basis(seg, rec, self._candidate_reach_ids), "")
         ordered = choices.ordered
         n_cand = choices.n_candidates
         n_ruled = len(ordered) - n_cand
@@ -1967,6 +1972,8 @@ The notes box travels with the video.
                 label += "   (ruled out as miss)"
             if i == choices.suggested:
                 label += "   << suggested by checker"
+            if i == choices.default:
+                label += start_note
             rb = QRadioButton(label)
             rb.setProperty("reach_data", r)
             if i == best_i:

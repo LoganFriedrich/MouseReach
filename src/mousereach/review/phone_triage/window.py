@@ -60,6 +60,13 @@ logger = logging.getLogger(__name__)
 LABEL = {"untouched": "Untouched", "displaced_sa": "Displaced (in SA)",
          "displaced_outside": "Displaced outside SA", "retrieved": "Retrieved",
          "abnormal": "Abnormal", "triaged": "undecided"}
+# What the reach a pellet opens on is, said beside it: the algorithm's call, or
+# only a place to start looking. "DID IT" is kept for what the reviewer said.
+STARTS_ON = {ta.BASIS_INTERACTION: "starts on %s, nearest the interaction",
+             ta.BASIS_PELLET_LEFT: "starts on %s, the last before the pellet left",
+             ta.BASIS_START_ONLY: "starts on %s, a starting point only"}
+STARTING_MARK = {ta.BASIS_EARLIER: "earlier answer", ta.BASIS_CHECKER: "",
+                 ta.BASIS_ALGORITHM: "Algorithm's pick"}
 # Where the reviewer left the divider between video and controls: this user's
 # own settings folder, outside the code. {"portrait_video": share,
 # "landscape": share}, the video's share of the window, and per shape the zoom
@@ -100,6 +107,7 @@ class TriagePanel(QWidget):
         self.cur = 0
         self.selected = None     # reach row selected: index, "typed" or "none"
         self.causal = None       # {"index": i} | {"typed": [s, e]} | None
+        self.confirmed = False   # the reviewer named self.causal; else the window did
         self.bounds = None       # {"start", "end"} for the causal reach
         self.outcome = None
         self.play_timer = QTimer(self)
@@ -394,9 +402,12 @@ class TriagePanel(QWidget):
                 rs += ", the earlier answer"
             elif st.get("checker_suggestion"):
                 pass
-            elif not st["suggestion_is_algo_call"]:
-                rs += ", nearest the interaction"
-        text = "Algorithm: outcome %s; %s" % (algo, rs)
+            else:
+                rs = STARTS_ON.get(st.get("reach_basis"), "%s") % rs
+        if st["algo_outcome"] not in (None, "", "triaged"):
+            text = "Algorithm's pick: %s; %s" % (algo, rs)
+        else:
+            text = "Algorithm gave up: you decide; %s" % rs
         if st.get("flag_reason"):
             text += " - %s" % st["flag_reason"]
         if st.get("checker_suggestion"):
@@ -404,6 +415,7 @@ class TriagePanel(QWidget):
         self.sugg.setText(text)
         self.earlier_btn.setVisible(bool(st.get("earlier")))
         self.outcome = st.get("outcome_preselected") or None
+        self.confirmed = False
         d = st.get("default_reach")
         self.causal = None if d is None else {"index": d}
         if st.get("default_typed"):
@@ -506,7 +518,9 @@ class TriagePanel(QWidget):
                              (not self.causal.get("typed") and self.causal["index"] == key))))
             text = label + ("   (%s)" % tag if tag else "")
             if is_causal:
-                text += "   - %s" % ("chosen" if key == "none" else "DID IT")
+                mark = ("chosen" if key == "none" else "DID IT" if self.confirmed
+                        else STARTING_MARK.get(self.S.get("reach_basis"), "starting point only"))
+                text += "   - %s" % mark if mark else ""
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, key)
             if off and key != "none":
@@ -525,6 +539,11 @@ class TriagePanel(QWidget):
             self.bounds_label.setText("No reach named.")
             return
         f = self.bounds or self._reach_frames(self.causal)
+        if not self.confirmed and self.S.get("reach_basis") not in (
+                ta.BASIS_EARLIER, ta.BASIS_ALGORITHM):
+            self.bounds_label.setText("Not picked yet: saves %d to %d unless you change it" % (
+                f["start"], f["end"]))
+            return
         self.bounds_label.setText("Causal reach frames: %d to %d%s" % (
             f["start"], f["end"], " (added)" if self.causal.get("typed") else ""))
 
@@ -554,6 +573,7 @@ class TriagePanel(QWidget):
         if self.selected in (None, "none"):
             return
         self._make_causal(self.selected)
+        self.confirmed = True
         self._render_reaches()
 
     def _is_causal(self, key) -> bool:
@@ -572,15 +592,15 @@ class TriagePanel(QWidget):
 
     def _reach_double_tapped(self, item):
         """Double tap (a double-click through Remote Desktop): "This one did
-        it" on that reach, or, on the reach already marked, unmark it (no
-        reach named). Same rules as the button: nothing while the outcome
+        it" on that reach, or, on the reach already marked "DID IT", unmark it
+        (no reach named). Same rules as the button: nothing while the outcome
         takes no reach, nothing on the "No reach" row."""
         key = item.data(Qt.UserRole)
         if key in (None, "none") or self._no_reach():
             return
         self.selected = key
-        if self._is_causal(key):
-            self.causal, self.bounds = None, None
+        if self._is_causal(key) and self.confirmed:
+            self.causal, self.bounds, self.confirmed = None, None, False
             self._render_reaches()
         else:
             self.mark_did()
@@ -592,6 +612,7 @@ class TriagePanel(QWidget):
         if not self.causal:
             self._tell("Pick a reach first, or + to add one.")
             return
+        self.confirmed = True
         if self.causal.get("typed"):
             self.causal["typed"][0 if which == "start" else 1] = self.cur
             self.bounds = {"start": self.causal["typed"][0], "end": self.causal["typed"][1]}
@@ -605,6 +626,7 @@ class TriagePanel(QWidget):
         self.causal = {"typed": [self.cur, e]}
         self.bounds = {"start": self.cur, "end": e}
         self.selected = "typed"
+        self.confirmed = True
         self._render_reaches()
 
     # --- outcome -------------------------------------------------------------

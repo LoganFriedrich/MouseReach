@@ -197,9 +197,12 @@ def read_pose(candidates):
 def most_likely_reach(seg: Dict[str, Any], cand_ids) -> Optional[Dict[str, Any]]:
     """The candidate reach the reviewer most likely needs -- the one nearest
     the interaction frame, i.e. the SAME reach the question panel highlights.
-    Falls back to the last candidate, then any reach. Keeps the playhead and
-    the panel's suggested reach in agreement. ``cand_ids`` may be a function
-    of the segment, called only when the segment has reaches."""
+    With no interaction frame: the last candidate that starts before the pellet
+    was gone from the pillar, when the pose shows that moment clearly
+    (note_when_the_pellet_left); else the first candidate, which is only
+    somewhere to start (starting_reach_basis says which). Keeps the
+    playhead and the panel's suggested reach in agreement. ``cand_ids`` may be
+    a function of the segment, called only when the segment has reaches."""
     all_reaches = seg.get("all_reaches") or []
     if not all_reaches:
         return None
@@ -211,7 +214,97 @@ def most_likely_reach(seg: Dict[str, Any], cand_ids) -> Optional[Dict[str, Any]]
     if ifr is not None:
         return min(cands, key=lambda r: min(abs(r["start"] - ifr),
                                             abs(r["end"] - ifr)))
-    return max(cands, key=lambda r: r.get("start", 0))
+    before = _reaches_before_the_pellet_left(seg, cands)
+    if before:
+        return max(before, key=lambda r: r.get("start", 0))
+    return min(cands, key=lambda r: r.get("start", 0))
+
+
+# When the pellet left, read from the pose -- only to choose the reach a pellet
+# the algorithm gave up on OPENS on. It is never an answer and is not recorded.
+# Against reviewers' answers (300 videos, 574 such pellets with several
+# candidates; the limits below chosen on half the videos): right on 178 of the
+# 181 it spoke on in the other half. Where it is silent the first candidate was
+# right on 104 of 203 and the last on 44.
+PELLET_LAST_ON_KEY = "pellet_last_on_frame"   # set on the segment
+_ON_LIKELIHOOD = 0.9        # the pellet is seen...
+_ON_DISTANCE_PX = 6.0       # ...at the pillar's place...
+_HIDDEN_LIKELIHOOD = 0.5    # ...with the pillar hidden under it
+_BARE_LIKELIHOOD = 0.6      # the pillar is seen, and no pellet
+_MIN_ON_FRAMES = 1
+_MIN_BARE_FRAMES = 5
+_START_SLACK = 3            # a reach may start this many frames after it
+
+
+def pellet_last_on_frame(dlc_df, start, end) -> Optional[int]:
+    """The last frame of [start, end] the pellet is seen on the pillar, before
+    the pillar stays bare. None when the pose does not show both clearly."""
+    import numpy as np
+    try:
+        p = dlc_df.iloc[int(start):int(end) + 1]
+        pel, pil = (p[b + "_likelihood"].to_numpy(float) for b in ("Pellet", "Pillar"))
+        away = np.hypot(p["Pellet_x"].to_numpy(float) - p["Pillar_x"].to_numpy(float),
+                        p["Pellet_y"].to_numpy(float) - p["Pillar_y"].to_numpy(float))
+    except Exception:
+        return None
+    on = (pel > _ON_LIKELIHOOD) & (away < _ON_DISTANCE_PX) & (pil < _HIDDEN_LIKELIHOOD)
+    bare = (pil > _BARE_LIKELIHOOD) & (pel < _HIDDEN_LIKELIHOOD)
+    if on.sum() < _MIN_ON_FRAMES or bare.sum() < _MIN_BARE_FRAMES:
+        return None
+    # The split with the most "on" frames before it and "bare" frames after it.
+    split = int((np.cumsum(on) + np.cumsum(bare[::-1])[::-1]).argmax())
+    seen = np.flatnonzero(on[:split + 1])
+    return int(start) + int(seen[-1]) if len(seen) else None
+
+
+def note_when_the_pellet_left(seg: Dict[str, Any], dlc_df) -> None:
+    """Put pellet_last_on_frame on a segment the algorithm named no moment and
+    no reach for (most_likely_reach reads it). Both windows call it where they
+    work out the candidates."""
+    if (dlc_df is None or PELLET_LAST_ON_KEY in seg
+            or seg.get("interaction_frame") is not None or seg.get("causal_reach")):
+        return
+    seg[PELLET_LAST_ON_KEY] = pellet_last_on_frame(
+        dlc_df, seg["start_frame"], seg["end_frame"])
+
+
+def _reaches_before_the_pellet_left(seg, cands) -> List[Dict[str, Any]]:
+    last_on = seg.get(PELLET_LAST_ON_KEY)
+    if last_on is None:
+        return []
+    return [r for r in cands if r.get("start", 0) <= last_on + _START_SLACK]
+
+
+# Why the picker starts on the reach it starts on (starting_reach_basis).
+BASIS_EARLIER = "earlier_answer"
+BASIS_CHECKER = "checker"
+BASIS_ALGORITHM = "algorithm"
+BASIS_INTERACTION = "nearest_interaction"
+BASIS_PELLET_LEFT = "pellet_left"
+BASIS_START_ONLY = "start_only"
+
+
+def starting_reach_basis(seg: Dict[str, Any], record, cand_ids) -> Optional[str]:
+    """Where relevant_reach's answer comes from, in its order, so a window can
+    say what the reach on screen is: a call, or only somewhere to start. None
+    when the pellet opens on no reach."""
+    if opens_at_end(seg, record) or relevant_reach(seg, record, cand_ids) is None:
+        return None
+    hc = ((record or {}).get("human") or {}).get("causal_reach")
+    if hc and hc.get("start") is not None and hc.get("end") is not None:
+        return BASIS_EARLIER
+    if (seg.get(SUGGESTION_KEY) or {}).get("reach"):
+        return BASIS_CHECKER
+    if seg.get("causal_reach"):
+        return BASIS_ALGORITHM
+    if seg.get("interaction_frame") is not None:
+        return BASIS_INTERACTION
+    if callable(cand_ids):
+        cand_ids = cand_ids(seg)
+    reaches = seg.get("all_reaches") or []
+    cands = [r for r in reaches if cand_ids is None or r.get("reach_id") in cand_ids]
+    return (BASIS_PELLET_LEFT if _reaches_before_the_pellet_left(seg, cands or reaches)
+            else BASIS_START_ONLY)
 
 
 # ---------------------------------------------------------------------------
