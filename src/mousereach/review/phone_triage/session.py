@@ -247,6 +247,7 @@ class TriageSession:
     def _cand_ids(self, seg):
         sn = seg["segment_num"]
         if sn not in self._cand_cache:
+            ta.note_when_the_pellet_left(seg, self.dlc_df)
             self._cand_cache[sn] = ta.candidate_reach_ids(seg, self.dlc_df)
         return self._cand_cache[sn]
 
@@ -310,6 +311,7 @@ class TriageSession:
                 "suggested_reach": ({"start": named["start"], "end": named["end"],
                                      "reach_id": named.get("reach_id")}
                                     if named else None),
+                "reach_basis": ta.starting_reach_basis(seg, rec, cand_ids),
                 "suggestion_is_algo_call": same(seg.get("causal_reach")),
                 "suggestion_is_earlier_answer": earlier,
                 # an earlier answer's reach that is not a listed one (typed)

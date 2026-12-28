@@ -66,8 +66,10 @@ Triage, portrait: the video on top, then "Segment k" in large type (the
 desktop window's word for the tray position, the number to look at for a
 segmentation problem), its frames and the frame on screen in smaller type,
 the video's name small at the right of that line, and below it the
-algorithm's suggestion (its outcome call and the
-reach it names, or the reach nearest the interaction when it named none).
+algorithm's suggestion: "Algorithm's pick: ..." with its outcome call and the
+reach it names, or "Algorithm gave up: you decide" when it made no outcome call.
+A reach it did not name is called what it is: "starts on reach N", nearest the
+interaction, the last before the pellet left the pillar, or a starting point only.
 When a checker's suggestion is on file for the pellet, a second line says
 "Suggested by checker (3 of 3): ..." and the window starts on it: the
 suggested outcome is picked and the suggested reach is marked, tagged
@@ -110,8 +112,12 @@ under the thumb.
   still on the pillar;
 - the reach list (left column): "No reach" and every detected reach in the pellet's frames,
   each marked "nearest interaction" or "ruled out as miss" as in the desktop
-  picker, at least three rows high and scrolled by dragging a finger. A pellet opens with the likely reach selected (the reviewer's earlier answer, else a checker's suggestion, else the algorithm's causal reach, else the candidate nearest the interaction) and the video 2 frames before that reach's start; tapping a reach selects it and jumps to the same place, 2 frames before its start, as the desktop window does; "This one
-  did it" names it as the causal reach; double-tapping a reach (a mouse
+  picker, at least three rows high and scrolled by dragging a finger. A pellet opens with the likely reach selected (the reviewer's earlier answer, else a checker's suggestion, else the algorithm's causal reach, else the candidate nearest the interaction, else the last candidate before the pellet left the pillar when the pose shows that, else the first candidate) and the video 2 frames before that reach's start; tapping a reach selects it and jumps to the same place, 2 frames before its start, as the desktop window does; "This one
+  did it" names it as the causal reach. "DID IT" is only ever what the reviewer
+  said: until then the reach the pellet opened on reads "Algorithm's pick",
+  "earlier answer" or "starting point only", and the frames line says "Not picked
+  yet: saves A to B unless you change it" where nobody has named one (saving
+  without a tap still records that reach, as before); double-tapping a reach (a mouse
   double-click through Remote Desktop) does the same, and double-tapping the
   reach marked "DID IT" unmarks it (no reach named), with the button's rules
   (nothing on the "No reach" row or while the outcome takes no reach); "Start here" / "End here" set the
