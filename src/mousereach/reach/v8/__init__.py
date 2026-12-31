@@ -34,6 +34,16 @@ import joblib
 
 VERSION = "8.1.0"
 
+# The optional rescue step (rescue.py): gives back reaches the standard
+# post-processing rejects, by a rule on each rejected candidate. OFF by
+# default; with it off the detector is, frame for frame, VERSION. Output made
+# with it on is stamped RESCUE_VERSION instead (see active_version). The tool's
+# declared reach version (pipeline.versions.code_stamped_versions) and the
+# version floor stay at VERSION, so nothing already made is run again.
+RESCUE_VERSION = "8.2.0"
+DEFAULT_RESCUE_ENABLED = False
+RESCUE_ENV = "MOUSEREACH_REACH_RESCUE"
+
 # Default production model path. Resolved relative to this file so the
 # package ships with the artifact and a custom path can be passed at
 # runtime if needed.
@@ -91,6 +101,38 @@ def _load_model(model_path: Path):
     return bundle
 
 
+def rescue_selected(cfg: Optional[dict] = None) -> bool:
+    """Whether the pipeline runs the optional rescue step: False unless the
+    environment variable MOUSEREACH_REACH_RESCUE or the setting
+    ``reach_detection.rescue`` says so (1 / true / yes / on). The environment
+    variable wins. ``cfg`` is the ``reach_detection`` section, read from the
+    settings when not given."""
+    import os
+
+    def truthy(v) -> bool:
+        return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+    env = os.environ.get(RESCUE_ENV)
+    if env is not None and str(env).strip() != "":
+        return truthy(env)
+    if cfg is None:
+        try:
+            from mousereach.config import lab_setting
+            cfg = lab_setting("reach_detection", {})
+        except Exception:
+            cfg = {}
+    if not isinstance(cfg, dict):
+        return DEFAULT_RESCUE_ENABLED
+    v = cfg.get("rescue")
+    return DEFAULT_RESCUE_ENABLED if v is None else truthy(v)
+
+
+def active_version(rescue_enabled: Optional[bool] = None) -> str:
+    """The version stamped into output made with the rescue step on or off
+    (None: off, the default)."""
+    return RESCUE_VERSION if rescue_enabled else VERSION
+
+
 def detect_reaches_v8(
     dlc_df,
     model_path: Optional[Path] = None,
@@ -108,6 +150,8 @@ def detect_reaches_v8(
     apex_split_depth_min: float = DEFAULT_APEX_SPLIT_DEPTH_MIN,
     apex_split_peak2_rel_max: float = DEFAULT_APEX_SPLIT_PEAK2_REL_MAX,
     apex_split_min_distance: int = DEFAULT_APEX_SPLIT_MIN_DISTANCE,
+    rescue_enabled: bool = DEFAULT_RESCUE_ENABLED,
+    rescue_rule=None,
 ) -> List[Tuple[int, int]]:
     """Run the v8 production reach detector on a DLC trajectory dataframe.
 
@@ -158,6 +202,16 @@ def detect_reaches_v8(
         Default 0.85.
     apex_split_min_distance : int
         Minimum distance between detected peaks (frames). Default 4.
+    rescue_enabled : bool
+        Whether to run the optional rescue step after everything else.
+        Default False: the result is then exactly the standard detection.
+        When True, events of a looser cut-off and minimum run that share no
+        frame with a kept reach are measured, and those a rule accepts are
+        added (see ``rescue.py``). Kept reaches are never changed by it.
+    rescue_rule : rescue.RescueRule, optional
+        The rule the rescue step applies. Defaults to
+        ``rescue.DEFAULT_RESCUE_RULE``; when that is None too, turning the
+        step on raises ``rescue.NoRescueRule``.
 
     Returns
     -------
@@ -214,6 +268,24 @@ def detect_reaches_v8(
             peak2_rel_max=apex_split_peak2_rel_max,
             min_distance=apex_split_min_distance,
             min_span=min_span,
+        )
+
+    if rescue_enabled:
+        from .rescue import rescue_rejected_candidates
+        if paw_mean_lk is None:
+            paw_mean_lk = compute_paw_mean_lk(dlc_df)
+        spans = rescue_rejected_candidates(
+            spans, dlc_df, proba, paw_mean_lk,
+            compute_hand_to_boxl_norm_pos(dlc_df),
+            rule=rescue_rule,
+            merge_gap=merge_gap,
+            leading_trim=((leading_trim_lk_threshold, leading_trim_sustain_n)
+                          if leading_trim_enabled else None),
+            trailing_trim=((trailing_trim_lk_threshold, trailing_trim_sustain_n)
+                           if trailing_trim_enabled else None),
+            apex_split=((apex_split_prominence, apex_split_depth_min,
+                         apex_split_peak2_rel_max, apex_split_min_distance)
+                        if apex_split_enabled else None),
         )
 
     return [(int(s.start_frame), int(s.end_frame)) for s in spans]

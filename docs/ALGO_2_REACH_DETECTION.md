@@ -140,7 +140,24 @@ Limits worth writing down:
 
 ### Nothing tunes any of this at run time
 
-`span_to_reaches.py:258` calls `detect_reaches_v8(dlc_df)` with no arguments beyond the pose table, so every threshold, trim setting and split setting is left at its module constant. No other code in `src/` references any of those constants. There is no configuration file, no environment variable and no command-line flag that changes reach detection behaviour. Changing any of it means editing `v8/__init__.py`.
+`span_to_reaches.detect_video_reaches` calls `detect_reaches_v8(dlc_df)` with no arguments beyond the pose table, so every threshold, trim setting and split setting is left at its module constant. No other code in `src/` references any of those constants. There is no configuration file, no environment variable and no command-line flag that changes any of those values. Changing any of it means editing `v8/__init__.py`. The one switch that exists is the optional rescue step below, and it is off unless someone turns it on.
+
+### Optional rescue step (off by default)
+
+`v8/rescue.py` holds a last step that can add reaches the stages above dropped. It is **off by default**, and with it off the detector's output is exactly what it was before the step existed: the step is one block at the end of `detect_reaches_v8`, entered only when `rescue_enabled` is true, and nothing above it was changed.
+
+What it does when on:
+
+1. It runs the same stages again (spans, both trims, apex split) with the looser cut-off and shorter minimum length a `RescueRule` names.
+2. A looser span that shares no frame with any reach already found is a candidate (`rejected_candidates`).
+3. Each candidate is measured (`candidate_features`: how sure the model was, how well the hand points were tracked, how far the hand went past the slit, how far the paw moved, how far the nose was, how close the nearest found reach is).
+4. A candidate is added only if every condition of the rule holds. A measurement that could not be made (not a number) fails its condition.
+
+The reaches found without the step are never moved, joined, split or removed by it; it can only add.
+
+How it is turned on: the environment variable `MOUSEREACH_REACH_RESCUE` (`on`/`off`, wins when set), else the setting `reach_detection.rescue` (`v8.rescue_selected`). `span_to_reaches.detect_video_reaches` asks that once per video. `DEFAULT_RESCUE_RULE` in `v8/rescue.py` is the rule the switch uses; while it is `None`, turning the switch on without passing a rule raises `NoRescueRule` rather than running something unnamed.
+
+Versions: `v8.VERSION` (what `pipeline/versions.py` reads as the declared reach detector version) does not change with the switch. A reaches file written with the step on is stamped `v8.RESCUE_VERSION` instead (`v8.active_version`), so the two kinds of file can be told apart. The floor in `pipeline/versions.py` is not raised, so no video is marked to run again because of the step, and a filed video is never re-run for it (see "filed is final" below).
 
 ---
 
@@ -297,7 +314,9 @@ Treat these as wrong, not as history:
 
 ## Testing
 
-**No test exercises the v8 detector, its feature builder, or its post-processing.** There is no test for `extract_features`, `probabilities_to_reaches`, either trim, `apex_split_at_trough`, `build_video_reaches`, or the segment-filing rules.
+**No test exercises the shipped model, its feature builder, or the segment-filing rules.** There is no test of `extract_features` or of what the model file answers on real pose data.
+
+`tests/test_reach_rescue_step_is_off_by_default.py` runs `detect_reaches_v8` end to end on a made-up pose table with a stand-in model. It checks that the default call and a call with the rescue step off give the same reaches, that the declared version and the floor are unchanged, which switch wins, which version a reaches file is stamped with, and that the step only ever adds reaches.
 
 The repository is not untested in general: there are suites for outcomes, segmentation, tray motion and the version simulator. (the `tests/` directory now holds the main suite, about 300 test files.) None of them test the detector's own decisions; the few that import reach code replace the detector with a stand-in. (The reach-matching evaluation suite lived under the improvement subsystem, which has moved out of this repo as an accessory.)
 
@@ -316,6 +335,8 @@ A third, stricter measure, and the one a change to this detector is judged by. T
 It reports, for all marked reaches and for the ones flagged `small` in the truth table: start exact, stop exact, both exact, both within 2 frames, missed, merged; and the events with no marked reach, in all videos and in the videos where every reach is marked (only there is such an event a false one). Shares are of all marked reaches, so a missed or merged reach is not exact. `--by COLUMN` repeats the summary per level of a column of the video table; `--compare OUT_A OUT_B` lays two finished runs side by side, lists the marked reaches whose result differs and says whether the two event lists are identical, which is how "this change leaves the default detection unchanged" is proven. The summary records which code ran: the package folder, its version, the model file and that file's SHA-256.
 
 It is a check script, not a test: the pose files and the table of marked reaches are not in the repository. `tests/test_score_reach_detection.py` checks the pairing rule and the counts on made-up frames.
+
+To score the rescue step, run it twice (once plain, once with `--set rescue_enabled=true`) and put the two result folders side by side with `--compare`. The compare output says whether the two lists of events are identical, which is also the check that the default is unchanged.
 
 ---
 

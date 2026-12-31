@@ -82,6 +82,7 @@ def build_video_reaches(
     spans: Sequence[Tuple[int, int]],
     video_name: str,
     total_frames: int,
+    detector_version: Optional[str] = None,
 ) -> VideoReaches:
     """Re-shape flat reach spans into a nested VideoReaches object.
 
@@ -103,6 +104,10 @@ def build_video_reaches(
         Cleaned video name (``DLC_`` suffix already stripped).
     total_frames : int
         Frame count of the video (``len(dlc_df)``).
+    detector_version : str, optional
+        The version stamped into the result. Defaults to the reach detector's
+        own version (``DETECTOR_VERSION``); the caller passes another only
+        when the spans were made with the optional rescue step on.
 
     Returns
     -------
@@ -231,7 +236,7 @@ def build_video_reaches(
     }
 
     return VideoReaches(
-        detector_version=DETECTOR_VERSION,
+        detector_version=detector_version or DETECTOR_VERSION,
         video_name=video_name,
         total_frames=int(total_frames if total_frames else n_total),
         boxr_x=round(boxr_x, 1),
@@ -263,7 +268,8 @@ def detect_video_reaches(dlc_path: Path, segments_path: Path) -> VideoReaches:
     This is the single code path; both entry points call it so they produce
     identical ``*_reaches.json``.
     """
-    from mousereach.reach.v8 import detect_reaches_v8
+    from mousereach.reach.v8 import (detect_reaches_v8, rescue_selected,
+                                     active_version)
     from mousereach.reach.v8.features import load_dlc_h5
 
     dlc_path = Path(dlc_path)
@@ -278,7 +284,14 @@ def detect_video_reaches(dlc_path: Path, segments_path: Path) -> VideoReaches:
         video_name = video_name.split('DLC_')[0]
 
     segments = segments_from_boundaries(boundaries, total_frames)
-    spans = detect_reaches_v8(dlc_df)
+    # The optional rescue step is off unless a setting or the environment
+    # turns it on; off, this is the plain call it always was.
+    if rescue_selected():
+        spans = detect_reaches_v8(dlc_df, rescue_enabled=True)
+        detector_version = active_version(True)
+    else:
+        spans = detect_reaches_v8(dlc_df)
+        detector_version = None
 
     return build_video_reaches(
         dlc_df=dlc_df,
@@ -286,6 +299,7 @@ def detect_video_reaches(dlc_path: Path, segments_path: Path) -> VideoReaches:
         spans=spans,
         video_name=video_name,
         total_frames=total_frames,
+        detector_version=detector_version,
     )
 
 
