@@ -309,6 +309,14 @@ It is called by `v8/train.py:123`. It is not part of the production run — noth
 
 Note that the improvement framework (now a separate accessory tool) carries a *different* matcher with its own tolerances. The two are not interchangeable; check which one a reported number came from.
 
+### Exact-frame scoring of the checked-out code: `tools/score_reach_detection.py`
+
+A third, stricter measure, and the one a change to this detector is judged by. The script runs the detection of the checked-out code (`load_dlc_h5`, then `detect_reaches_v8`, exactly as the pipeline calls it, or with keywords given as `--set NAME=VALUE`) on a list of pose files, one video per worker process, and pairs every detected event with the reaches a person marked, by frames only. The pairing rule is written at the top of the script: couples sharing at least one frame are taken most-shared-frames first, one to one; a marked reach left over is *merged* (it shares frames only with events paired elsewhere) or *missed* (it shares a frame with no event); an event left over is a *split piece* or has *no marked reach*.
+
+It reports, for all marked reaches and for the ones flagged `small` in the truth table: start exact, stop exact, both exact, both within 2 frames, missed, merged; and the events with no marked reach, in all videos and in the videos where every reach is marked (only there is such an event a false one). Shares are of all marked reaches, so a missed or merged reach is not exact. `--by COLUMN` repeats the summary per level of a column of the video table; `--compare OUT_A OUT_B` lays two finished runs side by side, lists the marked reaches whose result differs and says whether the two event lists are identical, which is how "this change leaves the default detection unchanged" is proven. The summary records which code ran: the package folder, its version, the model file and that file's SHA-256.
+
+It is a check script, not a test: the pose files and the table of marked reaches are not in the repository. `tests/test_score_reach_detection.py` checks the pairing rule and the counts on made-up frames.
+
 ---
 
 ## filed is final
