@@ -173,7 +173,7 @@ CANDIDATE_RULES: Dict[str, RescueRule] = {
         name="sure_on_every_frame_left_of_slit",
         threshold=0.3,
         min_span=1,
-        conditions=(("p_min", ">=", 0.9826), ("paw_xfrac_median", "<=", 0.5885)),
+        conditions=(("p_min", ">=", 0.9825), ("paw_xfrac_median", "<=", 0.5886)),
     ),
 }
 
