@@ -88,6 +88,8 @@ The older bundle `v8.0.0_bsw_w0.8.joblib` is still shipped for pose from DLC mod
 
 **Nothing in this repository can produce the shipped model.** No file under `src/` or `scripts/` calls `joblib.dump` — there is no model writer at all. The bundle's own sidecar credits work outside the repository (a separate recalibration workspace). Separately, `v8/train.py` **cannot reproduce it even in principle**: the bundle metadata records boundary sample weighting (`bsw_buffer: 1, bsw_weight: 0.7`, i.e. down-weighting training frames near a reach boundary), and `train.py:73-90` applies class-balance weights only, with no boundary term. A working boundary-weighting implementation existed in a one-off script outside this repository, but that script trained on DLC 3.1 pose data and never saved a model. `train.py` also evaluates with `probabilities_to_reaches` alone (`:99-100`) — none of the post-processing below — so the numbers it prints are not comparable to production.
 
+**A candidate model can be fitted, but only beside the package.** `tools/train_reach_model_candidate.py` fits a model by the recipe the bundle's metadata records (class balance, and frames within one frame of a reach's start or stop weighted down), from pose files and a table of marked reaches. It can also weight short reaches up (`--weighting small`, `--weighting equal-reach`), because a per-frame fit counts a reach in proportion to its length. It refuses to write into `v8/models/`, to use the shipped model's file name, or to overwrite a file, so it cannot replace the shipped model; a candidate is scored with `tools/score_reach_detection.py` and becomes the shipped model only by a deliberate change to the package. It has not been shown to reproduce the shipped model bit for bit. `tests/test_train_reach_model_candidate.py` checks its labels, weights, folds and refusals.
+
 ### Step 3 — turn scores into spans
 
 `postprocess.probabilities_to_reaches` (`postprocess.py:56-94`):
@@ -156,6 +158,8 @@ What it does when on:
 The reaches found without the step are never moved, joined, split or removed by it; it can only add.
 
 How it is turned on: the environment variable `MOUSEREACH_REACH_RESCUE` (`on`/`off`, wins when set), else the setting `reach_detection.rescue` (`v8.rescue_selected`). `span_to_reaches.detect_video_reaches` asks that once per video. `DEFAULT_RESCUE_RULE` in `v8/rescue.py` is the rule the switch uses; while it is `None`, turning the switch on without passing a rule raises `NoRescueRule` rather than running something unnamed.
+
+**No rule is the default, on purpose.** `rescue.CANDIDATE_RULES` holds the rules that have been tried, by name, so they can be scored (`rescue_rule` takes a rule or one of those names). The one there now gives back candidates on which the model was sure on every frame and the paw sat in the left part of the slit. Fitted so that it added no false reach on the videos it was fitted on, it recovers only a handful of reaches there, and rules of its form added more false reaches than they recovered on videos left out of the fitting. A rule becomes the default only when it holds on videos it was not fitted on.
 
 Versions: `v8.VERSION` (what `pipeline/versions.py` reads as the declared reach detector version) does not change with the switch. A reaches file written with the step on is stamped `v8.RESCUE_VERSION` instead (`v8.active_version`), so the two kinds of file can be told apart. The floor in `pipeline/versions.py` is not raised, so no video is marked to run again because of the step, and a filed video is never re-run for it (see "filed is final" below).
 
@@ -336,7 +340,9 @@ It reports, for all marked reaches and for the ones flagged `small` in the truth
 
 It is a check script, not a test: the pose files and the table of marked reaches are not in the repository. `tests/test_score_reach_detection.py` checks the pairing rule and the counts on made-up frames.
 
-To score the rescue step, run it twice (once plain, once with `--set rescue_enabled=true`) and put the two result folders side by side with `--compare`. The compare output says whether the two lists of events are identical, which is also the check that the default is unchanged.
+To score the rescue step, run it twice (once plain, once with `--set rescue_enabled=true --set rescue_rule=NAME`) and put the two result folders side by side with `--compare`. The compare output says whether the two lists of events are identical, which is also the check that the default is unchanged.
+
+To score a model other than the shipped one, pass `--set model_path=FILE`, or give `VIDEOS.csv` a `model_file` column that names a model per video. The second form is for models fitted without the video they score (`tools/train_reach_model_candidate.py --folds`), so that every number is for a video the model did not see.
 
 ---
 

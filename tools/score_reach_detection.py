@@ -13,6 +13,9 @@ TRUTH.csv    one row per marked reach: video, start_frame, end_frame (both inclu
 OUT_DIR      events.csv (every detected event and how it pairs), person.csv (every marked reach and how it pairs), per_video.csv, summary.json, summary.txt.
 --set        a keyword of mousereach.reach.v8.detect_reaches_v8, e.g. --set min_span=2 --set rescue_enabled=true. With no --set the detection runs exactly as the
              pipeline calls it.
+A model_file column in VIDEOS.csv gives a video its own model file instead of the shipped one (for models fitted without that video;
+`tools/train_reach_model_candidate.py --folds` writes such a table).
+
 --by         also give the summary per level of that column of VIDEOS.csv (for example a column naming the set a video was left out of).
 --compare    no detection is run: the two summaries are laid side by side (B minus A in the last column) and the marked reaches whose status differs are listed.
 
@@ -233,7 +236,18 @@ def run(a):
 
     t0 = time.time()
     detected, failed, seconds = {}, {}, {}
-    jobs = [(v["video"], v["pose_file"], options) for v in videos]
+    # a model_file column gives a video its own model file (models fitted without that video, for unseen scoring)
+    own_model = sum(1 for v in videos if (v.get("model_file") or "").strip())
+    if own_model:
+        identity["videos_scored_with_their_own_model_file"] = own_model
+        names = sorted({Path(v["model_file"].strip()).name for v in videos if (v.get("model_file") or "").strip()})
+        identity["shipped_model_file"], identity["shipped_model_sha256"] = identity["model_file"], identity["model_sha256"]
+        identity["model_file"] = "%d of %d videos with their own model file (%s)" % (own_model, len(videos), ", ".join(names))
+        identity["model_sha256"] = "not one file"
+        print("%d of %d videos are scored with the model file VIDEOS.csv names for them" % (own_model, len(videos)), flush=True)
+    jobs = [(v["video"], v["pose_file"],
+             dict(options, model_path=Path(v["model_file"].strip())) if (v.get("model_file") or "").strip() else options)
+            for v in videos]
     workers = max(1, min(a.workers, len(jobs)))
     with ProcessPoolExecutor(workers) as ex:
         for f in as_completed([ex.submit(run_video, j) for j in jobs]):

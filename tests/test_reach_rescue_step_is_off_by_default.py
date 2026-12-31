@@ -208,3 +208,12 @@ def test_candidates_are_the_loose_events_that_share_no_frame_with_a_kept_reach()
     out = rescue.rejected_candidates(loose, kept)
     assert [(r.start_frame, r.end_frame) for r in out] == [(0, 9), (21, 39), (51, 60)]
     assert rescue.rejected_candidates([], kept) == [] and len(rescue.rejected_candidates(loose, [])) == len(loose)
+
+
+def test_tried_rules_are_named_and_none_of_them_is_the_default():
+    from mousereach.reach.v8 import rescue
+    assert rescue.DEFAULT_RESCUE_RULE is None
+    for name, rule in rescue.CANDIDATE_RULES.items():
+        assert rescue.rule_named(name) is rule and rule.name == name
+    with pytest.raises(ValueError):
+        rescue.rule_named("no_such_rule")

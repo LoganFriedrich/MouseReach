@@ -158,6 +158,34 @@ def rejected_candidates(loose: Sequence[ReachSpan], kept: Sequence[ReachSpan]) -
     return sorted(out, key=lambda r: (r.start_frame, r.end_frame))
 
 
+# Rules that have been tried. None of them is the default: a rule belongs in
+# DEFAULT_RESCUE_RULE only once it has been shown to add real reaches and no
+# false ones on videos it was not fitted on.
+#
+# "sure_on_every_frame_left_of_slit": candidates from a 0.3 cut-off with no
+# minimum length, given back when the model was sure on every frame and the
+# paw sat in the left part of the slit. Its two values were fitted on videos
+# with person-marked reaches so that it added no false reach on them. On
+# videos left out of the fitting, rules of this form added more false reaches
+# than they recovered, so it is kept for scoring only.
+CANDIDATE_RULES: Dict[str, RescueRule] = {
+    "sure_on_every_frame_left_of_slit": RescueRule(
+        name="sure_on_every_frame_left_of_slit",
+        threshold=0.3,
+        min_span=1,
+        conditions=(("p_min", ">=", 0.9826), ("paw_xfrac_median", "<=", 0.5885)),
+    ),
+}
+
+
+def rule_named(name: str) -> RescueRule:
+    """The tried rule of that name (``CANDIDATE_RULES``)."""
+    try:
+        return CANDIDATE_RULES[name]
+    except KeyError:
+        raise ValueError("no rescue rule named %r; known: %s" % (name, ", ".join(sorted(CANDIDATE_RULES)))) from None
+
+
 # ---------------------------------------------------------------- features
 
 def per_frame_measures(dlc_df) -> Dict[str, np.ndarray]:
@@ -188,6 +216,7 @@ def per_frame_measures(dlc_df) -> Dict[str, np.ndarray]:
     f["lk_max"] = lik.max(0)
     f["cen_x"] = xs.mean(0)
     f["cen_y"] = ys.mean(0)
+    f["cen_xfrac"] = (f["cen_x"] - blx) / slit_w if slit_w else np.full(len(dlc_df), np.nan)   # 0 = left slit edge, 1 = right
     step = np.zeros(len(dlc_df))
     step[1:] = np.hypot(np.diff(f["cen_x"]), np.diff(f["cen_y"]))
     f["step"] = step
@@ -212,6 +241,7 @@ def candidate_features(span: ReachSpan, proba: np.ndarray, frames: Dict[str, np.
 
     n_frames                         length in frames
     p_max, p_mean, p_sum             the model's per-frame score
+    p_min                            lowest per-frame score
     frames_above_0p5                 frames scored above 0.5
     longest_run_above_0p5            longest unbroken run of such frames
     hand4_lik_max / _mean / _min     per-frame mean likelihood of the four paw points: its max, mean, min
@@ -225,6 +255,7 @@ def candidate_features(span: ReachSpan, proba: np.ndarray, frames: Dict[str, np.
     max_points_past_lik0p9           most paw points confidently past the line on one frame (0 to 4)
     paw_path_px                      path length of the paw centroid
     paw_x_range_px, paw_y_range_px   extent of the paw centroid
+    paw_xfrac_median                 median place of the paw centroid across the slit (0 = BOXL, 1 = BOXR)
     nose_dist_min_px                 closest the nose comes to the middle of the slit
     nose_lik_mean                    mean likelihood of the nose point
     gap_to_previous_kept_reach,
@@ -236,7 +267,8 @@ def candidate_features(span: ReachSpan, proba: np.ndarray, frames: Dict[str, np.
     f0, f1 = max(0, int(span.start_frame)), min(n - 1, int(span.end_frame))
     s = slice(f0, f1 + 1)
     p = proba[s]
-    o: Dict[str, float] = dict(n_frames=f1 - f0 + 1, p_max=float(p.max()), p_mean=float(p.mean()), p_sum=float(p.sum()),
+    o: Dict[str, float] = dict(n_frames=f1 - f0 + 1, p_max=float(p.max()), p_mean=float(p.mean()), p_min=float(p.min()),
+                               p_sum=float(p.sum()),
                                frames_above_0p5=int((p > 0.5).sum()), longest_run_above_0p5=_longest_run(p > 0.5))
     lk = frames["lk_mean"][s]
     o.update(hand4_lik_max=float(lk.max()), hand4_lik_mean=float(lk.mean()), hand4_lik_min=float(lk.min()),
@@ -251,6 +283,7 @@ def candidate_features(span: ReachSpan, proba: np.ndarray, frames: Dict[str, np.
     cx, cy = frames["cen_x"][s], frames["cen_y"][s]
     o.update(paw_path_px=float(frames["step"][f0 + 1:f1 + 1].sum()) if f1 > f0 else 0.0,
              paw_x_range_px=float(cx.max() - cx.min()), paw_y_range_px=float(cy.max() - cy.min()),
+             paw_xfrac_median=float(np.median(frames["cen_xfrac"][s])),
              nose_dist_min_px=float(frames["nose_dist"][s].min()), nose_lik_mean=float(frames["nose_lk"][s].mean()))
     gb = ga = NO_NEIGHBOUR
     if kept is not None and len(kept):
@@ -282,6 +315,8 @@ def rescue_rejected_candidates(
     start frame. ``kept`` is the standard detection's final list; the trim and
     split settings are the ones that detection used (see ``staged_spans``)."""
     rule = DEFAULT_RESCUE_RULE if rule is None else rule
+    if isinstance(rule, str):
+        rule = rule_named(rule)
     if rule is None:
         raise NoRescueRule("the reach rescue step is on but no rescue rule is defined; pass rescue_rule or leave the step off")
     kept = list(kept)
